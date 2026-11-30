@@ -986,6 +986,13 @@ Describe 'finding out whether a project lies in a repository' {
         $script:Asked | Should -Contain (Fold ([System.IO.Path]::GetPathRoot($script:Base)))
     }
 
+    It 'PU-17 PU-41 takes a project for not checked when the walk over the ancestors stops at its limit before the drive root' {
+        Mock Get-SwPurgeFolderMarker { 'none' }
+        $deep = [System.IO.Path]::GetPathRoot($script:Base) + (('a' + $script:Sep) * 600) + 'proj'
+        Get-SwPurgeRepositoryState -ProjectPath $deep | Should -BeExactly 'blocked'
+        Get-SwPurgeRepositoryState -ProjectPath (P $script:Base 'proj') | Should -BeExactly 'none'
+    }
+
     It 'PU-17 stops asking ancestors at the first unknown' {
         $null = New-BuildProject $script:Base 'proj' @('node_modules')
         $script:Asked = [System.Collections.Generic.List[string]]::new()

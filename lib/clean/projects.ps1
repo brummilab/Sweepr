@@ -446,6 +446,7 @@ function Get-SwPurgeRepositoryState {
     $folder = ConvertTo-SwPurgeFolder -Path $ProjectPath
     if ($null -eq $folder) { return 'blocked' }
     $sawGit = $false
+    $reachedRoot = $false
     $guardCount = 0
     while ($null -ne $folder -and $folder.Length -gt 0 -and $guardCount -lt 512) {
         $guardCount++
@@ -460,9 +461,11 @@ function Get-SwPurgeRepositoryState {
         if ($word -ceq 'git') { $sawGit = $true }
         elseif ($word -cne 'none') { return 'blocked' }
         $parent = [System.IO.Path]::GetDirectoryName($folder)
-        if ([string]::IsNullOrEmpty($parent) -or [string]::Equals($parent, $folder, [System.StringComparison]::Ordinal)) { break }
+        if ([string]::IsNullOrEmpty($parent) -or [string]::Equals($parent, $folder, [System.StringComparison]::Ordinal)) { $reachedRoot = $true; break }
         $folder = $parent
     }
+    # A walk that stopped at its level limit did not look at every ancestor: that cannot be verified.
+    if (-not $reachedRoot) { return 'blocked' }
     if ($sawGit) { return 'git' }
     return 'none'
 }
