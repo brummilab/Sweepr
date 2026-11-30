@@ -1,18 +1,10 @@
 BeforeAll {
     $script:RepoRoot = Split-Path -Parent $PSScriptRoot
-    . (Join-Path $script:RepoRoot 'lib/core/base.ps1')
-    . (Join-Path $script:RepoRoot 'lib/core/log.ps1')
-    . (Join-Path $script:RepoRoot 'lib/core/ui.ps1')
-    . (Join-Path $script:RepoRoot 'lib/core/file_ops.ps1')
-    # Discovery moved to lib/clean/projects.ps1 (F-03a); the removal side stays in bin/purge.ps1.
-    # The lib file is loaded whole, as bin/purge.ps1 does, so its script state (such as the
-    # $script:PurgeUnverified counter the Git checks increment) exists under strict mode.
-    . (Join-Path $script:RepoRoot 'lib/clean/projects.ps1')
-    # bin/purge.ps1 runs Main when loaded, so only its function definitions are taken.
-    $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $script:RepoRoot 'bin/purge.ps1'), [ref]$null, [ref]$null)
-    foreach ($definition in $ast.FindAll({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -ne 'Main' }, $false)) {
-        . ([scriptblock]::Create($definition.Extent.Text))
-    }
+    # Dot-sourcing the command script loads its modules (lib\core and lib\clean\projects.ps1) and runs nothing.
+    . (Join-Path $script:RepoRoot 'bin/purge.ps1')
+    $script:OnWindows = [System.IO.Path]::DirectorySeparatorChar -eq '\'
+    $script:Sep = [string][System.IO.Path]::DirectorySeparatorChar
+
     function New-PurgeFixture {
         param([string]$Marker = 'package.json', [string]$Content = '{}', [string[]]$Artifacts = @('node_modules'))
         $root = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
@@ -24,38 +16,81 @@ BeforeAll {
         }
         return $root
     }
+    # The search of the purge command for one project folder (the folder is its own search root).
+    function Get-PurgeFixturePreview {
+        param([string]$Root)
+        Get-SwPurgePreview -SearchPaths @($Root)
+    }
+    # The artifacts the search offers for one project folder.
+    function Find-FixtureArtifacts {
+        param([string]$Root)
+        $preview = Get-PurgeFixturePreview $Root
+        foreach ($project in @($preview.Projects)) { foreach ($artifact in @($project.Artifacts)) { $artifact } }
+    }
+    # A Git repository in the folder that ignores node_modules, so an untracked node_modules is offered.
+    function Initialize-FixtureRepository {
+        param([string]$Root)
+        & git -C $Root init -q
+        Set-Content -LiteralPath (Join-Path $Root '.gitignore') -Value 'node_modules/'
+    }
+    # A test marked [W] needs real Windows; on another host it fails here.
+    function Assert-Windows {
+        if (-not $script:OnWindows) { throw 'this test needs real Windows' }
+    }
 }
 
 Describe 'Purge project boundaries' {
-    BeforeEach { Reset-CleanupStats; $script:ItemsCleaned = 0; Set-DryRunMode -Enabled $false }
+    BeforeEach {
+        Reset-SwCleanupStats
+        Set-SwDryRunMode -Enabled $false
+        # Test folders have no drive letter on every host: they count as a fixed local drive. The identity
+        # of a path is a substitute object, as on every host other than Windows.
+        Mock Get-SwPurgeDriveType { 'Fixed' }
+        Mock Get-SwPathSnapshot { if ([IO.Directory]::Exists($Path) -or [IO.File]::Exists($Path)) { [pscustomobject]@{ Path = $Path } } }
+        Mock Test-SwPathSnapshot { $null -ne $Snapshot -and ([IO.Directory]::Exists([string]$Snapshot.Path) -or [IO.File]::Exists([string]$Snapshot.Path)) }
+    }
+
+    AfterEach {
+        Set-SwDryRunMode -Enabled $true
+    }
 
     It 'keeps authored and unrelated generic folders in a Node project' {
         $root = New-PurgeFixture -Artifacts @('.idea', 'bin', 'obj', 'vendor', 'target', 'build', 'dist', 'node_modules')
-        $names = @(Find-ProjectArtifacts $root | ForEach-Object Name)
+        $names = @(Find-FixtureArtifacts $root | ForEach-Object Name)
         $names | Should -Contain 'node_modules'
         foreach ($name in @('.idea', 'bin', 'obj', 'vendor', 'target', 'build', 'dist')) { $names | Should -Not -Contain $name }
     }
 
     It 'keeps authored bin in an unversioned Go project' {
         $root = New-PurgeFixture -Marker 'go.mod' -Content 'module fixture' -Artifacts @('bin', 'vendor')
-        $names = @(Find-ProjectArtifacts $root | ForEach-Object Name)
+        $names = @(Find-FixtureArtifacts $root | ForEach-Object Name)
         $names | Should -Not -Contain 'bin'
-        $names | Should -Contain 'vendor'
+        # vendor holds code that is checked in on purpose; it is never offered.
+        $names | Should -Not -Contain 'vendor'
     }
 
     It 'keeps real ecosystem artifacts eligible' {
         foreach ($case in @(
-            @{ Marker='app.csproj'; Content='<Project />'; Names=@('bin','obj') },
-            @{ Marker='Cargo.toml'; Content='[package]'; Names=@('target') },
-            @{ Marker='pom.xml'; Content='<project />'; Names=@('target') },
-            @{ Marker='go.mod'; Content='module fixture'; Names=@('vendor') },
-            @{ Marker='composer.json'; Content='{}'; Names=@('vendor') },
-            @{ Marker='package.json'; Content='{"scripts":{"build":"vite build"}}'; Names=@('build','dist') },
-            @{ Marker='build.gradle'; Content='plugins {}'; Names=@('build') }
-        )) {
+                @{ Marker = 'app.csproj'; Content = '<Project />'; Names = @('bin', 'obj') },
+                @{ Marker = 'Cargo.toml'; Content = '[package]'; Names = @('target') },
+                @{ Marker = 'pom.xml'; Content = '<project />'; Names = @('target') },
+                @{ Marker = 'package.json'; Content = '{"scripts":{"build":"vite build"}}'; Names = @('build', 'dist') },
+                @{ Marker = 'build.gradle'; Content = 'plugins {}'; Names = @('build', '.gradle') }
+            )) {
             $root = New-PurgeFixture -Marker $case.Marker -Content $case.Content -Artifacts $case.Names
-            $names = @(Find-ProjectArtifacts $root | ForEach-Object Name)
-            foreach ($name in $case.Names) { $names | Should -Contain $name }
+            $names = @(Find-FixtureArtifacts $root | ForEach-Object Name)
+            foreach ($name in $case.Names) { $names | Should -Contain $name -Because $case.Marker }
+        }
+    }
+
+    It 'never offers vendor, also not in a Go or PHP project' {
+        foreach ($case in @(
+                @{ Marker = 'go.mod'; Content = 'module fixture' },
+                @{ Marker = 'composer.json'; Content = '{}' }
+            )) {
+            $root = New-PurgeFixture -Marker $case.Marker -Content $case.Content -Artifacts @('vendor')
+            @(Find-FixtureArtifacts $root).Count | Should -Be 0 -Because $case.Marker
+            Test-Path -LiteralPath (Join-Path $root 'vendor/payload.txt') | Should -BeTrue
         }
     }
 
@@ -65,108 +100,139 @@ Describe 'Purge project boundaries' {
         $null = New-Item -ItemType Directory -Path $repository
         $project = Join-Path $repository 'project[literal]'
         Move-Item -LiteralPath $root -Destination $project
-        & git -C $repository init -q
-        @(Find-ProjectArtifacts $project).Count | Should -Be 1
-        & git --literal-pathspecs -C $repository add -- 'project[literal]/node_modules/payload.txt'
+        Initialize-FixtureRepository $repository
+        # Positive control: ignored and untracked, the candidate is offered.
+        @(Find-FixtureArtifacts $project).Count | Should -Be 1
+        & git --literal-pathspecs -C $repository add -f -- 'project[literal]/node_modules/payload.txt'
         $LASTEXITCODE | Should -Be 0
-        @(Find-ProjectArtifacts $project).Count | Should -Be 0
+        @(Find-FixtureArtifacts $project).Count | Should -Be 0
     }
 
     It 'reads Git root paths as UTF8 for Unicode projects' {
         $root = New-PurgeFixture
         $unicodeRoot = $root + [char]0x6D4B + [char]0x8BD5
         Move-Item -LiteralPath $root -Destination $unicodeRoot
-        & git -C $unicodeRoot init -q
-        @(Find-ProjectArtifacts $unicodeRoot).Count | Should -Be 1
-        & git -C $unicodeRoot add -- 'node_modules/payload.txt'
+        Initialize-FixtureRepository $unicodeRoot
+        @(Find-FixtureArtifacts $unicodeRoot).Count | Should -Be 1
+        & git -C $unicodeRoot add -f -- 'node_modules/payload.txt'
         $LASTEXITCODE | Should -Be 0
-        @(Find-ProjectArtifacts $unicodeRoot).Count | Should -Be 0
+        @(Find-FixtureArtifacts $unicodeRoot).Count | Should -Be 0
     }
 
     It 'keeps tracked content without relying on wildcard path failure' {
         $root = New-PurgeFixture
-        & git -C $root init -q
-        # Positive control: untracked, the candidate is found.
-        @(Find-ProjectArtifacts $root).Count | Should -Be 1
-        & git -C $root add -- 'node_modules/payload.txt'
+        Initialize-FixtureRepository $root
+        # Positive control: ignored and untracked, the candidate is offered.
+        @(Find-FixtureArtifacts $root).Count | Should -Be 1
+        & git -C $root add -f -- 'node_modules/payload.txt'
         $LASTEXITCODE | Should -Be 0
-        @(Find-ProjectArtifacts $root).Count | Should -Be 0
+        @(Find-FixtureArtifacts $root).Count | Should -Be 0
+    }
+
+    It 'does not offer an untracked artifact that the repository does not ignore' {
+        $root = New-PurgeFixture
+        & git -C $root init -q
+        $preview = Get-PurgeFixturePreview $root
+        @($preview.Projects).Count | Should -Be 0
+        # The decision is final, so the candidate is not counted as unverified.
+        $preview.SkippedUnverified | Should -Be 0
     }
 
     It 'finds untracked artifacts under literal bracket project paths' {
         $root = New-PurgeFixture
         $bracketRoot = $root + '[literal]'
         Move-Item -LiteralPath $root -Destination $bracketRoot
-        @(Find-ProjectArtifacts $bracketRoot).Count | Should -Be 1
+        @(Find-FixtureArtifacts $bracketRoot).Count | Should -Be 1
     }
 
     It 'keeps nested repositories' {
         $root = New-PurgeFixture
-        $nested = Join-Path $root 'node_modules\child'
+        $nested = Join-Path $root 'node_modules/child'
         $null = New-Item -ItemType Directory -Path $nested
         # Positive control: without the protecting condition the candidate is found.
-        @(Find-ProjectArtifacts $root).Count | Should -Be 1
+        @(Find-FixtureArtifacts $root).Count | Should -Be 1
         & git -C $nested init -q
         $LASTEXITCODE | Should -Be 0
-        @(Find-ProjectArtifacts $root).Count | Should -Be 0
+        @(Find-FixtureArtifacts $root).Count | Should -Be 0
     }
 
     It 'keeps candidates when Git inspection fails' {
         $root = New-PurgeFixture
         # Positive control: without the protecting condition the candidate is found.
-        @(Find-ProjectArtifacts $root).Count | Should -Be 1
+        @(Find-FixtureArtifacts $root).Count | Should -Be 1
         $null = New-Item -ItemType Directory -Path (Join-Path $root '.git')
-        @(Find-ProjectArtifacts $root).Count | Should -Be 0
+        $preview = Get-PurgeFixturePreview $root
+        @($preview.Projects).Count | Should -Be 0
+        $preview.SkippedUnverified | Should -Be 1
+        $preview.Complete | Should -BeFalse
     }
 
     It 'checks Git again immediately before removal after sizing' {
         $root = New-PurgeFixture
-        & git -C $root init -q
-        $artifact = @(Find-ProjectArtifacts $root)
+        Initialize-FixtureRepository $root
+        $preview = Get-PurgeFixturePreview $root
+        $artifact = @(Find-FixtureArtifacts $root)
         $artifact.Count | Should -Be 1
         $script:ChangingProject = $root
         Mock Get-SwValidatedTreeSize {
-            & git -C $script:ChangingProject add -- 'node_modules/payload.txt'
+            & git -C $script:ChangingProject add -f -- 'node_modules/payload.txt'
             if ($LASTEXITCODE -ne 0) { throw 'fixture Git add failed' }
-            return 8
+            return [long]8
         }
-        Remove-ProjectArtifacts @([pscustomobject]@{Path=$root; Name='fixture'; Artifacts=$artifact}) 6>$null
-        Test-Path -LiteralPath (Join-Path $root 'node_modules\payload.txt') | Should -BeTrue
-        $script:ItemsCleaned | Should -Be 0
+        Remove-SwPurgeArtifacts -Artifacts $artifact -Projects @($preview.Projects) 6>$null
+        Test-Path -LiteralPath (Join-Path $root 'node_modules/payload.txt') | Should -BeTrue
+        (Get-SwCleanupStats).FilesCleaned | Should -Be 0
+    }
+
+    It 'removes an ignored artifact when nothing changed before removal' {
+        # Positive control for the check before removal: the same chain removes the unchanged artifact.
+        $root = New-PurgeFixture
+        Initialize-FixtureRepository $root
+        $preview = Get-PurgeFixturePreview $root
+        $artifact = @(Find-FixtureArtifacts $root)
+        $artifact.Count | Should -Be 1
+        Remove-SwPurgeArtifacts -Artifacts $artifact -Projects @($preview.Projects) 6>$null
+        Test-Path -LiteralPath (Join-Path $root 'node_modules') | Should -BeFalse
+        Test-Path -LiteralPath (Join-Path $root 'package.json') | Should -BeTrue
+        (Get-SwCleanupStats).FilesCleaned | Should -Be 1
     }
 
     It 'keeps candidates when the content walk is incomplete' {
         $root = New-PurgeFixture
         # Positive control: without the protecting condition the candidate is found.
-        @(Find-ProjectArtifacts $root).Count | Should -Be 1
-        Mock Get-TreeItemsNoFollow { throw 'fixture walk timeout' }
-        @(Find-ProjectArtifacts $root).Count | Should -Be 0
+        @(Find-FixtureArtifacts $root).Count | Should -Be 1
+        Mock Get-SwTreeItems { throw 'fixture walk timeout' }
+        $preview = Get-PurgeFixturePreview $root
+        @($preview.Projects).Count | Should -Be 0
+        $preview.SkippedUnverified | Should -Be 1
     }
 
     It 'does not discover dependency packages as independent projects' {
         $root = New-PurgeFixture
-        $package = Join-Path $root 'node_modules\dependency'
+        $package = Join-Path $root 'node_modules/dependency'
         $null = New-Item -ItemType Directory -Path $package
         Set-Content -LiteralPath (Join-Path $package 'package.json') '{}'
-        $projects = @(Get-PurgeProjectDirectories $root)
+        $preview = Get-SwPurgePreview -SearchPaths @(Split-Path -Parent $root)
+        $projects = @($preview.Projects | Where-Object { $_.Path.StartsWith($root, [StringComparison]::OrdinalIgnoreCase) })
         $projects.Count | Should -Be 1
         $projects[0].Path | Should -Be $root
+        @($projects[0].Artifacts | ForEach-Object RelativePath) | Should -Be @('node_modules')
     }
 
     It 'does not inherit Git index or pathspec overrides' {
         $root = New-PurgeFixture
-        & git -C $root init -q
-        # Positive control: untracked, the candidate is found.
-        @(Find-ProjectArtifacts $root).Count | Should -Be 1
-        & git -C $root add -- 'node_modules/payload.txt'
+        Initialize-FixtureRepository $root
+        # Positive control: ignored and untracked, the candidate is offered.
+        @(Find-FixtureArtifacts $root).Count | Should -Be 1
+        & git -C $root add -f -- 'node_modules/payload.txt'
         $oldIndex = $env:GIT_INDEX_FILE
         $oldLiteral = $env:GIT_LITERAL_PATHSPECS
         try {
             $env:GIT_INDEX_FILE = Join-Path $TestDrive 'empty-index'
             $env:GIT_LITERAL_PATHSPECS = '1'
-            @(Find-ProjectArtifacts $root).Count | Should -Be 0
+            @(Find-FixtureArtifacts $root).Count | Should -Be 0
         }
-        finally { $env:GIT_INDEX_FILE=$oldIndex; $env:GIT_LITERAL_PATHSPECS=$oldLiteral }
+        finally { $env:GIT_INDEX_FILE = $oldIndex; $env:GIT_LITERAL_PATHSPECS = $oldLiteral }
     }
 }
 
@@ -176,41 +242,68 @@ Describe 'Purge project labels' {
     AfterAll { $env:USERPROFILE = $script:OldProfile }
 
     It 'shows paths under the profile from ~' {
-        Get-PurgeDisplayPath 'C:\Users\dev\code\shop\frontend' | Should -BeExactly '~\code\shop\frontend'
-        Get-PurgeDisplayPath 'c:\users\DEV\code\blog\frontend' | Should -BeExactly '~\code\blog\frontend'
-        Get-PurgeDisplayPath 'C:\Users\dev' | Should -BeExactly '~'
-        Get-PurgeDisplayPath 'C:/Users/dev/code/app' | Should -BeExactly '~\code\app'
+        # Drive letter paths and \ as the separator need real Windows.
+        Assert-Windows
+        Get-SwPurgeDisplayPath -Path 'C:\Users\dev\code\shop\frontend' | Should -BeExactly '~\code\shop\frontend'
+        Get-SwPurgeDisplayPath -Path 'c:\users\DEV\code\blog\frontend' | Should -BeExactly '~\code\blog\frontend'
+        Get-SwPurgeDisplayPath -Path 'C:\Users\dev' | Should -BeExactly '~'
+        Get-SwPurgeDisplayPath -Path 'C:/Users/dev/code/app' | Should -BeExactly '~\code\app'
     }
 
     It 'keeps other paths, including a profile prefix sibling, in full' {
-        Get-PurgeDisplayPath 'D:\work\shop\frontend' | Should -BeExactly 'D:\work\shop\frontend'
-        Get-PurgeDisplayPath 'C:\Users\dev2\shop\frontend' | Should -BeExactly 'C:\Users\dev2\shop\frontend'
-        $env:USERPROFILE = ''
-        Get-PurgeDisplayPath 'C:\Users\dev\shop\frontend' | Should -BeExactly 'C:\Users\dev\shop\frontend'
+        $profileRoot = Join-Path $TestDrive 'dev'
+        $script:LabelProfile = $profileRoot
+        Mock Get-SwBaseProfileRoot { $script:LabelProfile }
+        $work = [IO.Path]::Combine($TestDrive, 'work', 'shop', 'frontend')
+        $sibling = [IO.Path]::Combine($profileRoot + '2', 'shop', 'frontend')
+        $inside = [IO.Path]::Combine($profileRoot, 'shop', 'frontend')
+        Get-SwPurgeDisplayPath -Path $work | Should -BeExactly $work
+        Get-SwPurgeDisplayPath -Path $sibling | Should -BeExactly $sibling
+        Get-SwPurgeDisplayPath -Path $inside | Should -BeExactly ('~' + $script:Sep + 'shop' + $script:Sep + 'frontend')
+        # An empty profile folder never gives ~.
+        $script:LabelProfile = ''
+        Get-SwPurgeDisplayPath -Path $inside | Should -BeExactly $inside
     }
 
     It 'labels same-named projects by their path' {
-        Mock Write-Progress {}
-        Mock Get-PurgeProjectDirectories { @(
-            [pscustomobject]@{ Path = 'C:\Users\dev\code\shop\frontend'; Marker = 'package.json' },
-            [pscustomobject]@{ Path = 'C:\Users\dev\code\blog\frontend'; Marker = 'package.json' }) }
-        Mock Find-ProjectArtifacts { [pscustomobject]@{ Name = 'node_modules'; SizeKB = 10 } }
-        $labels = @(Find-Projects -SearchPaths @('C:\Users\dev\code') | ForEach-Object DisplayPath)
-        $labels | Should -Contain '~\code\shop\frontend'
-        $labels | Should -Contain '~\code\blog\frontend'
+        $profileRoot = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        $script:LabelProfile = $profileRoot
+        Mock Get-SwBaseProfileRoot { $script:LabelProfile }
+        Mock Get-SwPurgeDriveType { 'Fixed' }
+        Mock Get-SwPathSnapshot { if ([IO.Directory]::Exists($Path) -or [IO.File]::Exists($Path)) { [pscustomobject]@{ Path = $Path } } }
+        Mock Test-SwPathSnapshot { $true }
+        $code = Join-Path $profileRoot 'code'
+        foreach ($parent in 'shop', 'blog') {
+            $project = [IO.Path]::Combine($code, $parent, 'frontend')
+            $null = New-Item -ItemType Directory -Path (Join-Path $project 'node_modules') -Force
+            Set-Content -LiteralPath (Join-Path $project 'package.json') -Value '{}'
+            Set-Content -LiteralPath (Join-Path $project 'node_modules/a.js') -Value 'x'
+        }
+        $projects = @((Get-SwPurgePreview -SearchPaths @($code)).Projects)
+        $labels = @($projects | ForEach-Object DisplayPath)
+        $labels | Should -Contain (@('~', 'code', 'shop', 'frontend') -join $script:Sep)
+        $labels | Should -Contain (@('~', 'code', 'blog', 'frontend') -join $script:Sep)
+        @($projects | ForEach-Object Name) | Should -Be @('frontend', 'frontend')
     }
 
     It 'names each project by its path while cleaning' {
-        $script:CleaningLines = @()
-        Mock Write-Host { $script:CleaningLines += "$Object" }
         $profileRoot = Join-Path $TestDrive 'profile'
-        $env:USERPROFILE = $profileRoot
+        $script:LabelProfile = $profileRoot
+        Mock Get-SwBaseProfileRoot { $script:LabelProfile }
+        Mock Remove-SwItem { $true }
         $projects = foreach ($parent in 'shop', 'blog') {
-            [pscustomobject]@{ Path = Join-Path $profileRoot "$parent\frontend"; Name = 'frontend'; Artifacts = @() }
+            $path = [IO.Path]::Combine($profileRoot, $parent, 'frontend')
+            $artifact = [pscustomobject]@{ Path = (Join-Path $path 'node_modules'); Name = 'node_modules'; RelativePath = 'node_modules'; ProjectPath = $path }
+            [pscustomobject]@{ Path = $path; Name = 'frontend'; DisplayPath = (Get-SwPurgeDisplayPath -Path $path); Artifacts = @($artifact) }
         }
-        Remove-ProjectArtifacts -Projects $projects
-        ($script:CleaningLines -join "`n") | Should -Match ([regex]::Escape('~\shop\frontend'))
-        ($script:CleaningLines -join "`n") | Should -Match ([regex]::Escape('~\blog\frontend'))
+        $artifacts = @($projects | ForEach-Object { $_.Artifacts })
+        Set-SwDryRunMode -Enabled $false
+        try { $lines = @(Remove-SwPurgeArtifacts -Artifacts $artifacts -Projects @($projects) 6>&1 | ForEach-Object { "$_" }) }
+        finally { Set-SwDryRunMode -Enabled $true }
+        $text = $lines -join "`n"
+        $text | Should -Match ([regex]::Escape('~' + $script:Sep + 'shop' + $script:Sep + 'frontend'))
+        $text | Should -Match ([regex]::Escape('~' + $script:Sep + 'blog' + $script:Sep + 'frontend'))
+        Should -Invoke Remove-SwItem -Times 2 -Exactly
     }
 }
 

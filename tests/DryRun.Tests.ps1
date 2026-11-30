@@ -28,11 +28,8 @@ BeforeAll {
         "Test-SweeprInstallContentFree", "Test-SweeprInstallFolder", "Get-SweeprInstallOwners", "Test-SweeprLeftoverOwnership", "Test-UninstallEntryGone", "Get-MsiProductCode", "Split-UninstallCommand", "Test-InnoUninstaller",
         "Test-NsisUninstaller", "Test-SteamClientUninstaller", "Get-UninstallLaunch"
     )
-    Import-ScriptFunction -Script (Join-Path $script:WindowsDir "bin\purge.ps1") -Names @("Remove-ProjectArtifacts")
-    # Discovery moved to lib/clean/projects.ps1 (F-03a).
-    Import-ScriptFunction -Script (Join-Path $script:LibDir "clean\projects.ps1") -Names @(
-        "Get-PurgeDisplayPath", "Test-PurgeArtifactKind", "Test-PurgeArtifactContent", "Invoke-PurgeGit"
-    )
+    # Dot-sourcing the purge command defines its functions (and loads lib\clean\projects.ps1); it runs nothing.
+    . (Join-Path $script:WindowsDir "bin\purge.ps1")
     $script:AppCacheFile = Join-Path $TestDrive "no-cache.json"
 }
 
@@ -75,23 +72,28 @@ Describe "sw uninstall --dry-run" {
 
 Describe "sw purge accounting" {
     It "Counts each removed artifact's size once" {
-        Set-DryRunMode -Enabled $false
-        Reset-CleanupStats
-        $script:ItemsCleaned = 0
-        $artifact = Join-Path $TestDrive "project\node_modules"
+        # The identity of a path is a substitute object, as on every host other than Windows; the drive of
+        # the test folder counts as a fixed local drive.
+        Mock Get-SwPathSnapshot { if ([IO.Directory]::Exists($Path) -or [IO.File]::Exists($Path)) { [pscustomobject]@{ Path = $Path } } }
+        Mock Test-SwPathSnapshot { $null -ne $Snapshot -and ([IO.Directory]::Exists([string]$Snapshot.Path) -or [IO.File]::Exists([string]$Snapshot.Path)) }
+        Mock Get-SwPurgeDriveType { 'Fixed' }
+        $root = Join-Path $TestDrive "accounting"
+        $projectPath = Join-Path $root "project"
+        $artifact = Join-Path $projectPath "node_modules"
         New-Item -ItemType Directory -Path $artifact -Force | Out-Null
-        Set-Content -Path (Join-Path $artifact "index.js") -Value ("x" * 8192)
-        $sizeKB = [Math]::Ceiling((Get-PathSize -Path $artifact) / 1024)
-        $project = [pscustomobject]@{
-            Name      = "project"
-            Path      = Split-Path -Parent $artifact
-            Artifacts = @([pscustomobject]@{ Snapshot = (Get-SweeprPathSnapshot $artifact); Path = $artifact; Name = "node_modules"; SizeKB = $sizeKB; SizeHuman = "8KB" })
-        }
+        Set-Content -LiteralPath (Join-Path $projectPath "package.json") -Value "{}"
+        [IO.File]::WriteAllBytes((Join-Path $artifact "index.js"), (New-Object byte[] 8192))
+        $preview = Get-SwPurgePreview -SearchPaths @($root)
+        $chosen = @($preview.Projects | ForEach-Object { $_.Artifacts })
+        $chosen.Count | Should -Be 1
+        $chosen[0].SizeBytes | Should -Be 8192
 
-        Remove-ProjectArtifacts -Projects @($project) 6>$null
+        Set-SwDryRunMode -Enabled $false
+        try { Remove-SwPurgeArtifacts -Artifacts $chosen -Projects @($preview.Projects) 6>$null }
+        finally { Set-SwDryRunMode -Enabled $true }
 
-        Test-Path $artifact | Should -BeFalse
-        (Get-CleanupStats).TotalSizeKB | Should -Be $sizeKB
-        $script:ItemsCleaned | Should -Be 1
+        Test-Path -LiteralPath $artifact | Should -BeFalse
+        (Get-SwCleanupStats).TotalSizeKB | Should -Be 8
+        (Get-SwCleanupStats).FilesCleaned | Should -Be 1
     }
 }
