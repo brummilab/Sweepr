@@ -1028,6 +1028,7 @@ function Get-SweeprInstallNestedFiles {
         "tests\SwLogMessages.Tests.ps1"
         "tests\SwLogSpinner.Tests.ps1"
         "tests\SwLogWrite.Tests.ps1"
+        "tests\SwPurgeAcceptance.Tests.ps1"
         "tests\SwPurgeArtifacts.Tests.ps1"
         "tests\SwPurgeGit.Tests.ps1"
         "tests\SwPurgeList.Tests.ps1"
