@@ -134,10 +134,15 @@ Describe 'Get-ConfigPath and Get-CachePath with brackets in the data folder' {
 
 Describe 'purge_paths.txt in a data folder with brackets' {
     BeforeAll {
-        Import-ScriptFunction -RelativePath 'bin\purge.ps1' -Name 'Get-SearchPaths'
-        Import-ScriptFunction -RelativePath 'bin\purge.ps1' -Name 'Edit-SearchPaths'
-        function script:Write-Info { param($Message) }
-        function script:Write-Success { param($Message) }
+        # Dot-sourcing the command script defines its functions and runs nothing.
+        . (Join-Path $script:ProjectRoot 'bin\purge.ps1')
+    }
+
+    AfterAll {
+        # The modules were loaded inside this block; the next block loads them again for itself.
+        foreach ($marker in 'SWEEPR_LOG_LOADED', 'SWEEPR_FILEOPS_LOADED', 'SWEEPR_CLEAN_PROJECTS_LOADED') {
+            Set-Variable -Name $marker -Scope Script -Value $false
+        }
     }
 
     BeforeEach {
@@ -146,12 +151,19 @@ Describe 'purge_paths.txt in a data folder with brackets' {
         $script:LookalikeDir = Join-Path $script:Case 'Apps x/config'
         New-Item -ItemType Directory -Path $script:ConfigDir -Force | Out-Null
         $script:ConfigFile = Join-Path $script:ConfigDir 'purge_paths.txt'
+        $script:PurgeSavedConfig = $script:Config
+        $script:Config = @{ ConfigPath = $script:ConfigDir }
         $script:DefaultSearchPaths = @()
         Mock Start-Process {}
     }
 
+    AfterEach {
+        $script:Config = $script:PurgeSavedConfig
+        Remove-Variable -Name DefaultSearchPaths -Scope Script -ErrorAction SilentlyContinue
+    }
+
     It 'Creates purge_paths.txt in the bracket folder' {
-        Edit-SearchPaths
+        Edit-SwPurgePaths
         Test-Path -LiteralPath $script:ConfigFile -PathType Leaf | Should -BeTrue
         (Get-Content -LiteralPath $script:ConfigFile -Raw) | Should -Match 'Sweepr Purge - Custom Search Paths'
     }
@@ -159,14 +171,24 @@ Describe 'purge_paths.txt in a data folder with brackets' {
     It 'Creates purge_paths.txt even when a look-alike folder has one' {
         New-Item -ItemType Directory -Path $script:LookalikeDir -Force | Out-Null
         Set-Content -LiteralPath (Join-Path $script:LookalikeDir 'purge_paths.txt') -Value 'other'
-        Edit-SearchPaths
+        Edit-SwPurgePaths
         Test-Path -LiteralPath $script:ConfigFile -PathType Leaf | Should -BeTrue
         (Get-Content -LiteralPath (Join-Path $script:LookalikeDir 'purge_paths.txt') -Raw).Trim() | Should -BeExactly 'other'
     }
 
+    It 'Creates the bracket data folder and leaves the look-alike data folder empty' {
+        $missing = Join-Path $script:Case 'New [y]/config'
+        $lookalike = Join-Path $script:Case 'New y/config'
+        New-Item -ItemType Directory -Path $lookalike -Force | Out-Null
+        $script:Config = @{ ConfigPath = $missing }
+        Edit-SwPurgePaths
+        Test-Path -LiteralPath (Join-Path $missing 'purge_paths.txt') -PathType Leaf | Should -BeTrue
+        @(Get-ChildItem -LiteralPath $lookalike -Force).Count | Should -Be 0
+    }
+
     It 'Keeps an existing purge_paths.txt untouched' {
         Set-Content -LiteralPath $script:ConfigFile -Value 'keep me'
-        Edit-SearchPaths
+        Edit-SwPurgePaths
         (Get-Content -LiteralPath $script:ConfigFile -Raw).Trim() | Should -BeExactly 'keep me'
     }
 
@@ -174,28 +196,42 @@ Describe 'purge_paths.txt in a data folder with brackets' {
         $project = Join-Path $script:Case 'projects'
         New-Item -ItemType Directory -Path $project -Force | Out-Null
         Set-Content -LiteralPath $script:ConfigFile -Value @('# comment', $project)
-        @(Get-SearchPaths) | Should -Be @($project)
+        @(Get-SwPurgeSearchRoots) | Should -Be @($project)
     }
 
     It 'Ignores a look-alike purge_paths.txt when the real one is missing' {
         $other = Join-Path $script:Case 'other-projects'
         New-Item -ItemType Directory -Path $script:LookalikeDir, $other -Force | Out-Null
         Set-Content -LiteralPath (Join-Path $script:LookalikeDir 'purge_paths.txt') -Value $other
-        @(Get-SearchPaths).Count | Should -Be 0
+        # The standard folders are replaced by an empty list here, so nothing is left to search.
+        @(Get-SwPurgeSearchRoots).Count | Should -Be 0
+    }
+
+    It 'Does not change purge_paths.txt in a bracket folder by reading it' {
+        $project = Join-Path $script:Case 'projects'
+        New-Item -ItemType Directory -Path $project -Force | Out-Null
+        Set-Content -LiteralPath $script:ConfigFile -Value @('# comment', $project)
+        $before = [IO.File]::ReadAllBytes($script:ConfigFile)
+        $time = [datetime]::Now.AddDays(-3)
+        [IO.File]::SetLastWriteTime($script:ConfigFile, $time)
+        $null = @(Get-SwPurgeSearchRoots)
+        [Convert]::ToBase64String([IO.File]::ReadAllBytes($script:ConfigFile)) | Should -BeExactly ([Convert]::ToBase64String($before))
+        [IO.File]::GetLastWriteTime($script:ConfigFile) | Should -Be $time
     }
 
     It 'Passes the purge_paths.txt path quoted to the editor (F-01k)' {
-        Edit-SearchPaths
+        Edit-SwPurgePaths
         $quoted = '"{0}"' -f $script:ConfigFile
         Should -Invoke Start-Process -Times 1 -Exactly -ParameterFilter { (@($ArgumentList) -join ' ') -ceq $quoted }
+        Should -Invoke Start-Process -Times 1 -Exactly -ParameterFilter { ([string]$FilePath).EndsWith('notepad.exe', [StringComparison]::OrdinalIgnoreCase) }
     }
 
     It 'Passes a purge_paths.txt path with spaces and parentheses quoted to the editor (F-01k)' {
         $dir = Join-Path $script:Case 'Max Muster (old) [x]/config'
         $file = Join-Path $dir 'purge_paths.txt'
         New-Item -ItemType Directory -Path $dir -Force | Out-Null
-        $script:ConfigFile = $file
-        Edit-SearchPaths
+        $script:Config = @{ ConfigPath = $dir }
+        Edit-SwPurgePaths
         $quoted = '"{0}"' -f $file
         Should -Invoke Start-Process -Times 1 -Exactly -ParameterFilter {
             @($ArgumentList).Count -eq 1 -and $ArgumentList[0] -ceq $quoted
@@ -207,19 +243,17 @@ Describe 'purge_paths.txt in a data folder with brackets' {
         $project = Join-Path $script:Case 'Code [old]'
         New-Item -ItemType Directory -Path $project -Force | Out-Null
         Set-Content -LiteralPath $script:ConfigFile -Value $project
-        @(Get-SearchPaths) | Should -Be @($project)
+        @(Get-SwPurgeSearchRoots) | Should -Be @($project)
     }
 }
 
 Describe 'Own data paths use -LiteralPath in the source' {
-    It 'Accesses purge_paths.txt with -LiteralPath in Get-SearchPaths and Edit-SearchPaths' {
-        $ast = Get-Ast 'bin\purge.ps1'
-        foreach ($name in 'Get-SearchPaths', 'Edit-SearchPaths') {
-            $function = Get-FunctionAst -Ast $ast -Name $name
-            $uses = @(Get-CommandUse -Node $function -Name 'Test-Path', 'Get-Content', 'Set-Content')
-            $uses.Count | Should -BeGreaterThan 0
+    It 'Uses -LiteralPath for every path cmdlet in the purge command and its search' {
+        foreach ($file in 'bin\purge.ps1', 'lib\clean\projects.ps1') {
+            $ast = Get-Ast $file
+            $uses = @(Get-CommandUse -Node $ast -Name 'Test-Path', 'Get-Item', 'Get-ChildItem', 'Get-Content', 'Set-Content', 'Add-Content', 'New-Item', 'Resolve-Path', 'Get-ItemProperty')
             foreach ($use in $uses) {
-                $use.Literal | Should -BeTrue -Because "bin/purge.ps1:$($use.Line) in ${name}: $($use.Text)"
+                $use.Literal | Should -BeTrue -Because "${file}:$($use.Line): $($use.Text)"
             }
         }
     }

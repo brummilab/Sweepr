@@ -117,6 +117,7 @@ Debug through installed launcher call shapes.Creates a debug session through Com
 Debug through installed launcher call shapes.Creates a debug session through File
 Default protection lists.B-10 [W] protects a path with a trailing dot in a segment of a system folder
 Default protection lists.B-5 [W] protects the system root and its children (default lists)
+Edit-SwPurgePaths.PU-9 [W] writes nothing at the target of a link to a file that does not exist
 File Operations Module.Format-ByteSize.Should format bytes correctly
 File Operations Module.Format-ByteSize.Should handle large numbers
 File Operations Module.Get-PathSize.Should return 0 for non-existent path
@@ -174,6 +175,17 @@ Get-SwFreeSpace.A-17 [W] gives the free space of the drive written as letter onl
 Get-SwFreeSpace.A-17 [W] gives the free space of the drive written as letter, colon and backslash as number and unit in the size format
 Get-SwNativeArchitecture (RT-18).[W] Takes the machine architecture from the system-wide registry value, not from the process
 Get-SwPathCollision.CL-6 S-15 [W] stops Windows PowerShell 5.1 with exit 1 and an empty standard output when a pattern folder lies beside the installation
+Get-SwPurgeChangeState.PU-23 [W] counts the newer of the creation time and the write time: written 30 days ago, created yesterday is changed
+Get-SwPurgeDefaultRoots.PU-6 [W] gives only the three folders on drive D: when the profile folder is empty
+Get-SwPurgeDefaultRoots.PU-6 [W] gives twelve folders with the three on drive D: in order for a profile on drive C:
+Get-SwPurgeDisplayPath.PU-13 [W] writes the profile of drive C: as ~ for both separators and any letter case
+Get-SwPurgeFolderMarker.PU-17 [W] gives unknown for a file .git that points to a folder on a drive that is not fixed
+Get-SwPurgePathCollision.PU-1 [W] shows the help under Windows PowerShell 5.1 as a file, with exit 0
+Get-SwPurgePathCollision.PU-1 [W] stops Windows PowerShell 5.1 with exit 1 and an empty standard output when a pattern folder lies beside the installation
+Get-SwPurgeReparseKind, Test-SwPurgePlainFile and Get-SwPurgeDocumentsFolder.PU-10 [W] gives junction for a junction
+Get-SwPurgeReparseKind, Test-SwPurgePlainFile and Get-SwPurgeDocumentsFolder.PU-11 [W] gives false for a file with the attribute Offline
+Get-SwPurgeSearchRoots.PU-7 [W] expands a defined %VAR% and skips an undefined one
+Get-SwPurgeSearchRoots.PU-7 [W] normalizes / and ~ and drive paths in the entries
 Get-SwSafeDirectoryTreeItems with real identities [W].F-15 [W] gives Success true and no items for a root that is a junction to a folder with content
 Get-SwSafeDirectoryTreeItems with real identities [W].F-15 [W] gives the snapshot of the root that a fresh Get-SwPathSnapshot -AllowLeafLink gives
 Get-SwSafeDirectoryTreeItems with real identities [W].F-15 [W] refuses a protected folder inside a tree below the 8.3 spelling of the temp folder
@@ -269,6 +281,8 @@ Remove Command.Help Display.Should show help without error
 Remove-SwItem removes and previews.F-22 [W] removes a file and a folder with their real identity
 Remove-SwItem removes and previews.F-27 [W] moves a folder of the test drive to the Recycle Bin: true, the folder is gone, RECYCLED, no kilobytes
 Remove-SwItem removes and previews.F-27 [W] moves a single file of the test drive to the Recycle Bin: true, the file is gone, RECYCLED, no kilobytes
+Remove-SwPurgeArtifacts with the real helper.PU-37 S-8 [W] leaves a folder of the same name with a new identity, and the moved original
+Remove-SwPurgeArtifacts with the real helper.PU-37 S-8 [W] leaves a node_modules that was replaced by a junction after the search, and its target
 Resolve-SwDataPaths.A-10 [W] gives Override and the paths as text for a drive that does not exist, without an error
 Resolve-SwDataPaths.A-10 [W] trims and normalizes a drive-letter SWEEPR_DATA_DIR
 Resolve-SwSafePath.B-13 [W] gives the drive root form C:\ for a drive root
@@ -366,11 +380,16 @@ Whitelisted junction roots.Keeps a child of a whitelisted junction by original a
 Write-SwOperation: rotation of a large log.LG-14 [W] throws when the file cannot be moved because another process holds it (Move-SwOperationLogAside)
 Write-SwOperation: two processes append at the same time.S-8 [W] keeps every record exactly once, none overwritten by the other process
 Write-SwOperation: two processes append at the same time.S-8 [W] leaves only whole lines in the file
+bin\purge.ps1 as a file in a child process.PU-1 [W] shows the JSON of -List under Windows PowerShell 5.1 with exit 0
+bin\purge.ps1 as a file in a child process.PU-30 [W] ends with 1 for a run in a pipeline (input redirected), and leaves the artifacts as they are
 install.ps1 -Uninstall.Keeps a linked install directory and the files outside it
 install.ps1 -Uninstall.Keeps config behind a junction at .config
 install.ps1 -Uninstall.Keeps config behind a junction at sweepr
 install.ps1 -Uninstall.Knows every top-level entry and docs file the repository ships
 install.ps1 -Uninstall.Records the cache removal in the operation log
+purge_paths.txt entries (H1/H2 for the purge search paths).Normalizes a forward-slash entry to the path it means [W]
+purge_paths.txt entries (H1/H2 for the purge search paths).Normalizes a percent-variable entry to the path it means [W]
+purge_paths.txt entries (H1/H2 for the purge search paths).Normalizes a tilde entry to the path it means [W]
 sw --help and --version.Reports the version, platform and install method
 sw --help and --version.Returns failure for an unknown command from the installed File entrypoint
 sw --help and --version.Shows the logo with the website and the command layout
@@ -409,3 +428,11 @@ sw uninstall --list.Prints an aligned table on a console and nothing to the pipe
 sw uninstall --list.Prints an empty array for an empty inventory
 sw uninstall --list.Prints the inventory as a JSON array when output is redirected
 sweepr.ps1 command router.Preserves native TUI exit codes and resets stale results for help
+the content check of a candidate.PU-21 [W] offers a node_modules that holds a junction, never enters it and counts nothing of its target
+the real drive type of a path.PU-8 [W] names the type of the system drive Fixed
+the roots of a preview.PU-8 S-18 [W] names the type of a network drive Network, and so a root on it is not searched
+the roots of a preview.PU-8 [W] does not search a root that is a junction, nor one below a junction
+the search for projects.PU-10 [W] does not enter a junction and counts nothing for it, and finds no project behind it
+the search for projects.PU-10 [W] does not enter a symbolic link to a folder and counts it in UnsearchedFolders
+what stops a candidate before it is offered.PU-16 S-7 [W] does not offer a node_modules that is a junction, and does not count it
+what stops a candidate before it is offered.PU-16 S-9 [W] does not offer what the whitelist names: a line with the project folder keeps all its artifacts, the other project stays

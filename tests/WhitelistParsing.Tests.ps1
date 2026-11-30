@@ -7,9 +7,10 @@
 #     protected nothing. They are normalized when read.
 # Decisions pinned here:
 #   - The reading code never calls Get-Content without -Encoding (or uses a .NET reader with UTF-8).
-#   - Edit-Whitelist and Edit-SearchPaths write UTF-8 with BOM.
+#   - Edit-Whitelist and Edit-SwPurgePaths write UTF-8 with BOM.
 #   - ~ stands for $env:USERPROFILE; an undefined %VAR% stays literal and protects nothing else.
-#   - purge_paths.txt gets the same normalization as the whitelist (it has its own reading code).
+#   - purge_paths.txt gets the same normalization as the whitelist; an entry counts only as a complete
+#     local path (drive letter on Windows, leading / elsewhere) without a % left over.
 # Platform neutral: Windows-style strings through the matchers; no real paths are touched.
 # Get-Content is mocked to behave like Windows PowerShell 5.1 when called without -Encoding.
 # LOCALAPPDATA and USERPROFILE are restored afterwards.
@@ -102,20 +103,20 @@ BeforeAll {
     }
 
     # True when the node (syntax tree, comments and strings do not count) reads the bytes of
-    # the file (Read-SweeprListBytes or [IO.File]::ReadAll*) AND decodes them through
-    # ConvertFrom-SweeprListBytes (BOM aware, UTF-8 by default).
+    # the file (Read-SweeprListBytes, Read-SwListBytes or [IO.File]::ReadAll*) AND decodes them through
+    # ConvertFrom-SweeprListBytes or ConvertFrom-SwListBytes (BOM aware, UTF-8 by default).
     function script:Test-ExplicitUtf8Read {
         param($Node)
         $reads = $Node.FindAll({
                 param($n)
-                ($n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Read-SweeprListBytes') -or
+                ($n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -in @('Read-SweeprListBytes', 'Read-SwListBytes')) -or
                 ($n -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -and
                 $n.Member.Extent.Text -in @('ReadAllBytes', 'ReadAllLines', 'ReadAllText') -and
                 $n.Expression.Extent.Text -match 'IO\.File\]$')
             }, $true)
         $decodes = $Node.FindAll({
                 param($n)
-                $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'ConvertFrom-SweeprListBytes'
+                $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -in @('ConvertFrom-SweeprListBytes', 'ConvertFrom-SwListBytes')
             }, $true)
         return (@($reads).Count -gt 0) -and (@($decodes).Count -gt 0)
     }
@@ -195,10 +196,12 @@ Describe 'Whitelist reading code names its encoding (H1)' {
         @(Get-ContentUse -Node $ast | Where-Object { -not $_.HasEncoding }).Count | Should -Be 0
     }
 
-    It 'Get-SearchPaths reads purge_paths.txt explicitly as UTF-8' {
-        $ast = Get-FunctionAst -RelativePath 'bin/purge.ps1' -Name 'Get-SearchPaths'
-        $ast | Should -Not -BeNullOrEmpty
-        @(Get-ContentUse -Node $ast | Where-Object { -not $_.HasEncoding }).Count | Should -Be 0
+    It 'The purge command reads purge_paths.txt explicitly as UTF-8' {
+        foreach ($file in 'bin/purge.ps1', 'lib/clean/projects.ps1') {
+            $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:RepoRoot $file), [ref]$null, [ref]$null)
+            @(Get-ContentUse -Node $ast | Where-Object { -not $_.HasEncoding }).Count | Should -Be 0 -Because $file
+        }
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:RepoRoot 'bin/purge.ps1'), [ref]$null, [ref]$null)
         Test-ExplicitUtf8Read -Node $ast | Should -BeTrue
     }
 }
@@ -207,14 +210,23 @@ Describe 'Whitelist and purge_paths.txt are written as UTF-8 with BOM (H1)' {
     BeforeAll {
         # Dot-sourcing the command script defines Edit-SwWhitelist and runs nothing.
         . (Join-Path $script:RepoRoot 'bin/clean.ps1')
-        Import-ScriptFunction -RelativePath 'bin/purge.ps1' -Name 'Edit-SearchPaths'
+        # The same for the purge command: it defines Edit-SwPurgePaths and runs nothing.
+        . (Join-Path $script:RepoRoot 'bin/purge.ps1')
         function script:Write-Info { param($Message) }
         function script:Write-Success { param($Message) }
+    }
+
+    AfterAll {
+        # The modules were loaded inside this block; a later block loads them again for itself.
+        foreach ($marker in 'SWEEPR_FILEOPS_LOADED', 'SWEEPR_CLEAN_PROJECTS_LOADED') {
+            Set-Variable -Name $marker -Scope Script -Value $false
+        }
     }
 
     BeforeEach {
         $script:Case = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
         $script:Config.WhitelistFile = Join-Path $script:Case 'config/whitelist.txt'
+        $script:Config.ConfigPath = Join-Path $script:Case 'config'
         $script:ConfigFile = Join-Path $script:Case 'config/purge_paths.txt'
         # The templates print these variables; a non-ASCII profile name must survive.
         $env:LOCALAPPDATA = 'C:\Users\Müller\AppData\Local'
@@ -224,6 +236,7 @@ Describe 'Whitelist and purge_paths.txt are written as UTF-8 with BOM (H1)' {
 
     AfterEach {
         $script:Config.WhitelistFile = $script:SavedWhitelistFile
+        $script:Config.ConfigPath = $script:SavedConfigPath
         $env:LOCALAPPDATA = $script:SavedLocalAppData
         $env:USERPROFILE = $script:SavedUserProfile
     }
@@ -235,11 +248,18 @@ Describe 'Whitelist and purge_paths.txt are written as UTF-8 with BOM (H1)' {
         [System.Text.Encoding]::UTF8.GetString($bytes, 3, $bytes.Length - 3) | Should -Match 'C:\\Users\\Müller\\AppData\\Local\\CriticalApp'
     }
 
-    It 'Edit-SearchPaths writes a BOM and keeps the non-ASCII profile name' {
-        Edit-SearchPaths
+    It 'Edit-SwPurgePaths writes a BOM and keeps the non-ASCII profile name' {
+        # The template lists the standard folders below the profile; the profile must be a complete path
+        # of this host, so it is a test folder with a non-ASCII name here.
+        $profileRoot = [System.IO.Path]::Combine($script:Case, ('M' + [char]0x00FC + 'ller'))
+        [void][System.IO.Directory]::CreateDirectory($profileRoot)
+        $env:USERPROFILE = $profileRoot
+        Edit-SwPurgePaths
         $bytes = [System.IO.File]::ReadAllBytes($script:ConfigFile)
         ($bytes[0..2] -join ',') | Should -BeExactly '239,187,191'
-        [System.Text.Encoding]::UTF8.GetString($bytes, 3, $bytes.Length - 3) | Should -Match 'C:\\Users\\Müller\\Documents'
+        $text = [System.Text.Encoding]::UTF8.GetString($bytes, 3, $bytes.Length - 3)
+        $text.Contains([System.IO.Path]::Combine($profileRoot, 'Documents', 'GitHub')) | Should -BeTrue
+        $text.Contains([System.IO.Path]::Combine($profileRoot, 'source', 'repos')) | Should -BeTrue
     }
 }
 
@@ -347,19 +367,34 @@ Describe 'Whitelist entry spellings (H2)' {
 
 Describe 'purge_paths.txt entries (H1/H2 for the purge search paths)' {
     BeforeAll {
-        Import-ScriptFunction -RelativePath 'bin/purge.ps1' -Name 'Get-SearchPaths'
+        # Dot-sourcing the command script defines its functions and runs nothing.
+        . (Join-Path $script:RepoRoot 'bin/purge.ps1')
+        $script:OnWindows = [System.IO.Path]::DirectorySeparatorChar -eq '\'
+        # Builds a complete path of this host below the case folder.
+        function script:Get-CasePath([string[]]$Parts) {
+            $path = $script:Case
+            foreach ($part in $Parts) { $path = [System.IO.Path]::Combine($path, $part) }
+            $path
+        }
+    }
+
+    AfterAll {
+        # The modules were loaded inside this block; a later block loads them again for itself.
+        foreach ($marker in 'SWEEPR_FILEOPS_LOADED', 'SWEEPR_CLEAN_PROJECTS_LOADED') {
+            Set-Variable -Name $marker -Scope Script -Value $false
+        }
     }
 
     BeforeEach {
         $script:Case = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
         New-Item -ItemType Directory -Path $script:Case | Out-Null
+        $script:Config.ConfigPath = $script:Case
         $script:ConfigFile = Join-Path $script:Case 'purge_paths.txt'
-        $script:DefaultSearchPaths = @()
+        # The standard folders are one marker folder, so "no valid entry" is told apart from "no folder".
+        $script:Defaults = Get-CasePath @('standard')
+        $script:DefaultSearchPaths = @($script:Defaults)
         $env:LOCALAPPDATA = 'C:\Users\Example\AppData\Local'
         $env:USERPROFILE = 'C:\Users\Example'
-        # Windows-style candidates "exist"; the config file itself is the real one.
-        Mock Test-Path { Invoke-RealCmdlet -Name Test-Path -LiteralPath $LiteralPath -PathType $PathType -ErrorAction $ErrorActionPreference }
-        Mock Test-Path { $true } -ParameterFilter { "$LiteralPath" -like 'C:\*' }
         Mock Get-Content { Invoke-RealCmdlet -Name Get-Content -LiteralPath $LiteralPath -Encoding $Encoding -ErrorAction $ErrorActionPreference }
         Mock Get-Content { Invoke-LegacyGetContent -LiteralPath $LiteralPath } -ParameterFilter { -not $PSBoundParameters.ContainsKey('Encoding') }
     }
@@ -367,6 +402,8 @@ Describe 'purge_paths.txt entries (H1/H2 for the purge search paths)' {
     AfterEach {
         $env:LOCALAPPDATA = $script:SavedLocalAppData
         $env:USERPROFILE = $script:SavedUserProfile
+        $script:Config.ConfigPath = $script:SavedConfigPath
+        Remove-Variable -Name DefaultSearchPaths -Scope Script -ErrorAction SilentlyContinue
     }
 
     It 'Finds an umlaut search path in a file saved as <Kind>' -ForEach @(
@@ -374,31 +411,46 @@ Describe 'purge_paths.txt entries (H1/H2 for the purge search paths)' {
         @{ Kind = 'utf8bom' }
         @{ Kind = 'utf16le' }
     ) {
-        Write-EncodedFile -Path $script:ConfigFile -Kind $Kind -Lines @('C:\Projekte\Übersicht')
-        @(Get-SearchPaths) | Should -Be @('C:\Projekte\Übersicht')
+        $entry = Get-CasePath @('Projekte', ([string][char]0x00DC + 'bersicht'))
+        Write-EncodedFile -Path $script:ConfigFile -Kind $Kind -Lines @($entry)
+        @(Get-SwPurgeSearchRoots) | Should -Be @($entry)
     }
 
     It 'Normalizes a <Name> entry to the path it means' -ForEach @(
-        @{ Name = 'double-quoted'; Entry = '"C:\Users\Example\Projekt"'; Expected = 'C:\Users\Example\Projekt' }
-        @{ Name = 'single-quoted'; Entry = "'C:\Users\Example\Projekt'"; Expected = 'C:\Users\Example\Projekt' }
+        @{ Name = 'double-quoted'; Quote = '"'; Pad = '' }
+        @{ Name = 'single-quoted'; Quote = "'"; Pad = '' }
+        @{ Name = 'padded'; Quote = ''; Pad = "   " }
+    ) {
+        $expected = Get-CasePath @('Users', 'Example', 'Projekt')
+        $line = $Pad + $Quote + $expected + $Quote
+        if ($Pad.Length -gt 0) { $line = $line + "`t " }
+        Set-Content -LiteralPath $script:ConfigFile -Value @('# comment', $line)
+        @(Get-SwPurgeSearchRoots) | Should -Be @($expected)
+    }
+
+    It 'Normalizes a <Name> entry to the path it means [W]' -ForEach @(
         @{ Name = 'forward-slash'; Entry = 'C:/Users/Example/Projekt'; Expected = 'C:\Users\Example\Projekt' }
         @{ Name = 'percent-variable'; Entry = '%LOCALAPPDATA%\Foo'; Expected = 'C:\Users\Example\AppData\Local\Foo' }
         @{ Name = 'tilde'; Entry = '~\Foo'; Expected = 'C:\Users\Example\Foo' }
-        @{ Name = 'padded'; Entry = "   C:\Users\Example\Pad`t "; Expected = 'C:\Users\Example\Pad' }
     ) {
+        # Drive letter paths, / for \ and the profile as ~ need real Windows.
+        if (-not $script:OnWindows) { throw 'this test needs real Windows' }
         Set-Content -LiteralPath $script:ConfigFile -Value @('# comment', $Entry)
-        @(Get-SearchPaths) | Should -Be @($Expected)
+        @(Get-SwPurgeSearchRoots) | Should -Be @($Expected)
     }
 
     It 'Does not search a path from an undefined %VAR%' {
         Remove-Item Env:\SWEEPR_TEST_UNDEFINED -ErrorAction SilentlyContinue
-        Set-Content -LiteralPath $script:ConfigFile -Value @('%SWEEPR_TEST_UNDEFINED%\Foo')
-        @(Get-SearchPaths).Count | Should -Be 0
+        $inside = Get-CasePath @('%SWEEPR_TEST_UNDEFINED%', 'Foo')
+        [void][System.IO.Directory]::CreateDirectory($inside)
+        Set-Content -LiteralPath $script:ConfigFile -Value @('%SWEEPR_TEST_UNDEFINED%\Foo', $inside)
+        # No valid entry is left, so the standard folders stay in force.
+        @(Get-SwPurgeSearchRoots) | Should -Be @($script:Defaults)
     }
 
     It 'Ignores an empty quoted entry' {
         Set-Content -LiteralPath $script:ConfigFile -Value @('""', "''")
-        @(Get-SearchPaths).Count | Should -Be 0
+        @(Get-SwPurgeSearchRoots) | Should -Be @($script:Defaults)
     }
 }
 
