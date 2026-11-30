@@ -681,10 +681,11 @@ BeforeAll {
             $rel = [string]$spec.Relative
             $leaf = $rel.Split([char[]]@('\', '/'))[-1]
             $full = $Path
-            foreach ($part in $rel.Split([char[]]@('\', '/'))) { $full = [System.IO.Path]::Combine($full, $part) }
+            # Joined as text: Path.Combine in Windows PowerShell 5.1 refuses the control characters some names hold.
+            foreach ($part in $rel.Split([char[]]@('\', '/'))) { $full = $full.TrimEnd([char]$script:Sep) + $script:Sep + $part }
             $inner = $Path
             $parts = @($rel.Split([char[]]@('\', '/')))
-            if ($parts.Count -gt 1) { foreach ($part in @($parts[0..($parts.Count - 2)])) { $inner = [System.IO.Path]::Combine($inner, $part) } }
+            if ($parts.Count -gt 1) { foreach ($part in @($parts[0..($parts.Count - 2)])) { $inner = $inner.TrimEnd([char]$script:Sep) + $script:Sep + $part } }
             $default = (-not $spec.VirtualEnv) -and (-not $spec.NoGit) -and (-not $Recent)
             $artifacts.Add([pscustomobject]@{
                     Path = $full; Name = $leaf; Type = 'Directory'; Language = 'General'; SizeBytes = [long]$spec.Size

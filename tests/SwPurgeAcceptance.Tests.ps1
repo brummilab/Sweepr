@@ -58,6 +58,10 @@ BeforeAll {
             foreach ($info in @((New-Object System.IO.DirectoryInfo($folder)).GetFileSystemInfos())) {
                 if (($info.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) { continue }
                 if (($info.Attributes -band [System.IO.FileAttributes]::Directory) -ne 0) { $stack.Push($info.FullName); continue }
+                # Git writes its object files read-only; Windows PowerShell 5.1 cannot set their times then.
+                if (($info.Attributes -band [System.IO.FileAttributes]::ReadOnly) -ne 0) {
+                    [System.IO.File]::SetAttributes($info.FullName, ($info.Attributes -band (-bnot [System.IO.FileAttributes]::ReadOnly)))
+                }
                 [System.IO.File]::SetCreationTime($info.FullName, $time)
                 [System.IO.File]::SetLastWriteTime($info.FullName, $time)
             }

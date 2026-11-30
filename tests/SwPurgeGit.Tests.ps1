@@ -838,6 +838,7 @@ Describe 'Get-SwPurgeFolderMarker' {
 
     It 'PU-17 gives unknown when the folder cannot be read, and not none (only a missing path means none)' {
         if (-not (Test-CanDenyRead)) { Set-ItResult -Skipped -Because 'the superuser can read every folder'; return }
+        if ($script:OnWindows) { Set-ItResult -Skipped -Because 'Windows reaches a named entry in a folder that cannot be listed, so the probe sees .git'; return }
         New-GitFolder $script:Folder
         if (-not (Deny-Read $script:Folder)) { Set-ItResult -Skipped -Because 'the access to a folder cannot be denied here'; return }
         try { Get-SwPurgeFolderMarker -Folder $script:Folder | Should -BeExactly 'unknown' }

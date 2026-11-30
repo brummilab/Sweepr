@@ -1380,7 +1380,10 @@ Describe 'Edit-SwPurgePaths' {
         $target = P $script:Work 'elsewhere' 'target.txt'
         [void][System.IO.Directory]::CreateDirectory((P $script:Work 'elsewhere'))
         [void][System.IO.Directory]::CreateDirectory($script:Config.ConfigPath)
+        # Windows PowerShell 5.1 links only to a target that exists, so the target is removed after linking.
+        [System.IO.File]::WriteAllText($target, '')
         [void](New-Item -ItemType SymbolicLink -Path (Get-PathsFile) -Target $target)
+        [System.IO.File]::Delete($target)
         $script:Links.Add((Get-PathsFile))
         Edit-SwPurgePaths
         [System.IO.File]::Exists($target) | Should -BeFalse
