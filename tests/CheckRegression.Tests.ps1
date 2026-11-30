@@ -38,22 +38,6 @@ BeforeAll {
         }
         throw "$Name not found in the command script or in lib/"
     }
-    function script:Import-CommandVariable {
-        param([string]$Name, [string[]]$Files)
-        if (Test-Path "variable:script:$Name") { return }
-        foreach ($file in $Files) {
-            $ast = [System.Management.Automation.Language.Parser]::ParseFile($file, [ref]$null, [ref]$null)
-            $assignment = $ast.Find({
-                    param($node)
-                    $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and $node.Left.Extent.Text -eq "`$script:$Name"
-                }, $true)
-            if ($assignment) {
-                Set-Variable -Name $Name -Scope Script -Value (& ([scriptblock]::Create($assignment.Right.Extent.Text)))
-                return
-            }
-        }
-        throw "`$script:$Name not found in the command script or in lib/"
-    }
     # The text a command wrote with Write-Host, ANSI colours removed; other output is left to the caller.
     function script:Get-HostText {
         param($Captured)
@@ -74,13 +58,9 @@ BeforeAll {
         if ($DaysOld -gt 0) { (Get-Item -LiteralPath $Path).LastWriteTime = (Get-Date).AddDays(-$DaysOld) }
     }
 
-    $script:PurgeFiles = @(Join-Path $script:Root 'bin\purge.ps1') + $script:LibScripts
     $script:OptimizeFiles = @(Join-Path $script:Root 'bin\optimize.ps1') + $script:LibScripts
 
-    foreach ($name in @('Find-Projects', 'Find-ProjectArtifacts', 'Get-PurgeProjectDirectories', 'Get-PurgeDisplayPath', 'Test-PurgeArtifactKind', 'Test-PurgeArtifactContent', 'Invoke-PurgeGit')) {
-        Import-CommandFunction -Name $name -Files $script:PurgeFiles
-    }
-    Import-CommandVariable -Name 'ArtifactPatterns' -Files $script:PurgeFiles
+    # The purge discovery is lib\clean\projects.ps1 (loaded above); its result object is pinned below.
     foreach ($name in @('Test-DiskHealth', 'Get-SystemHealth', 'Show-SystemHealth', 'Get-SystemDriveLetter')) {
         Import-CommandFunction -Name $name -Files $script:OptimizeFiles
     }
@@ -198,29 +178,43 @@ Describe 'sw purge discovery result' {
         Write-Bytes -Path (Join-Path $script:Base 'app/node_modules/a.js') -Count 1500
         Write-Bytes -Path (Join-Path $script:Base 'py/requirements.txt') -Count 10
         Write-Bytes -Path (Join-Path $script:Base 'py/.venv/bin/python') -Count 3000
+        Write-Bytes -Path (Join-Path $script:Base 'py/.venv/pyvenv.cfg') -Count 0
+        Mock Get-SwPurgeDriveType { 'Fixed' }
         Mock Get-SwPathSnapshot { [pscustomobject]@{ Path = $Path } }
         Mock Test-SwPathSnapshot { $true }
-        Mock Write-Progress {}
         Mock Remove-Item { throw 'Remove-Item must not run in a discovery' }
     }
 
     It 'Keeps the project and artifact objects that the selection menu and the removal use' {
-        $projects = @(Find-Projects -SearchPaths @($script:Base))
+        $preview = Get-SwPurgePreview -SearchPaths @($script:Base)
+        $projects = @($preview.Projects)
         $projects.Count | Should -Be 2
         @($projects | ForEach-Object Name) | Should -Be @('py', 'app')
         $app = $projects | Where-Object Name -eq 'app'
         $app.Path | Should -Be (Join-Path $script:Base 'app')
         $app.Marker | Should -Be 'package.json'
         $app.DisplayPath | Should -Not -BeNullOrEmpty
-        $app.TotalSizeKB | Should -Be 2
-        $app.TotalSizeHuman | Should -Not -BeNullOrEmpty
+        $app.TotalBytes | Should -Be 1500
+        $app.SizeComplete | Should -BeTrue
+        $app.Recent | Should -BeOfType [bool]
         $artifact = @($app.Artifacts)[0]
         $artifact.Name | Should -Be 'node_modules'
+        $artifact.Path | Should -Be (Join-Path $script:Base 'app/node_modules')
         $artifact.Type | Should -Be 'Directory'
         $artifact.Language | Should -Be 'JavaScript/Node.js'
-        $artifact.SizeKB | Should -Be 2
-        $artifact.SizeHuman | Should -Not -BeNullOrEmpty
+        $artifact.SizeBytes | Should -Be 1500
+        $artifact.SizeComplete | Should -BeTrue
+        $artifact.RelativePath | Should -Be 'node_modules'
+        $artifact.ProjectPath | Should -Be (Join-Path $script:Base 'app')
+        $artifact.VirtualEnv | Should -BeFalse
+        $artifact.NoGit | Should -BeFalse
+        $artifact.SelectedByDefault | Should -BeOfType [bool]
+        $artifact.InRepository | Should -BeFalse
         $artifact.Snapshot | Should -Not -BeNullOrEmpty
+        $venv = @(($projects | Where-Object Name -eq 'py').Artifacts)[0]
+        $venv.Name | Should -Be '.venv'
+        $venv.VirtualEnv | Should -BeTrue
+        $venv.SelectedByDefault | Should -BeFalse
         Test-Path -LiteralPath (Join-Path $script:Base 'app/node_modules/a.js') | Should -BeTrue
     }
 }

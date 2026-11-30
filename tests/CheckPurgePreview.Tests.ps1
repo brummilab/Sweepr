@@ -1,15 +1,16 @@
 # Sweepr - F-03a: project artifacts as data (Get-SweeprPurgePreview)
 #
-# Fixes the interface that `sw check` builds on, before it exists. The discovery of `sw purge`
-# (Find-Projects and its helpers) moves from bin/purge.ps1 to
-#   lib/clean/projects.ps1  Get-SweeprPurgePreview -SearchPaths <string[]>
+# Fixes the interface that `sw check` builds on. The discovery of `sw purge` lives in
+#   lib/clean/projects.ps1  Get-SwPurgePreview, and the old name Get-SweeprPurgePreview forwards to it:
+#                           Get-SweeprPurgePreview -SearchPaths <string[]>
 #                             [-MaxDepth <int> = 4] [-MaxSecondsPerRoot <int> = 15] [-MaxTotalSeconds <int>]
 #                             [-MaxSizeFiles <int>]
 #
 # Result (one object, no prompt, no menu, no console output, nothing is removed):
 #   Projects     [array]  sorted by TotalBytes, largest first:
 #                         Path, Name, DisplayPath, Marker, TotalBytes [long], SizeComplete [bool],
-#                         Artifacts: Path, Name, Type (Directory|File), Language, SizeBytes [long], SizeComplete [bool]
+#                         Artifacts: Path, Name, Type (always Directory), Language, SizeBytes [long], SizeComplete [bool]
+#                         (files such as *.log are never artifacts; a virtual environment needs its pyvenv.cfg)
 #   TotalBytes   [long]   sum over all projects
 #   Roots        [array]  one per search root, in the given order: Path, Exists [bool], TimedOut [bool]
 #   SkippedUnverified [int]  candidates left out because a safety check (Git) could not confirm them
@@ -21,7 +22,8 @@
 # search of that root (or of all roots) does not start. -MaxSizeFiles n stops measuring one artifact
 # after n files; SizeBytes is then what was counted and SizeComplete is $false.
 # Without -SearchPaths the built-in default folders are searched, never the user's purge_paths.txt.
-# Platform neutral: path identity checks and every changing cmdlet are mocked.
+# Platform neutral: path identity checks, the drive type of the roots (fixed local drive) and every changing
+# cmdlet are mocked.
 
 BeforeAll {
     $script:Root = Split-Path -Parent $PSScriptRoot
@@ -98,7 +100,11 @@ Describe 'Get-SweeprPurgePreview' {
         Write-Bytes -Path (Join-Path $script:App 'node_modules\lib\b.js') -Count 500
         Write-Bytes -Path (Join-Path $script:Py 'requirements.txt') -Count 10
         Write-Bytes -Path (Join-Path $script:Py '.venv/bin/python') -Count 3000
+        # A virtual environment is only offered with its pyvenv.cfg (an empty file adds no bytes).
+        Write-Bytes -Path (Join-Path $script:Py '.venv/pyvenv.cfg') -Count 0
 
+        # Only a root on a fixed local drive is searched; a test folder has no drive letter on every host.
+        Mock Get-SwPurgeDriveType { 'Fixed' }
         Mock Get-SwPathSnapshot { [pscustomobject]@{ Path = $Path } }
         Mock Test-SwPathSnapshot { $true }
         foreach ($name in $script:ChangingCommands) { Mock $name ([scriptblock]::Create("throw '$name must not run in a preview'")) }
@@ -144,15 +150,14 @@ Describe 'Get-SweeprPurgePreview' {
             $result.TotalBytes | Should -Be 4500
         }
 
-        It 'Reports a file artifact such as a log file with its type and size' {
+        It 'Never reports a log file as an artifact and does not count its size' {
             Write-Bytes -Path (Join-Path $script:App 'debug.log') -Count 200
             $result = Get-SweeprPurgePreview -SearchPaths @($script:Base)
             $project = (Find-Hit $result $script:App)[0]
-            $log = @($project.Artifacts | Where-Object Name -eq 'debug.log')
-            $log.Count | Should -Be 1
-            $log[0].Type | Should -Be 'File'
-            $log[0].SizeBytes | Should -Be 200
-            $project.TotalBytes | Should -Be 1700
+            @($project.Artifacts | Where-Object Name -eq 'debug.log').Count | Should -Be 0
+            @($project.Artifacts | Where-Object { $_.Type -ne 'Directory' }).Count | Should -Be 0
+            $project.TotalBytes | Should -Be 1500
+            Test-Path -LiteralPath (Join-Path $script:App 'debug.log') | Should -BeTrue
         }
 
         It 'Does not list a folder without a project marker, and not a project without artifacts' {
@@ -233,6 +238,7 @@ Describe 'Get-SweeprPurgePreview' {
 
         It 'Measures an artifact only up to the file limit and says the size is a lower bound' {
             foreach ($index in 1..10) { Write-Bytes -Path (Join-Path $script:Py "venv\file$index") -Count 100 }
+            Write-Bytes -Path (Join-Path $script:Py 'venv\pyvenv.cfg') -Count 0
             $result = Get-SweeprPurgePreview -SearchPaths @($script:Py) -MaxSizeFiles 3
             $project = (Find-Hit $result $script:Py)[0]
             $venv = @($project.Artifacts | Where-Object Name -eq 'venv')[0]
@@ -246,6 +252,7 @@ Describe 'Get-SweeprPurgePreview' {
 
         It 'Measures the full size when the limit is not reached' {
             foreach ($index in 1..10) { Write-Bytes -Path (Join-Path $script:Py "venv\file$index") -Count 100 }
+            Write-Bytes -Path (Join-Path $script:Py 'venv\pyvenv.cfg') -Count 0
             $result = Get-SweeprPurgePreview -SearchPaths @($script:Py) -MaxSizeFiles 50
             $venv = @((Find-Hit $result $script:Py)[0].Artifacts | Where-Object Name -eq 'venv')[0]
             $venv.SizeComplete | Should -BeTrue
@@ -257,7 +264,7 @@ Describe 'Get-SweeprPurgePreview' {
     Context 'Unverified candidates' {
         It 'Leaves out an artifact in a repository when Git cannot confirm it, and says so' {
             [void][IO.Directory]::CreateDirectory((Join-Path $script:App '.git'))
-            Mock Invoke-PurgeGit { $null }
+            Mock Invoke-SwGitQuery { $null }
             $result = Get-SweeprPurgePreview -SearchPaths @($script:App)
             @($result.Projects).Count | Should -Be 0
             $result.SkippedUnverified | Should -BeGreaterThan 0
@@ -273,9 +280,9 @@ Describe 'Get-SweeprPurgePreview' {
             $config = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
             [void][IO.Directory]::CreateDirectory($config)
             [IO.File]::WriteAllText((Join-Path $config 'purge_paths.txt'), $script:Base)
-            $script:ConfigFile = Join-Path $config 'purge_paths.txt'
             $savedConfigPath = $script:Config.ConfigPath
-            $savedDefaults = $script:DefaultSearchPaths
+            # The variable is an optional seam: it may not exist before a test sets it.
+            $savedDefaults = Get-Variable -Name DefaultSearchPaths -Scope Script -ValueOnly -ErrorAction SilentlyContinue
             try {
                 $script:Config.ConfigPath = $config
                 $script:DefaultSearchPaths = @($defaults)
@@ -311,10 +318,10 @@ Describe 'Get-SweeprPurgePreview' {
 
 Describe 'lib/clean/projects.ps1 on its own' {
     It 'Loads on its own in a new process and defines its functions' {
-        $result = Invoke-FreshLoad -File (Join-Path $script:LibDir 'clean\projects.ps1') -Functions @('Get-SweeprPurgePreview', 'Find-Projects')
+        $result = Invoke-FreshLoad -File (Join-Path $script:LibDir 'clean\projects.ps1') -Functions @('Get-SwPurgePreview', 'Get-SweeprPurgePreview')
         $result.Err | Should -BeNullOrEmpty
         $result.ExitCode | Should -Be 0
-        foreach ($name in @('Get-SweeprPurgePreview', 'Find-Projects')) {
+        foreach ($name in @('Get-SwPurgePreview', 'Get-SweeprPurgePreview')) {
             $result.Out | Should -Match "FOUND $name"
         }
     }
