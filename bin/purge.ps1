@@ -1168,7 +1168,7 @@ function Invoke-SwPurgeMain {
             $noneExists = $true
             foreach ($root in $roots) { if ([bool](Get-SwPurgeField $root 'Exists' $true)) { $noneExists = $false } }
         }
-        $missing = 'None of the folders in purge_paths.txt exists. Edit the list with: sw purge --paths'
+        $missing = 'none of the folders in purge_paths.txt exists. Edit the list with: sw purge --paths'
 
         if ($asJson) {
             $script:SwPurgeListJson = ConvertTo-SwPurgeListJson -Preview $preview
@@ -1248,6 +1248,8 @@ function Invoke-SwPurgeMain {
         return 0
     }
     catch {
+        # After an exception nothing may reach standard output, not even a list that was already built.
+        $script:SwPurgeListJson = $null
         Write-SwPurgeMessage -Level Error -Message ('sw purge failed: ' + $_.Exception.Message) -Diagnostic:$asJson
         return 1
     }
@@ -1257,7 +1259,12 @@ function Invoke-SwPurgeMain {
 # Start
 # ============================================================================
 
+# True when the file was dot-sourced: then it only defines functions and loads modules.
 $script:SwPurgeDotSourced = ($MyInvocation.InvocationName -eq '.')
+# The message of the installation folder check, or $null when the folder is fine.
+$script:SwPurgeProblem = $null
+# The exit code of the run; 1 until the run has ended.
+$script:SwPurgeExit = 1
 
 if (-not $script:SwPurgeDotSourced) {
     Set-StrictMode -Version Latest
@@ -1286,7 +1293,6 @@ catch {
 }
 
 if (-not $script:SwPurgeDotSourced) {
-    $script:SwPurgeExit = 1
     try {
         $script:SwPurgeExit = Invoke-SwPurgeMain -DryRun $DryRun.IsPresent -List $List.IsPresent -Paths $Paths.IsPresent `
             -DebugMode $DebugMode.IsPresent -ShowHelp $ShowHelp.IsPresent

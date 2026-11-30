@@ -1400,6 +1400,19 @@ Describe 'Invoke-SwPurgeMain: a purge_paths.txt that names no existing folder' {
         $script:HostLines.Count | Should -Be 0
     }
 
+    It 'F-8 writes the message in exactly the spelling of the message table, in lower case' {
+        (Invoke-Main -DryRun) | Should -Be 0
+        (Get-AllText).Contains('none of the folders in purge_paths.txt exists') | Should -BeTrue
+        (Get-AllText).Contains('sw purge --paths') | Should -BeTrue
+    }
+
+    It 'PU-4 PU-28 leaves $script:SwPurgeListJson empty and gives 1 when an error follows the building of the JSON text' {
+        $script:AsJson = $true
+        Mock Write-SwPurgeMessage { if ($Level -eq 'Warning') { throw 'message failure' } }
+        (Invoke-Main -List) | Should -Be 1
+        $script:SwPurgeListJson | Should -BeNullOrEmpty
+    }
+
     It 'PU-7 does not say it when the file holds one folder that exists' {
         $real = New-Dir (P $script:Work 'real')
         $null = New-Text (P $script:Config.ConfigPath 'purge_paths.txt') ($script:Gone + "`n" + $real)
