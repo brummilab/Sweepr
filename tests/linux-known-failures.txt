@@ -387,6 +387,9 @@ install.ps1 -Uninstall.Keeps config behind a junction at .config
 install.ps1 -Uninstall.Keeps config behind a junction at sweepr
 install.ps1 -Uninstall.Knows every top-level entry and docs file the repository ships
 install.ps1 -Uninstall.Records the cache removal in the operation log
+purge_paths.txt entries (H1/H2 for the purge search paths).Normalizes a forward-slash entry to the path it means [W]
+purge_paths.txt entries (H1/H2 for the purge search paths).Normalizes a percent-variable entry to the path it means [W]
+purge_paths.txt entries (H1/H2 for the purge search paths).Normalizes a tilde entry to the path it means [W]
 sw --help and --version.Reports the version, platform and install method
 sw --help and --version.Returns failure for an unknown command from the installed File entrypoint
 sw --help and --version.Shows the logo with the website and the command layout
