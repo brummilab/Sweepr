@@ -17,6 +17,7 @@ Planned work. The order may change. Please report wishes and bugs as an [issue](
 - Launcher `sw.exe`, notice about new versions
 - Leaner `sw analyze` and `sw status`; `sw analyze` shows OneDrive folders without deleting in them
 - `sw clean` reworked: `--system` now only removes old Windows error reports in `ProgramData` (the targets under `C:\Windows` had no effect), exit code 1 when a section stops; developer and application caches reworked: tool caches only through the tool's own command, Office and Drive temporary files only when old and the app is closed, game recordings only from the recording apps' own folders
+- `sw purge` reworked: in Git repositories only ignored artifacts, never tracked content; virtual environments, artifacts without Git and recently changed projects only when chosen; new `--list` (JSON when redirected); without a console it only lists
 
 ## Next
 

@@ -4,7 +4,7 @@ Read only the section matching the change. [Engineering rules](engineering-rules
 
 ## PowerShell path and Git probes
 
-Windows PowerShell 5.1 can return no item for a missing `.git` path without the expected exception, including under bracket-containing paths. Absence of an exception is not proof of existence. The purge ancestor probe uses `File.GetAttributes` and classifies only file/path-not-found errors as missing; other failures retain the candidate. Read its current implementation in [bin/purge.ps1](../bin/purge.ps1) before changing the probe.
+Windows PowerShell 5.1 can return no item for a missing `.git` path without the expected exception, including under bracket-containing paths. Absence of an exception is not proof of existence. The purge ancestor probe uses `File.GetAttributes` and classifies only file/path-not-found errors as missing; other failures retain the candidate. Read its current implementation in [lib/clean/projects.ps1](../lib/clean/projects.ps1) before changing the probe.
 
 Git for Windows rejects `GIT_CONFIG_GLOBAL=NUL` in the tested configuration; the isolated purge process uses `/dev/null`. Preserve its Git environment isolation, literal case-insensitive pathspecs and explicit UTF-8 output decoding. Test a tracked artifact and an eligible untracked artifact under the same bracket-containing path. A test that only expects zero candidates can pass because discovery is entirely broken. [PurgeBoundary.Tests.ps1](../tests/PurgeBoundary.Tests.ps1) includes these controls, Unicode paths and inherited index/pathspec overrides.
 

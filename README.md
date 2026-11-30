@@ -157,6 +157,7 @@ sw clean --whitelist         # Manage protected paths
 sw clean --system            # Also old Windows error reports in ProgramData (administrator PowerShell)
 sw clean --game-media        # Also game recordings older than 90 days (folders the recording apps create)
 sw purge --paths             # Set project search folders
+sw purge --list              # List projects and artifacts only (JSON when redirected)
 sw analyze D:\               # Analyze another drive
 sw uninstall --list          # List installed apps (JSON when redirected)
 sw analyze --json D:\        # Disk report as JSON
@@ -182,6 +183,7 @@ Sweepr can delete files, so paths are validated and system and profile folders a
 - Look at `clean`, `uninstall` and `purge` with `--dry-run` first, add `--debug` when needed
 - `sw clean` empties the caches of npm, pnpm, pip, Go and mise only with the tool's own clean command, in the folder the tool reports; if the tool is missing or its answer is unclear, the cache stays. Office and Google Drive temporary files go only when they are older than 7 days and the app is not running
 - `sw clean` ends with exit code 1 when a section stops on an unexpected error or the run cannot start; a single skipped or failed item keeps exit code 0
+- `sw purge` searches the project folders (`Documents\GitHub`, `source\repos`, `Projects`, `Code`, `repos` and similar under the profile, `D:\Projects`, `D:\Code`, `D:\Development`; `sw purge --paths` replaces the list) on local drives only. In a Git repository it offers only artifacts that the repository's `.gitignore` or `.git/info/exclude` ignores, never tracked content; when Git cannot confirm it, the artifact is not offered and counted as not verified. Virtual environments (`.venv`/`venv` with `pyvenv.cfg`) and `build`, `dist`, `bin`, `obj`, `target` outside a Git repository are marked and only removed when chosen one by one; projects changed in the last 7 days are marked "recent" and left out of select all. Without an interactive console `sw purge` only lists and ends with exit code 1
 - `clean` and `purge` delete permanently; verified `uninstall` leftovers and files deleted in `sw analyze` go to the Recycle Bin
 - `sw analyze` shows OneDrive and other cloud folders but never deletes in them; files that are only online count as 0 bytes on the disk and appear as "online". Links, protected folders and Sweepr's data folders cannot be deleted there either. `sw analyze` does not read the whitelist yet
 - Run as a normal user; system steps run only in an administrator PowerShell

@@ -157,6 +157,7 @@ sw clean --whitelist         # Geschützte Pfade verwalten
 sw clean --system            # Zusätzlich alte Windows-Fehlerberichte unter ProgramData (Administrator-PowerShell)
 sw clean --game-media        # Zusätzlich Spielaufnahmen älter als 90 Tage (Ordner der Aufnahmeprogramme)
 sw purge --paths             # Projekt-Suchordner festlegen
+sw purge --list              # Projekte und Artefakte nur auflisten (JSON bei Umleitung)
 sw analyze D:\               # Anderes Laufwerk analysieren
 sw uninstall --list          # Installierte Apps auflisten (JSON, wenn umgeleitet)
 sw analyze --json D:\        # Disk-Report als JSON
@@ -182,6 +183,7 @@ Sweepr kann Dateien löschen, deshalb werden Pfade validiert und System- sowie P
 - `clean`, `uninstall` und `purge` zuerst mit `--dry-run` ansehen, bei Bedarf `--debug` dazu
 - `sw clean` leert die Caches von npm, pnpm, pip, Go und mise nur mit dem eigenen Aufräumbefehl des Werkzeugs, in dem Ordner, den das Werkzeug nennt; fehlt das Werkzeug oder ist seine Antwort unklar, bleibt der Cache. Temporäre Dateien von Office und Google Drive gehen nur, wenn sie älter als 7 Tage sind und das Programm nicht läuft
 - `sw clean` endet mit Exit-Code 1, wenn ein Abschnitt an einem unerwarteten Fehler abbricht oder der Lauf nicht beginnen kann; ein einzelner übersprungener oder fehlgeschlagener Eintrag lässt den Exit-Code bei 0
+- `sw purge` durchsucht die Projektordner (`Documents\GitHub`, `source\repos`, `Projects`, `Code`, `repos` und ähnliche unter dem Profil, `D:\Projects`, `D:\Code`, `D:\Development`; `sw purge --paths` ersetzt die Liste) nur auf lokalen Laufwerken. In einem Git-Repository bietet es nur Artefakte an, die die `.gitignore` des Repositorys oder `.git/info/exclude` ignoriert, nie verfolgte Inhalte; kann Git das nicht bestätigen, wird das Artefakt nicht angeboten und als „nicht geprüft“ gezählt. Virtuelle Umgebungen (`.venv`/`venv` mit `pyvenv.cfg`) sowie `build`, `dist`, `bin`, `obj`, `target` außerhalb eines Git-Repositorys sind gekennzeichnet und werden nur einzeln gewählt entfernt; Projekte mit Änderungen in den letzten 7 Tagen sind als „recent“ gekennzeichnet und von „alle auswählen“ ausgenommen. Ohne interaktive Konsole listet `sw purge` nur auf und endet mit Exit-Code 1
 - `clean` und `purge` löschen endgültig; verifizierte `uninstall`-Reste und in `sw analyze` gelöschte Dateien gehen in den Papierkorb
 - `sw analyze` zeigt OneDrive- und andere Cloud-Ordner, löscht dort aber nie; Dateien, die nur online liegen, zählen auf dem Datenträger mit 0 Byte und erscheinen als „online“. Links, geschützte Ordner und die Datenordner von Sweepr lassen sich dort ebenfalls nicht löschen. Die Whitelist liest `sw analyze` noch nicht
 - Als normaler Benutzer ausführen; System-Schritte laufen nur in einer Administrator-PowerShell

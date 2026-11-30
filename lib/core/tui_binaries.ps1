@@ -414,7 +414,8 @@ function Invoke-SwNativeTool {
     .SYNOPSIS
         Runs a program by its absolute path and returns ExitCode, StdOut, StdErr and TimedOut.
     .DESCRIPTION
-        The only place that starts go or git. No shell, no window and no input: the arguments are quoted
+        The shared way to start go or git (the project search starts git itself, with its own
+        isolated environment). No shell, no window and no input: the arguments are quoted
         one by one into the command line, so a blank, a quote or a shell character in one of them stays
         part of that argument. Both output streams are read at the same time, so a large output cannot
         block the program. After TimeoutSeconds the program and the processes it started are ended and
