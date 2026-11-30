@@ -1113,7 +1113,7 @@ function Get-SwPurgePreview {
             $facts = $member.Facts
             $folderPath = [string]$member.Path
 
-            # K1 to K3: name, proof, link, identity, protection.
+            # Name, proof, link, identity and protection.
             $candidates = New-Object 'System.Collections.Generic.List[object]'
             foreach ($name in $facts.Folders) {
                 if (-not [regex]::IsMatch($name, '\A[\x20-\x7E]+\z')) { continue }
@@ -1130,13 +1130,13 @@ function Get-SwPurgePreview {
             }
             if ($candidates.Count -eq 0) { continue }
 
-            # K4: repository or not, without a process.
+            # Repository or not, decided without a process.
             if ($total.Elapsed.TotalSeconds -ge $MaxTotalSeconds) { $timeIsUp = $true; $skipped += $candidates.Count; continue }
             $state = Get-SwPurgeRepositoryState -ProjectPath $folderPath -Cache $markers
             if ($state -ceq 'blocked') { $skipped += $candidates.Count; Write-SwDebug ('not checked (version control state unknown): ' + $folderPath); continue }
             $inRepository = ($state -ceq 'git')
 
-            # K5: Git, only inside a repository.
+            # Git, only inside a repository.
             $verdict = $null
             if ($inRepository) {
                 $verdict = @{}
@@ -1153,7 +1153,7 @@ function Get-SwPurgePreview {
                     if ($word -ceq 'drop') { continue }
                     if ($word -cne 'offer') { $skipped++; continue }
                 }
-                # K6 and K7: one walk gives the content check and the size.
+                # One walk gives the content check and the size.
                 if ($total.Elapsed.TotalSeconds -ge $MaxTotalSeconds) { $timeIsUp = $true; $skipped++; continue }
                 $tree = Get-SwPurgeTreeInfo -Path ([string]$candidate.Path) -MaxFiles $limit
                 if ($tree.Status -ceq 'git') { continue }
