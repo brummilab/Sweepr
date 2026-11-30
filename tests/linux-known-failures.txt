@@ -281,8 +281,8 @@ Remove Command.Help Display.Should show help without error
 Remove-SwItem removes and previews.F-22 [W] removes a file and a folder with their real identity
 Remove-SwItem removes and previews.F-27 [W] moves a folder of the test drive to the Recycle Bin: true, the folder is gone, RECYCLED, no kilobytes
 Remove-SwItem removes and previews.F-27 [W] moves a single file of the test drive to the Recycle Bin: true, the file is gone, RECYCLED, no kilobytes
-Remove-SwPurgeArtifacts with the real helper.PU-37 S-8 [W] leaves a folder of the same name with a new identity, and the moved original
-Remove-SwPurgeArtifacts with the real helper.PU-37 S-8 [W] leaves a node_modules that was replaced by a junction after the search, and its target
+Remove-SwPurgeArtifacts with real file identities.PU-37 S-8 [W] leaves a folder of the same name with a new identity, and the moved original
+Remove-SwPurgeArtifacts with real file identities.PU-37 S-8 [W] leaves a node_modules that was replaced by a junction after the search, and its target
 Resolve-SwDataPaths.A-10 [W] gives Override and the paths as text for a drive that does not exist, without an error
 Resolve-SwDataPaths.A-10 [W] trims and normalizes a drive-letter SWEEPR_DATA_DIR
 Resolve-SwSafePath.B-13 [W] gives the drive root form C:\ for a drive root

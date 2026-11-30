@@ -1504,6 +1504,19 @@ Describe 'Remove-SwPurgeArtifacts with the real helper' {
         @($answer.None).Count | Should -Be 1
         $answer.None[0] | Should -BeFalse
     }
+}
+
+# The identity checks of the removal path need the real file identities, so these cases run without the
+# substitute identities that the other cases use.
+Describe 'Remove-SwPurgeArtifacts with real file identities' {
+    BeforeEach {
+        Set-StrictMode -Version Latest
+        $ErrorActionPreference = 'Stop'
+        Initialize-Case -RealIdentity
+        Reset-SwCleanupStats
+        $script:SweeprDryRunMode = $false
+    }
+    AfterEach { Stop-Case }
 
     It 'PU-37 S-8 [W] leaves a node_modules that was replaced by a junction after the search, and its target' {
         Assert-Windows
