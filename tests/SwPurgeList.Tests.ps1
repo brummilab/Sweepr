@@ -668,7 +668,7 @@ BeforeAll {
         $reason = $null
         if ($Recent) { $reason = 'changed'; if ($RecentReason.Length -gt 0) { $reason = $RecentReason } }
         [pscustomobject]@{
-            Path = $Path; Name = [System.IO.Path]::GetFileName($Path.TrimEnd([char[]]@('\', '/'))); DisplayPath = $DisplayPath; Marker = $Marker
+            Path = $Path; Name = $Path.TrimEnd([char[]]@('\', '/')).Split([char[]]@('\', '/'))[-1]; DisplayPath = $DisplayPath; Marker = $Marker
             TotalBytes = $total; SizeComplete = $complete; Artifacts = @($artifacts.ToArray()); Recent = [bool]$Recent; RecentReason = $reason
         }
     }
