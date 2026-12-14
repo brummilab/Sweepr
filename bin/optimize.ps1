@@ -798,7 +798,7 @@ function Start-SwOptimizeRun {
                     if ($days -eq 1) { $noun = 'day' }
                     Write-SwInfo ('Last update installed ' + $installed.ToString('yyyy-MM-dd', [System.Globalization.CultureInfo]::InvariantCulture) + ' (' + [string]$days + ' ' + $noun + ' ago)')
                 }
-                else { Write-SwInfo 'The date of the last update unknown' }
+                else { Write-SwInfo 'Last update installed: unknown' }
             }
             else { Write-SwInfo 'The last installed update could not be read' }
         }

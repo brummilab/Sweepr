@@ -671,10 +671,10 @@ Describe 'the section Windows Update' {
         (Get-SectionText 'Windows Update') | Should -Match '2026-10-17'
     }
 
-    It 'OP-22 an update date that is unknown while the part is measured: the date of the last update unknown, and no problem' {
+    It 'OP-22 an update date that is unknown while the part is measured: the line says it is unknown, and no problem' {
         $script:Health.Updates = [pscustomobject]@{ Measured = $true; Reason = $null; LastInstalledOn = $null; DaysSinceLastInstall = $null; Recent = @() }
         $null = Invoke-Run -DryRun $false
-        (Get-SectionText 'Windows Update') | Should -Match 'date of the last update unknown'
+        (Get-SectionText 'Windows Update') | Should -Match 'Last update installed: unknown'
         (Get-FrameText) | Should -Match 'Problems found: 0'
     }
 

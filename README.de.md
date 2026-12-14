@@ -13,7 +13,7 @@
 
 - **Deep Clean** (`sw clean`): Temp-Dateien, Caches, Logs und Browser-Reste entfernen
 - **Deinstallieren** (`sw uninstall`): Apps mit ihrem eigenen Uninstaller entfernen und Reste-Ordner aufräumen
-- **Optimieren** (`sw optimize`): Systemlaufwerk optimieren (nur bei gesunder Platte; ohne Konsole nur SSD-Trim), Systemabbild prüfen und auf Wunsch reparieren, Systemdateiprüfung auf Wunsch, Bericht mit den gefundenen Problemen; startet Windows nie neu
+- **Optimieren** (`sw optimize`): Systemlaufwerk optimieren (braucht Administratorrechte und Netzstrom; nur bei gesunder Platte; ohne Konsole nur SSD-Trim), Systemabbild prüfen und auf Wunsch reparieren, Systemdateiprüfung auf Wunsch, Bericht mit den gefundenen Problemen; startet Windows nie neu
 - **Speicheranalyse** (`sw analyze`): interaktiver Disk-Explorer (TUI), große Dateien finden
 - **Live-Monitoring** (`sw status`): CPU, RAM, Disk, Netzwerk, Prozesse in Echtzeit
 - **Projekt-Purge** (`sw purge`): alte Build-Artefakte (`node_modules`, `bin/obj`, …) entfernen

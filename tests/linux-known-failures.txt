@@ -415,20 +415,12 @@ sw history on real Windows (H-1, H-12, S2, S6).H-12 exits 1 with the path in the
 sw history on real Windows (H-1, H-12, S2, S6).H-12 throws when access to the log is denied by an ACL
 sw optimize acceptance on real Windows.[W] Get-SwHealth reads the real machine without administrator questions and changes nothing
 sw optimize acceptance on real Windows.[W] Optimize-Volume and Repair-WindowsImage accept the parameters the actions pass
-sw optimize steps.Allows a laptop only with complete online non-discharging power evidence
-sw optimize steps.An unrelated unhealthy disk does not block the healthy system disk
-sw optimize steps.Checks target disk health before optimization and keeps a failing target untouched
 sw optimize steps.Counts only the steps it lists in an elevated dry run
-sw optimize steps.Keeps disk optimization off battery and unknown power: battery
-sw optimize steps.Keeps disk optimization off battery and unknown power: partial
-sw optimize steps.Keeps disk optimization off battery and unknown power: unknown
 sw optimize steps.Never resets Winsock or rebuilds search, icon, font or Store caches when elevated
-sw optimize steps.No longer defines the removed repair functions
 sw optimize steps.Still checks the target disk when physical inventory fails: Healthy
 sw optimize steps.Still checks the target disk when physical inventory fails: Unhealthy
 sw optimize steps.Still checks the target disk when physical inventory fails: Unknown
 sw optimize steps.Still checks the target disk when physical inventory fails: Warning
-sw optimize steps.Unknown disk health does not invent a critical failure
 sw optimize steps.Uses the singular noun when a non-admin dry run has one step
 sw purge accounting.Counts each removed artifact's size once
 sw remove.Asks with the install path and removes on y
