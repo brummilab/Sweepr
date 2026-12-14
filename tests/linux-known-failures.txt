@@ -413,6 +413,8 @@ sw history on real Windows (H-1, H-12, S2, S6).H-1 reads %USERPROFILE%\.config\s
 sw history on real Windows (H-1, H-12, S2, S6).H-1 reads data\config\operations.log next to the program folder in portable mode
 sw history on real Windows (H-1, H-12, S2, S6).H-12 exits 1 with the path in the message when access to the log is denied by an ACL
 sw history on real Windows (H-1, H-12, S2, S6).H-12 throws when access to the log is denied by an ACL
+sw optimize acceptance on real Windows.[W] Get-SwHealth reads the real machine without administrator questions and changes nothing
+sw optimize acceptance on real Windows.[W] Optimize-Volume and Repair-WindowsImage accept the parameters the actions pass
 sw optimize steps.Allows a laptop only with complete online non-discharging power evidence
 sw optimize steps.An unrelated unhealthy disk does not block the healthy system disk
 sw optimize steps.Checks target disk health before optimization and keeps a failing target untouched

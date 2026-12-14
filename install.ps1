@@ -994,6 +994,7 @@ function Get-SweeprInstallNestedFiles {
         "tests\linux-known-failures.txt"
         "tests\LiteralPath.Tests.ps1"
         "tests\Optimize.Tests.ps1"
+        "tests\OptimizeAcceptance.Tests.ps1"
         "tests\Protection.Tests.ps1"
         "tests\Portable.Tests.ps1"
         "tests\PurgeBoundary.Tests.ps1"
