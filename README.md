@@ -13,7 +13,7 @@
 
 - **Deep clean** (`sw clean`): remove temp files, caches, logs and browser leftovers
 - **Uninstall** (`sw uninstall`): remove apps with their own uninstaller and clean up leftover folders
-- **Optimize** (`sw optimize`): flush DNS, optimize the system drive, check disk health
+- **Optimize** (`sw optimize`): optimize the system drive (healthy disk only; without a console only an SSD is trimmed), check the system image and repair it on request, run System File Checker on request, report the problems found; never restarts Windows
 - **Disk analysis** (`sw analyze`): interactive disk explorer (TUI), find large files
 - **Live monitoring** (`sw status`): CPU, RAM, disk, network and processes in real time
 - **Project purge** (`sw purge`): remove old build artifacts (`node_modules`, `bin/obj`, ...)
@@ -127,7 +127,7 @@ Look at someone else's PC without installing or changing anything:
 sw                           # Interactive menu
 sw clean                     # Clean up
 sw uninstall                 # Remove apps and leftovers
-sw optimize                  # Refresh caches and services
+sw optimize                  # Check the system, optimize the system drive
 sw analyze                   # Disk explorer
 sw status                    # Live system monitor
 sw purge                     # Remove project build artifacts
