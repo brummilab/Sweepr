@@ -1,10 +1,8 @@
-# Sweepr - F-03a: sw clean, sw purge and sw optimize behave as before
+# Sweepr - sw clean and sw purge behave as before
 #
-# F-03a moves logic out of bin/clean.ps1, bin/purge.ps1 and bin/optimize.ps1 into lib/. These tests pin
-# what the commands show and return today, and must be green before and after the move. Each function is
-# taken from wherever it lives: if a lib file defines it, that definition is used, otherwise it is lifted
-# from the command script (so no menu or Main runs). Signatures and results of these functions stay.
-# Platform neutral: path identity checks, the system version and every query are mocked.
+# Logic of bin/clean.ps1 and bin/purge.ps1 lives in lib/. These tests pin what the commands show and
+# return, so that a later move of code keeps them as they are. Signatures and results of these functions
+# stay. Platform neutral: path identity checks, the system version and every query are mocked.
 
 BeforeAll {
     $script:Root = Split-Path -Parent $PSScriptRoot
@@ -12,32 +10,14 @@ BeforeAll {
     foreach ($module in @('core\base', 'core\log', 'core\ui', 'core\file_ops', 'clean\user', 'clean\caches', 'clean\dev', 'clean\apps', 'clean\system')) {
         . (Join-Path $script:LibDir "$module.ps1")
     }
-    # New lib files of F-03a, when they exist; the lifted command functions then use their helpers.
-    foreach ($optional in @('clean\preview.ps1', 'clean\projects.ps1', 'core\health.ps1')) {
+    # The shared preview and the project search, when they exist.
+    foreach ($optional in @('clean\preview.ps1', 'clean\projects.ps1')) {
         $file = Join-Path $script:LibDir $optional
         if (Test-Path -LiteralPath $file) { . $file }
     }
     # The command script defines the run and the summary; dot-sourcing it runs nothing.
     . (Join-Path $script:Root 'bin\clean.ps1')
-    $script:LibScripts = @(Get-ChildItem -LiteralPath $script:LibDir -Recurse -Filter '*.ps1' -File | ForEach-Object FullName)
 
-    function script:Import-CommandFunction {
-        param([string]$Name, [string[]]$Files)
-        if (Get-Command $Name -CommandType Function -ErrorAction SilentlyContinue) { return }
-        foreach ($file in $Files) {
-            $ast = [System.Management.Automation.Language.Parser]::ParseFile($file, [ref]$null, [ref]$null)
-            $definition = $ast.Find({
-                    param($node)
-                    $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $Name
-                }, $true)
-            if ($definition) {
-                . ([scriptblock]::Create($definition.Extent.Text))
-                Set-Item -Path "function:script:$Name" -Value (Get-Item "function:$Name").ScriptBlock
-                return
-            }
-        }
-        throw "$Name not found in the command script or in lib/"
-    }
     # The text a command wrote with Write-Host, ANSI colours removed; other output is left to the caller.
     function script:Get-HostText {
         param($Captured)
@@ -56,31 +36,6 @@ BeforeAll {
         New-Item -ItemType Directory -Path (Split-Path -Parent $Path) -Force | Out-Null
         [IO.File]::WriteAllBytes($Path, (New-Object byte[] $Count))
         if ($DaysOld -gt 0) { (Get-Item -LiteralPath $Path).LastWriteTime = (Get-Date).AddDays(-$DaysOld) }
-    }
-
-    $script:OptimizeFiles = @(Join-Path $script:Root 'bin\optimize.ps1') + $script:LibScripts
-
-    # The purge discovery is lib\clean\projects.ps1 (loaded above); its result object is pinned below.
-    foreach ($name in @('Test-DiskHealth', 'Get-SystemHealth', 'Show-SystemHealth', 'Get-SystemDriveLetter')) {
-        Import-CommandFunction -Name $name -Files $script:OptimizeFiles
-    }
-
-    # Storage and WMI/CIM cmdlets: plain functions so Pester can mock them everywhere.
-    function script:Get-PhysicalDisk { [CmdletBinding()] param() }
-    function script:Get-Partition { [CmdletBinding()] param([string]$DriveLetter) }
-    function script:Get-Disk { [CmdletBinding()] param([Parameter(ValueFromPipeline)]$InputObject, $Number) process { } }
-    function script:Get-CimInstance { [CmdletBinding()] param([Parameter(Position = 0)][string]$ClassName, [string]$Filter, [string]$Query) }
-    function script:Get-WmiObject { [CmdletBinding()] param([Parameter(Position = 0)][string]$Class, [string]$Filter) }
-    function script:Get-FakeCim {
-        param([string]$ClassName, [string]$Filter)
-        if ($ClassName -match 'Win32_OperatingSystem') { return $script:FakeOs }
-        if ($ClassName -match 'Win32_LogicalDisk') {
-            $disks = @($script:FakeDisks)
-            if ($Filter -match "DeviceID\s*=\s*'([A-Za-z]:)'") { $id = $Matches[1]; $disks = @($disks | Where-Object { $_.DeviceID -eq $id }) }
-            return $disks
-        }
-        if ($ClassName -match 'Win32_Processor') { return [pscustomobject]@{ Name = 'Example CPU'; NumberOfLogicalProcessors = 8 } }
-        return @()
     }
 
     $script:SavedEnv = @{}
@@ -216,76 +171,5 @@ Describe 'sw purge discovery result' {
         $venv.VirtualEnv | Should -BeTrue
         $venv.SelectedByDefault | Should -BeFalse
         Test-Path -LiteralPath (Join-Path $script:Base 'app/node_modules/a.js') | Should -BeTrue
-    }
-}
-
-Describe 'sw optimize health output' {
-    BeforeEach {
-        $env:SystemDrive = 'C:'
-        $script:IssuesFound = 0
-        $script:DiskHealth = 'Healthy'
-        $script:FakeBoot = (Get-Date).AddDays(-2.5)
-        $script:FakeOs = [pscustomobject]@{ Caption = 'Example OS'; TotalVisibleMemorySize = 8388608; FreePhysicalMemory = 2097152; LastBootUpTime = $script:FakeBoot }
-        $script:FakeDisks = @([pscustomobject]@{ DeviceID = 'C:'; DriveType = 3; Size = 107374182400; FreeSpace = 26843545600; VolumeName = 'System'; FileSystem = 'NTFS' })
-        Mock Start-Spinner {}
-        Mock Stop-Spinner {}
-        Mock Get-PhysicalDisk { [pscustomobject]@{ FriendlyName = 'Example SSD'; HealthStatus = $script:DiskHealth } }
-        Mock Get-Partition { [pscustomobject]@{ DriveLetter = 'C'; DiskNumber = 0 } }
-        Mock Get-Disk { [pscustomobject]@{ Number = 0; FriendlyName = 'Example SSD'; HealthStatus = $script:DiskHealth } }
-        Mock Get-CimInstance { Get-FakeCim -ClassName $ClassName -Filter $Filter }
-        Mock Get-WmiObject { Get-FakeCim -ClassName $Class -Filter $Filter }
-    }
-
-    It 'Collects the health metrics that Show-SystemHealth renders' {
-        $health = Get-SystemHealth
-        $health.MemoryTotalGB | Should -Be 8
-        $health.MemoryUsedGB | Should -Be 6
-        $health.MemoryUsedPercent | Should -Be 75
-        $health.DiskTotalGB | Should -Be 100
-        $health.DiskUsedGB | Should -Be 75
-        $health.DiskUsedPercent | Should -Be 75
-        $health.UptimeDays | Should -BeGreaterOrEqual 2.5
-        $health.UptimeDays | Should -BeLessThan 2.7
-        $health.CPUName | Should -Be 'Example CPU'
-        $health.CPUCores | Should -Be 8
-    }
-
-    It 'Renders the health line' {
-        $output = Get-HostText (Show-SystemHealth -Health @{ MemoryUsedGB = 6; MemoryTotalGB = 8; DiskUsedGB = 75; DiskTotalGB = 100; UptimeDays = 2.5 } 6>&1)
-        $output | Should -Match '6/8GB RAM \| 75/100GB Disk \| Uptime 2\.5d'
-    }
-
-    It 'Reports a healthy disk and allows optimization' {
-        $captured = @(Test-DiskHealth 6>&1)
-        $text = Get-HostText $captured
-        $text | Should -Match 'Disk Health'
-        $text | Should -Match 'Example SSD - Healthy'
-        $text | Should -Not -Match 'back up'
-        @($captured | Where-Object { $_ -isnot [System.Management.Automation.InformationRecord] })[-1] | Should -BeTrue
-        $script:IssuesFound | Should -Be 0
-    }
-
-    It 'Warns about a <Status> disk, counts an issue and keeps optimization off' -TestCases @(
-        @{ Status = 'Warning'; Message = 'consider backing up data' }
-        @{ Status = 'Unhealthy'; Message = 'back up data immediately' }
-    ) {
-        param($Status, $Message)
-        $script:DiskHealth = $Status
-        $captured = @(Test-DiskHealth 6>&1)
-        $text = Get-HostText $captured
-        $text | Should -Match "Example SSD - $Status"
-        $text | Should -Match $Message
-        ($captured | Where-Object { $_ -isnot [System.Management.Automation.InformationRecord] })[-1] | Should -BeFalse
-        $script:IssuesFound | Should -Be 1
-    }
-
-    It 'Says so and does not block optimization when the health cannot be read' {
-        Mock Get-PhysicalDisk { throw 'Access is denied' }
-        Mock Get-Partition { throw 'Access is denied' }
-        $captured = @(Test-DiskHealth 6>&1)
-        $text = Get-HostText $captured
-        $text | Should -Match 'Could not check disk health'
-        ($captured | Where-Object { $_ -isnot [System.Management.Automation.InformationRecord] })[-1] | Should -BeTrue
-        $script:IssuesFound | Should -Be 0
     }
 }

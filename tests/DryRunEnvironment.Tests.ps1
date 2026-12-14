@@ -2,27 +2,14 @@
 BeforeAll {
     $script:Root = Split-Path -Parent $PSScriptRoot
     # The command script defines Invoke-SwCleanMain and Start-SwCleanRun; dot-sourcing it runs nothing.
-    # It comes first so that the stubs below win over the modules it loads.
     . (Join-Path $script:Root 'bin\clean.ps1')
     $script:SavedGuard = $script:SweeprCleanPathGuard
-    function Import-EntryMain([string]$Name) {
-        $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $script:Root "bin\$Name.ps1"),[ref]$null,[ref]$null)
-        $definition = $ast.Find({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Main'},$true)
-        Set-Item function:script:Main ([scriptblock]::Create($definition.Body.Extent.Text.TrimStart('{').TrimEnd('}')))
-    }
-    function Get-SystemHealth { @{} }
-    function Start-Spinner { param($Message) }
-    function Stop-Spinner {}
-    function Show-SystemHealth { param($Health) }
-    function Optimize-DiskDrive {}
-    function Clear-DnsCache {}
-    function Optimize-Network {}
-    function Get-StartupPrograms {}
-    function Test-DiskHealth { $true }
-    function Test-WindowsUpdate {}
-    function Test-SystemImage {}
-    function Test-IsAdmin { $false }
-    function Show-OptimizeSummary {}
+    # The option handling of sw optimize, taken from its script; the run itself is a stand-in.
+    $optimizeAst = [Management.Automation.Language.Parser]::ParseFile((Join-Path $script:Root 'bin\optimize.ps1'), [ref]$null, [ref]$null)
+    $definition = $optimizeAst.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Invoke-SwOptimizeMain' }, $true)
+    . ([scriptblock]::Create($definition.Extent.Text))
+    Set-Item -Path function:script:Invoke-SwOptimizeMain -Value (Get-Item function:Invoke-SwOptimizeMain).ScriptBlock
+    function script:Start-SwOptimizeRun { param([bool]$IsDryRun) throw 'Start-SwOptimizeRun must be mocked' }
 }
 Describe 'Environment dry-run at command entrypoints' {
     BeforeEach {
@@ -62,11 +49,18 @@ Describe 'Environment dry-run at command entrypoints' {
         Should -Invoke Start-SwCleanRun -Times 1 -Exactly -ParameterFilter { $IncludeGpuShaders }
     }
     It 'Keeps environment-only optimize in preview mode' {
-        Import-EntryMain optimize
         $DryRun=$false; $env:SWEEPR_DRY_RUN='1'
-        Mock Optimize-DiskDrive { $script:ObservedDryRun=$script:DryRun }
-        Main 6>$null
-        $script:ObservedDryRun | Should -BeTrue
+        Mock Start-SwOptimizeRun { 0 }
+        $code = Invoke-SwOptimizeMain -DryRun $DryRun -DebugMode $false -ShowHelp $false
+        $code | Should -Be 0
+        Should -Invoke Start-SwOptimizeRun -Times 1 -Exactly -ParameterFilter { $IsDryRun -eq $true }
+        $env:SWEEPR_DRY_RUN | Should -Be '1'
+    }
+    It 'Keeps ordinary optimize outside preview when the environment says zero' {
+        $DryRun=$false; $env:SWEEPR_DRY_RUN='0'
+        Mock Start-SwOptimizeRun { 0 }
+        $null = Invoke-SwOptimizeMain -DryRun $DryRun -DebugMode $false -ShowHelp $false
+        Should -Invoke Start-SwOptimizeRun -Times 1 -Exactly -ParameterFilter { $IsDryRun -eq $false }
     }
 }
 Describe 'GPU shader caches wait for --gpu-shaders' {
