@@ -519,7 +519,7 @@ Describe 'lib\core\health.ps1 syntax tree: positive lists (S-1, S-12)' {
     It 'S-1 the file defines the functions of the interface' {
         foreach ($name in 'Invoke-SwCimQuery', 'Read-SwRegistryKey', 'Get-SwFolderFiles', 'Get-SwKnownFolder', 'Invoke-SwBoundedJob', 'Get-SwSystemDrive', 'Get-SwHealthNow',
             'Get-SwSystemPowerStatus', 'Get-SwDiskInfo', 'Get-SwMemoryInfo', 'Get-SwUptimeInfo', 'Get-SwUpdateInfo', 'Get-SwPendingUpdates', 'Get-SwStartupInfo',
-            'Get-SwRebootInfo', 'Get-SwHealth', 'Get-SwHealthFindings', 'Get-SwPowerState', 'Get-SwVolumeHealth', 'Get-SwImageHealth', 'Get-SweeprHealth') {
+            'Get-SwRebootInfo', 'Get-SwHealth', 'Get-SwHealthFindings', 'Get-SwPowerState', 'Get-SwVolumeHealth', 'Get-SwImageHealth') {
             $script:FunctionNames | Should -Contain $name
         }
     }

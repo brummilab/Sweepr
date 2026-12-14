@@ -1,5 +1,5 @@
 # Sweepr - tests for the structure of the system state module lib\core\health.ps1: loading and dot-sourcing, the load
-# marker, the functions and their parameters, the old name of the data function (Get-SweeprHealth), the query seams
+# marker, the functions and their parameters, the old names that are gone, the query seams
 # (Invoke-SwCimQuery, Read-SwRegistryKey, Get-SwFolderFiles, Get-SwKnownFolder, Invoke-SwBoundedJob, Get-SwSystemDrive,
 # Get-SwHealthNow, Get-SwSystemPowerStatus) and that the module writes nothing to the console.
 #
@@ -11,8 +11,7 @@
 # Interface pinned here (lib\core\health.ps1):
 #   marker $script:SWEEPR_HEALTH_LOADED; seams Invoke-SwCimQuery -ClassName -Namespace -Filter -TimeoutSeconds,
 #   Read-SwRegistryKey -Hive -Path, Get-SwFolderFiles -Path, Get-SwKnownFolder -Name, Invoke-SwBoundedJob -ScriptBlock
-#   -TimeoutSeconds, Get-SwSystemDrive, Get-SwHealthNow, Get-SwSystemPowerStatus; the data functions of the module; the
-#   forwarding function Get-SweeprHealth
+#   -TimeoutSeconds, Get-SwSystemDrive, Get-SwHealthNow, Get-SwSystemPowerStatus; the data functions of the module
 #
 # Seams used with Mock: the seams above, Get-CimInstance (a function of the test shadows it), Start-Job, Wait-Job,
 # Receive-Job, Stop-Job and Remove-Job (functions of the test shadow them, because the cmdlets convert their Job argument
@@ -29,7 +28,7 @@ BeforeDiscovery {
         'Invoke-SwCimQuery', 'Read-SwRegistryKey', 'Get-SwFolderFiles', 'Get-SwKnownFolder', 'Invoke-SwBoundedJob', 'Get-SwSystemDrive',
         'Get-SwHealthNow', 'Get-SwSystemPowerStatus', 'Get-SwDiskInfo', 'Get-SwMemoryInfo', 'Get-SwUptimeInfo', 'Get-SwUpdateInfo',
         'Get-SwPendingUpdates', 'Get-SwStartupInfo', 'Get-SwRebootInfo', 'Get-SwHealth', 'Get-SwHealthFindings', 'Get-SwPowerState',
-        'Get-SwVolumeHealth', 'Get-SwImageHealth', 'Get-SweeprHealth'
+        'Get-SwVolumeHealth', 'Get-SwImageHealth'
     ) | ForEach-Object { @{ Name = $_ } }
     # Function, parameter, type, default text of the parameter (empty: not checked).
     $script:Signatures = @(
@@ -51,12 +50,11 @@ BeforeDiscovery {
         @{ Function = 'Get-SwHealth'; Parameter = 'Now'; Type = 'System.DateTime'; Default = '' }
         @{ Function = 'Get-SwVolumeHealth'; Parameter = 'DriveLetter'; Type = 'System.String'; Default = '' }
         @{ Function = 'Get-SwImageHealth'; Parameter = 'TimeoutSeconds'; Type = 'System.Int32'; Default = '120' }
-        @{ Function = 'Get-SweeprHealth'; Parameter = 'Now'; Type = 'System.DateTime'; Default = '' }
     )
     $script:OldNames = @(
         'Get-SweeprDiskInfo', 'Get-SweeprMemoryInfo', 'Get-SweeprUptimeInfo', 'Get-SweeprUpdateInfo', 'Get-SweeprPendingUpdates',
         'Get-SweeprStartupEntries', 'Get-SystemHealth', 'Show-SystemHealth', 'Test-DiskHealth', 'Test-WindowsUpdate', 'Test-SystemImage',
-        'Get-StartupPrograms', 'Clear-DnsCache', 'Optimize-Network'
+        'Get-StartupPrograms', 'Clear-DnsCache', 'Optimize-Network', 'Get-SweeprHealth'
     ) | ForEach-Object { @{ Name = $_ } }
     $script:Preferences = @(@{ Preference = 'Stop' }, @{ Preference = 'Continue' }, @{ Preference = 'SilentlyContinue' })
     $script:BadTimeouts = @(
@@ -555,11 +553,6 @@ Describe 'lib\core\health.ps1 loaded by dot-sourcing' {
         (Get-Command -Name $Name -ErrorAction SilentlyContinue) | Should -BeNullOrEmpty
     }
 
-    It 'HE-19 keeps the old name Get-SweeprHealth as a function, not as an alias' {
-        $command = Get-Command -Name 'Get-SweeprHealth' -ErrorAction Stop
-        $command.CommandType | Should -Be 'Function'
-    }
-
     It 'HE-1 the load marker is set' {
         $script:SWEEPR_HEALTH_LOADED | Should -BeTrue
     }
@@ -576,10 +569,10 @@ Describe 'loading health.ps1 in a child process' {
     It 'HE-1 a fresh process loads health.ps1 alone: nothing on either stream, exit 0, the functions are defined' {
         $data = P $TestDrive 'nodata-load'
         $script = '$global:LASTEXITCODE = 42' + "`n" + '. ' + (ConvertTo-TestLiteral $script:HealthScript) + "`n" +
-        "'RESULT=' + [string]`$LASTEXITCODE + ';' + ((@('Get-SwHealth', 'Get-SwDiskInfo', 'Get-SwStartupInfo', 'Get-SweeprHealth', 'Test-SwAdmin') | Where-Object { Get-Command -Name `$_ -CommandType Function -ErrorAction SilentlyContinue }).Count)"
+        "'RESULT=' + [string]`$LASTEXITCODE + ';' + ((@('Get-SwHealth', 'Get-SwDiskInfo', 'Get-SwStartupInfo', 'Test-SwAdmin') | Where-Object { Get-Command -Name `$_ -CommandType Function -ErrorAction SilentlyContinue }).Count)"
         $result = Invoke-ChildPowerShell -Script $script -Environment @{ SWEEPR_DATA_DIR = $data }
         $result.Err | Should -BeExactly '' -Because $result.Err
-        @(Get-OutLines $result.Out) | Should -Be @('RESULT=42;5')
+        @(Get-OutLines $result.Out) | Should -Be @('RESULT=42;4')
         $result.ExitCode | Should -Be 0
         [System.IO.Directory]::Exists($data) | Should -BeFalse
     }
@@ -1269,42 +1262,5 @@ Describe 'Invoke-SwBoundedJob with a real job' {
         $watch.Elapsed.TotalSeconds | Should -BeLessThan 12
         $result.TimedOut | Should -BeTrue
         @(Get-Job).Count | Should -Be $before
-    }
-}
-
-# ============================================================================
-# The forwarding function of the old name (HE-19)
-# ============================================================================
-
-Describe 'Get-SweeprHealth' {
-    BeforeEach {
-        Set-StrictMode -Version Latest
-        $ErrorActionPreference = 'Stop'
-        $script:Marker = [pscustomobject]@{ Name = 'result of Get-SwHealth' }
-        $script:ForwardedKeys = $null
-        $script:ForwardedNow = $null
-        Mock Get-SwHealth {
-            $script:ForwardedKeys = @($PesterBoundParameters.Keys)
-            if ($PesterBoundParameters.ContainsKey('Now')) { $script:ForwardedNow = $PesterBoundParameters['Now'] }
-            $script:Marker
-        }
-    }
-
-    It 'HE-19 calls Get-SwHealth once and gives its result unchanged' {
-        $result = @(Get-SweeprHealth)
-        Should -Invoke Get-SwHealth -Times 1 -Exactly
-        $result.Count | Should -Be 1
-        [object]::ReferenceEquals($result[0], $script:Marker) | Should -BeTrue
-    }
-
-    It 'HE-19 forwards -Now' {
-        $moment = [datetime]::new(2026, 1, 2, 3, 4, 5)
-        $null = Get-SweeprHealth -Now $moment
-        $script:ForwardedNow | Should -Be $moment
-    }
-
-    It 'HE-19 forwards no parameter that was not given' {
-        $null = Get-SweeprHealth
-        @($script:ForwardedKeys).Count | Should -Be 0
     }
 }

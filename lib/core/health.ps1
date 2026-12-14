@@ -1199,12 +1199,3 @@ function Get-SwHealth {
         Findings = @($findings)
     }
 }
-
-function Get-SweeprHealth {
-    # Old name of Get-SwHealth for callers that were not changed yet; forwards what it was given.
-    param([datetime]$Now)
-
-    $arguments = @{}
-    if ($PSBoundParameters.ContainsKey('Now')) { $arguments['Now'] = $Now }
-    return (Get-SwHealth @arguments)
-}
