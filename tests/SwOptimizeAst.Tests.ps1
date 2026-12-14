@@ -776,7 +776,7 @@ Describe 'bin\optimize.ps1 syntax tree: the actions and the dry-run lock' {
         $all = @(Get-Assignments $script:Ast 'ProgressPreference')
         $all.Count | Should -Be 2
         foreach ($assignment in $all) {
-            $assignment.Left.VariablePath.IsUnscoped | Should -BeTrue
+            $assignment.Left.VariablePath.IsUnscopedVariable | Should -BeTrue
             $assignment.Right.Extent.Text | Should -Match "^'SilentlyContinue'$|^`"SilentlyContinue`"$"
         }
         @($all | ForEach-Object { Get-EnclosingFunction $_ } | Sort-Object) | Should -Be @('Invoke-SwImageRepair', 'Invoke-SwVolumeOptimize')

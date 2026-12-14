@@ -439,7 +439,7 @@ BeforeAll {
     function script:New-DriveRow([string]$Drive, [string]$Health, $DiskName) {
         [pscustomobject]@{ Drive = $Drive; Health = $Health; DiskName = $DiskName; DiskNumber = 0; External = $false; MediaType = 'SSD'; OptimizedState = 'unknown'; LastOptimized = $null; IsSystem = $false }
     }
-    function script:Get-Found($Health) { @(Get-SwHealthFindings -Health $Health) }
+    function script:Get-Found($Health) { , @(Get-SwHealthFindings -Health $Health) }
     function script:Get-FoundIds($Health) { @(Get-Found $Health | ForEach-Object { $_.Id }) }
 }
 

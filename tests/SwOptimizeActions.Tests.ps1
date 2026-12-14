@@ -1011,35 +1011,6 @@ Describe 'a whole preview' {
         (Get-AllFiles $script:Work) | Should -Be $before
     }
 
-    It 'OP-40 writes no operations log in a preview, even when the log is switched on' {
-        Stop-Case
-        Initialize-RunCase -RealLog
-        Set-Env 'SWEEPR_NO_OPLOG' $null
-        Set-Env '_SWEEPR_OPLOG_RUN_COMMAND' 'optimize'
-        Set-Env '_SWEEPR_OPLOG_RUN_ID' '20261201100000-4242-17'
-        $folder = P $script:Work 'realoplog'
-        $script:SweeprOperationsLogFile = P $folder 'operations.log'
-        $script:SweeprOperationsLogStarted = $false
-        $script:SfcAnswer = $true
-        $null = Invoke-Run -DryRun $true
-        [System.IO.File]::Exists($script:SweeprOperationsLogFile) | Should -BeFalse
-        [System.IO.Directory]::Exists($folder) | Should -BeFalse
-    }
-
-    It 'OP-40 control: the same setup in a real run writes the operations log, so the test above can fail' {
-        Stop-Case
-        Initialize-RunCase -RealLog
-        Set-Env 'SWEEPR_NO_OPLOG' $null
-        Set-Env '_SWEEPR_OPLOG_RUN_COMMAND' 'optimize'
-        Set-Env '_SWEEPR_OPLOG_RUN_ID' '20261201100000-4242-17'
-        $folder = P $script:Work 'realoplog'
-        $script:SweeprOperationsLogFile = P $folder 'operations.log'
-        $script:SweeprOperationsLogStarted = $false
-        $null = Invoke-Run -DryRun $false
-        [System.IO.File]::Exists($script:SweeprOperationsLogFile) | Should -BeTrue
-        (Get-FileText $script:SweeprOperationsLogFile) | Should -Match 'OPTIMIZED C:'
-    }
-
     It 'OP-40 a preview without administrator rights reads and shows what it can, and asks and starts nothing' {
         $script:AdminValue = $false
         $result = Invoke-Run -DryRun $true
@@ -1054,5 +1025,44 @@ Describe 'a whole preview' {
         $out = @(Start-SwOptimizeRun -IsDryRun $true)
         $out.Count | Should -Be 1
         $out[0] | Should -BeOfType [int]
+    }
+}
+
+Describe 'the operations log of a whole run' {
+    BeforeEach {
+        Set-StrictMode -Version Latest
+        $ErrorActionPreference = 'Stop'
+        Initialize-RunCase -RealLog
+        $script:SfcAnswer = $true
+        $script:RepairAnswer = $true
+        $script:ImageSeq = @(@{ State = 'Repairable'; TimedOut = $false }, @{ State = 'Healthy'; TimedOut = $false })
+        $script:StartProcessCalls = 0
+        Mock Start-Process { $script:StartProcessCalls++ }
+    }
+    AfterEach { Stop-Case }
+
+    It 'OP-40 writes no operations log in a preview, even when the log is switched on' {
+        Set-Env 'SWEEPR_NO_OPLOG' $null
+        Set-Env '_SWEEPR_OPLOG_RUN_COMMAND' 'optimize'
+        Set-Env '_SWEEPR_OPLOG_RUN_ID' '20261201100000-4242-17'
+        $folder = P $script:Work 'realoplog'
+        $script:SweeprOperationsLogFile = P $folder 'operations.log'
+        $script:SweeprOperationsLogStarted = $false
+        $script:SfcAnswer = $true
+        $null = Invoke-Run -DryRun $true
+        [System.IO.File]::Exists($script:SweeprOperationsLogFile) | Should -BeFalse
+        [System.IO.Directory]::Exists($folder) | Should -BeFalse
+    }
+
+    It 'OP-40 control: the same setup in a real run writes the operations log, so the test above can fail' {
+        Set-Env 'SWEEPR_NO_OPLOG' $null
+        Set-Env '_SWEEPR_OPLOG_RUN_COMMAND' 'optimize'
+        Set-Env '_SWEEPR_OPLOG_RUN_ID' '20261201100000-4242-17'
+        $folder = P $script:Work 'realoplog'
+        $script:SweeprOperationsLogFile = P $folder 'operations.log'
+        $script:SweeprOperationsLogStarted = $false
+        $null = Invoke-Run -DryRun $false
+        [System.IO.File]::Exists($script:SweeprOperationsLogFile) | Should -BeTrue
+        (Get-FileText $script:SweeprOperationsLogFile) | Should -Match 'OPTIMIZED C:'
     }
 }
