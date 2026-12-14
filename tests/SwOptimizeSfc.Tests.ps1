@@ -868,7 +868,7 @@ Describe 'Invoke-SwSystemFileCheck' {
     AfterEach { Stop-Case }
 
     It 'OP-31 a run gives one object with Started true, the exit code, the decoded text and no reason' {
-        $out = Invoke-Sfc
+        $out = @(Invoke-Sfc)
         $out.Count | Should -Be 1
         $out[0].Started | Should -BeTrue
         $out[0].Started | Should -BeOfType [bool]
@@ -949,7 +949,7 @@ Describe 'Invoke-SwSystemFileCheck' {
         @{ Code = 255 }
     ) {
         $script:SpProcess = [pscustomobject]@{ ExitCode = $Code }
-        $out = Invoke-Sfc
+        $out = @(Invoke-Sfc)
         $out[0].ExitCode | Should -Be $Code
         $out[0].Started | Should -BeTrue
     }
@@ -962,7 +962,7 @@ Describe 'Invoke-SwSystemFileCheck' {
     ) {
         $script:SpProcess = $Process
         $script:SpNoProcess = $None
-        $out = Invoke-Sfc
+        $out = @(Invoke-Sfc)
         $out.Count | Should -Be 1
         $out[0].ExitCode | Should -Be -1
         $out[0].Started | Should -BeTrue
@@ -980,7 +980,7 @@ Describe 'Invoke-SwSystemFileCheck' {
 
     It 'OP-31 an output that is empty gives an empty text, not a failure' {
         $script:SpBytes = [byte[]]@()
-        $out = Invoke-Sfc
+        $out = @(Invoke-Sfc)
         $out[0].Started | Should -BeTrue
         $out[0].Text | Should -BeExactly ''
     }
@@ -1012,7 +1012,7 @@ Describe 'Invoke-SwSystemFileCheck' {
         Set-Env 'TMP' $script:TempDir
         Set-Env 'TMPDIR' $script:TempDir
         $before = Get-TempNames
-        $out = Invoke-Sfc
+        $out = @(Invoke-Sfc)
         $out.Count | Should -Be 1
         $out[0].Started | Should -BeFalse
         $out[0].Started | Should -BeOfType [bool]
@@ -1031,7 +1031,7 @@ Describe 'Invoke-SwSystemFileCheck' {
         Set-Env 'TEMP' $script:TempDir
         Set-Env 'TMP' $script:TempDir
         Set-Env 'TMPDIR' $script:TempDir
-        $out = Invoke-Sfc
+        $out = @(Invoke-Sfc)
         $out[0].Started | Should -BeFalse
         Should -Invoke Start-Process -Times 0 -Exactly
         @(Get-TempNames).Count | Should -Be 0
@@ -1073,7 +1073,7 @@ Describe 'Invoke-SwSystemFileCheck' {
 
     It 'OP-3 a dry-run test that gives exactly false lets the action run' {
         Mock Test-SwDryRunMode { $false }
-        $out = Invoke-Sfc
+        $out = @(Invoke-Sfc)
         $out[0].Started | Should -BeTrue
         Should -Invoke Start-Process -Times 1 -Exactly
     }

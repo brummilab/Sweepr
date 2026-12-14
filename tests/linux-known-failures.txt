@@ -204,7 +204,7 @@ Get-SwWindowsVersion.A-18 [W] names Windows and gives a numeric build
 Get-SweeprCleanPreview.-SkipExternalTools.Still measures the folders that need no external program
 Install folder eligibility.Accepts an app's own folder, quoted or with a trailing slash
 Install folder eligibility.Accepts one game's folder inside a Steam library
-Invoke-SwBoundedJob with a real job.HE-13 [W] a job that blocks for good is given up within 12 seconds, under Windows PowerShell 5.1 and 7
+Invoke-SwBoundedJob with a real job.HE-13 [W] a job that blocks for good is given up within 150 seconds, under Windows PowerShell 5.1 and 7
 Invoke-SwCimQuery on Windows.HE-3 [W] answers a real local query within a time limit of one second
 Invoke-SwCimQuery on Windows.HE-3 [W] throws for a class that does not exist
 Junctions and symbolic links.Removes a folder holding a junction without touching the junction's target

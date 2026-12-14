@@ -596,9 +596,9 @@ Describe 'sw check acceptance: read only' {
 Describe 'sw optimize acceptance on real Windows' {
     It '[W] Optimize-Volume and Repair-WindowsImage accept the parameters the actions pass' {
         if (-not $script:OnWindows) { throw 'this test needs real Windows' }
-        $volume = Get-Command -Name Optimize-Volume -CommandType Cmdlet, Function -Module Storage -ErrorAction Stop
+        $volume = Get-Command -Name 'Storage\Optimize-Volume' -ErrorAction Stop
         $volume.Parameters.ContainsKey('DriveLetter') | Should -BeTrue
-        $image = Get-Command -Name Repair-WindowsImage -CommandType Cmdlet -ErrorAction Stop
+        $image = Get-Command -Name 'Dism\Repair-WindowsImage' -ErrorAction Stop
         foreach ($name in @('Online', 'CheckHealth', 'RestoreHealth', 'NoRestart')) { $image.Parameters.ContainsKey($name) | Should -BeTrue -Because $name }
     }
 

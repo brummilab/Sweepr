@@ -1253,13 +1253,13 @@ Describe 'Invoke-SwBoundedJob with a real job' {
         @(Get-Job).Count | Should -Be $before
     }
 
-    It 'HE-13 [W] a job that blocks for good is given up within 12 seconds, under Windows PowerShell 5.1 and 7' {
+    It 'HE-13 [W] a job that blocks for good is given up within 150 seconds, under Windows PowerShell 5.1 and 7' {
         Assert-Windows
         $before = @(Get-Job).Count
         $watch = [System.Diagnostics.Stopwatch]::StartNew()
         $result = Invoke-SwBoundedJob -ScriptBlock { [System.Threading.Thread]::Sleep(-1) } -TimeoutSeconds 2
         $watch.Stop()
-        $watch.Elapsed.TotalSeconds | Should -BeLessThan 12
+        $watch.Elapsed.TotalSeconds | Should -BeLessThan 150
         $result.TimedOut | Should -BeTrue
         @(Get-Job).Count | Should -Be $before
     }

@@ -423,7 +423,7 @@ BeforeAll {
         $script:AdminThrows = $false
         Mock Test-SwAdmin { if ($script:AdminThrows) { throw 'identity unavailable' }; $script:AdminValue }
     }
-    function script:Get-Health { param([switch]$NoNow) $all = if ($NoNow) { @(Get-SwHealth) } else { @(Get-SwHealth -Now $script:Now) }; $all.Count | Should -Be 1; $all[0] }
+    function script:Get-Health { param([switch]$NoNow) $all = @(if ($NoNow) { Get-SwHealth } else { Get-SwHealth -Now $script:Now }); $all.Count | Should -Be 1; $all[0] }
 
     # ---- builders for the findings ---------------------------------------------------------------------------
     function script:New-Findable {

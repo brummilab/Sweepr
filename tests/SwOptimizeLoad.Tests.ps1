@@ -708,7 +708,7 @@ Describe 'bin\optimize.ps1 loaded by dot-sourcing' {
     }
 
     It 'OP-1 leaves the old name <Name> undefined (no forwarding function, no alias)' -ForEach $script:OldNames {
-        Get-Command -Name $Name -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
+        Get-Command -Name $Name -CommandType Function, Alias, Filter, Cmdlet -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
     }
 
     It 'OP-1 leaves the old script variable <Name> undefined' -ForEach $script:OldVariables {
