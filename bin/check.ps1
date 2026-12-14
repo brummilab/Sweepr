@@ -86,7 +86,8 @@ function Show-CheckHelp {
     Write-Host "$esc[33mChecks:$esc[0m"
     Write-Host "  - Cleanup potential (what sw clean would free)"
     Write-Host "  - Apps and Windows features that can be removed with sw features"
-    Write-Host "  - System health: disks, memory, uptime, updates, startup programs"
+    Write-Host "  - System health: disks, memory, uptime, updates, date of the last update, pending restart,"
+    Write-Host "    active startup programs, last optimization of the other drives, problems found"
     Write-Host "  - Project artifacts (what sw purge would offer)"
     Write-Host ""
     Write-Host "Run it in an administrator PowerShell to also check system cleanup and optional Windows features."
@@ -188,6 +189,23 @@ function Format-CheckDate {
     catch { return $null }
 }
 
+# Text from data with control characters and direction marks replaced by a space, so it cannot move
+# the cursor or reorder a line on the console. The pattern is built from code points: this file stays ASCII.
+function Convert-CheckText {
+    param($Text)
+    if ($null -eq $Text) { return '' }
+    $pattern = '[\x00-\x1F\x7F-\x9F' + [char]0x202A + '-' + [char]0x202E + [char]0x2066 + '-' + [char]0x2069 + ']'
+    return [regex]::Replace([string]$Text, $pattern, ' ')
+}
+
+# The day of an ISO date text of the result (yyyy-MM-dd), or $null.
+function Format-CheckDay {
+    param($Value)
+    $text = [string]$Value
+    if ($text -match '^(\d{4}-\d{2}-\d{2})') { return $Matches[1] }
+    return $null
+}
+
 function Format-CheckNumber {
     param($Value)
     if ($null -eq $Value) { return '?' }
@@ -262,13 +280,25 @@ function Get-CheckSystemSection {
     $disks = Get-CheckProperty $Health 'Disks'
     foreach ($drive in @(Get-CheckProperty $disks 'Drives')) {
         if ($null -eq $drive) { continue }
+        $external = Get-CheckProperty $drive 'External'
+        if ($external -isnot [bool]) { $external = $null }
+        # Only a known date counts; anything else is unknown, never "never optimized".
+        $optimizedState = 'unknown'
+        $lastOptimized = $null
+        if ([string](Get-CheckProperty $drive 'OptimizedState' '') -ceq 'known') {
+            $lastOptimized = Format-CheckDate (Get-CheckProperty $drive 'LastOptimized')
+            if ($null -ne $lastOptimized) { $optimizedState = 'known' }
+        }
         $drives.Add([pscustomobject][ordered]@{
-                Drive       = [string](Get-CheckProperty $drive 'Drive' '')
-                SizeBytes   = Get-CheckProperty $drive 'SizeBytes'
-                FreeBytes   = Get-CheckProperty $drive 'FreeBytes'
-                FreePercent = Get-CheckProperty $drive 'FreePercent'
-                IsSystem    = [bool](Get-CheckProperty $drive 'IsSystem' $false)
-                Health      = [string](Get-CheckProperty $drive 'Health' '')
+                Drive          = [string](Get-CheckProperty $drive 'Drive' '')
+                SizeBytes      = Get-CheckProperty $drive 'SizeBytes'
+                FreeBytes      = Get-CheckProperty $drive 'FreeBytes'
+                FreePercent    = Get-CheckProperty $drive 'FreePercent'
+                IsSystem       = [bool](Get-CheckProperty $drive 'IsSystem' $false)
+                Health         = [string](Get-CheckProperty $drive 'Health' '')
+                External       = $external
+                LastOptimized  = $lastOptimized
+                OptimizedState = $optimizedState
             })
     }
 
@@ -277,6 +307,7 @@ function Get-CheckSystemSection {
     $updates = Get-CheckProperty $Health 'Updates'
     $pending = Get-CheckProperty $Health 'PendingUpdates'
     $startup = Get-CheckProperty $Health 'Startup'
+    $reboot = Get-CheckProperty $Health 'Reboot'
 
     $recent = [System.Collections.Generic.List[object]]::new()
     foreach ($update in @(Get-CheckProperty $updates 'Recent')) {
@@ -287,14 +318,39 @@ function Get-CheckSystemSection {
             })
     }
 
-    # Name and source only; the command line of a startup entry can hold paths and arguments.
+    # Active entries only, name and source only; the command line of a startup entry can hold paths and arguments.
     $entries = [System.Collections.Generic.List[object]]::new()
     foreach ($entry in @(Get-CheckProperty $startup 'Entries')) {
         if ($null -eq $entry) { continue }
+        if ((Get-CheckProperty $entry 'Active') -ne $true) { continue }
         $entries.Add([pscustomobject][ordered]@{
                 Name   = Convert-CheckPath -Path ([string](Get-CheckProperty $entry 'Name' ''))
                 Source = [string](Get-CheckProperty $entry 'Source' '')
             })
+    }
+
+    # A pending restart only when Windows reported one; anything else read is "none", unread is $null.
+    $rebootMeasured = [bool](Get-CheckProperty $reboot 'Measured' $false)
+    $rebootPending = $null
+    if ($rebootMeasured) {
+        $flag = Get-CheckProperty $reboot 'Pending'
+        if ($flag -is [bool]) { $rebootPending = $flag } else { $rebootMeasured = $false }
+    }
+
+    # The findings keep their fixed texts; names of disks in them are cleaned of control characters.
+    $findings = [System.Collections.Generic.List[object]]::new()
+    foreach ($finding in @(Get-CheckProperty $Health 'Findings')) {
+        if ($null -eq $finding) { continue }
+        $findings.Add([pscustomobject][ordered]@{
+                Id   = Convert-CheckText (Get-CheckProperty $finding 'Id' '')
+                Text = Convert-CheckText (Get-CheckProperty $finding 'Text' '')
+                Hint = Convert-CheckText (Get-CheckProperty $finding 'Hint' '')
+            })
+    }
+
+    $days = Get-CheckProperty $updates 'DaysSinceLastInstall'
+    if ($null -ne $days) {
+        try { $days = [int]$days } catch { $days = $null }
     }
 
     return [pscustomobject][ordered]@{
@@ -317,9 +373,10 @@ function Get-CheckSystemSection {
             UptimeDays = Get-CheckProperty $uptime 'UptimeDays'
         }
         Updates        = [pscustomobject][ordered]@{
-            Measured        = [bool](Get-CheckProperty $updates 'Measured' $false)
-            LastInstalledOn = Format-CheckDate (Get-CheckProperty $updates 'LastInstalledOn')
-            Recent          = $recent.ToArray()
+            Measured             = [bool](Get-CheckProperty $updates 'Measured' $false)
+            LastInstalledOn      = Format-CheckDate (Get-CheckProperty $updates 'LastInstalledOn')
+            DaysSinceLastInstall = $days
+            Recent               = $recent.ToArray()
         }
         PendingUpdates = [pscustomobject][ordered]@{
             Measured  = [bool](Get-CheckProperty $pending 'Measured' $false)
@@ -327,10 +384,16 @@ function Get-CheckSystemSection {
             Important = Get-CheckProperty $pending 'Important'
         }
         Startup        = [pscustomobject][ordered]@{
-            Measured = [bool](Get-CheckProperty $startup 'Measured' $false)
-            Count    = Get-CheckProperty $startup 'Count'
-            Entries  = $entries.ToArray()
+            Measured   = [bool](Get-CheckProperty $startup 'Measured' $false)
+            Count      = Get-CheckProperty $startup 'Count'
+            Registered = Get-CheckProperty $startup 'Registered'
+            Entries    = $entries.ToArray()
         }
+        Reboot         = [pscustomobject][ordered]@{
+            Measured = $rebootMeasured
+            Pending  = $rebootPending
+        }
+        Findings       = $findings.ToArray()
     }
 }
 
@@ -338,7 +401,7 @@ function Get-CheckSystemSection {
 function Get-CheckSystemNotMeasured {
     param($Health)
     $result = [System.Collections.Generic.List[object]]::new()
-    foreach ($name in @('Disks', 'Memory', 'Uptime', 'Updates', 'PendingUpdates', 'Startup')) {
+    foreach ($name in @('Disks', 'Memory', 'Uptime', 'Updates', 'PendingUpdates', 'Startup', 'Reboot')) {
         $part = Get-CheckProperty $Health $name
         if ($null -eq $part -or -not [bool](Get-CheckProperty $part 'Measured' $false)) {
             $result.Add((New-CheckNotMeasured -Section 'System' -Name $name -Reason (Get-CheckProperty $part 'Reason')))
@@ -410,14 +473,36 @@ function Write-CheckSummary {
             foreach ($drive in @($system.Disks.Drives)) {
                 Write-Host ("  Disk {0} {1} free of {2}" -f $drive.Drive, (Format-ByteSize ([long]$drive.FreeBytes)), (Format-ByteSize ([long]$drive.SizeBytes)))
             }
+            # The other internal drives: only the date Windows reports, never an optimization.
+            foreach ($drive in @($system.Disks.Drives)) {
+                if ($drive.IsSystem -or $drive.External -eq $true) { continue }
+                $day = $null
+                if ($drive.OptimizedState -ceq 'known') { $day = Format-CheckDay $drive.LastOptimized }
+                if ($null -ne $day) { Write-Host ("  {0} last optimized {1}" -f $drive.Drive, $day) }
+                else { Write-Host ("  {0} last optimization unknown" -f $drive.Drive) }
+            }
         }
         else { Write-Host "  Disks: not measured" }
         if ($system.Memory.Measured) { Write-Host ("  Memory: {0}% used" -f (Format-CheckNumber $system.Memory.UsedPercent)) }
         else { Write-Host "  Memory: not measured" }
         if ($system.Uptime.Measured) { Write-Host ("  Uptime: {0} days" -f (Format-CheckNumber $system.Uptime.UptimeDays)) }
         else { Write-Host "  Uptime: not measured" }
-        if ($system.Startup.Measured) { Write-Host ("  Startup programs: {0}" -f $system.Startup.Count) }
+        $lastDay = $null
+        if ($system.Updates.Measured) { $lastDay = Format-CheckDay $system.Updates.LastInstalledOn }
+        if ($null -ne $lastDay -and $null -ne $system.Updates.DaysSinceLastInstall) {
+            Write-Host ("  Last update installed: {0} ({1} days ago)" -f $lastDay, $system.Updates.DaysSinceLastInstall)
+        }
+        else { Write-Host "  Last update installed: unknown" }
+        if (-not $system.Reboot.Measured) { Write-Host "  Restart pending: not measured" }
+        elseif ($system.Reboot.Pending -eq $true) { Write-Host "  Restart pending: yes" }
+        else { Write-Host "  Restart pending: none reported" }
+        if ($system.Startup.Measured) { Write-Host ("  Startup programs: {0} active" -f $system.Startup.Count) }
         else { Write-Host "  Startup programs: not measured" }
+        $problems = @($system.Findings)
+        if ($problems.Count -gt 0) {
+            Write-Host ("  Problems found: {0}" -f $problems.Count)
+            foreach ($problem in $problems) { Write-Host ("  - {0} - {1}" -f $problem.Text, $problem.Hint) }
+        }
     }
 
     if ($projects.Status -ne 'ok') { Write-Host "Project artifacts: error" }
@@ -518,7 +603,7 @@ function Invoke-CheckCommand {
 
         # System
         try {
-            $health = Get-SweeprHealth
+            $health = Get-SwHealth -Now (Get-Date)
             $sections['System'] = Get-CheckSystemSection -Health $health
             foreach ($entry in @(Get-CheckSystemNotMeasured -Health $health)) { $notMeasured.Add($entry) }
         }

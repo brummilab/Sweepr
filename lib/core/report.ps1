@@ -40,6 +40,17 @@ function ConvertTo-SweeprReportText {
     return [System.Net.WebUtility]::HtmlEncode((ConvertTo-SweeprReportPlain -Value $Value))
 }
 
+# The day of a date (yyyy-MM-dd), from a date or from the ISO text of the result; '' when there is none.
+function ConvertTo-SweeprReportDay {
+    param($Value)
+
+    if ($null -eq $Value) { return '' }
+    if ($Value -is [datetime]) { return $Value.ToString('yyyy-MM-dd', [System.Globalization.CultureInfo]::InvariantCulture) }
+    $text = [string]$Value
+    if ($text -match '^(\d{4}-\d{2}-\d{2})') { return $Matches[1] }
+    return ''
+}
+
 function ConvertTo-SweeprReportSize {
     param($Value)
 
@@ -153,12 +164,17 @@ function Get-SweeprReportSystemBody {
     if (Test-SweeprReportMeasured $disks) {
         $drives = @(Get-SweeprReportList (Get-SweeprReportValue $disks 'Drives'))
         $rows = foreach ($d in $drives) {
+            # Only a date Windows reported; anything else is unknown, never "never optimized".
+            $optimized = ''
+            if ([string](Get-SweeprReportValue $d 'OptimizedState') -ceq 'known') { $optimized = ConvertTo-SweeprReportDay (Get-SweeprReportValue $d 'LastOptimized') }
+            if ($optimized.Length -eq 0) { $optimized = 'unknown' }
             '<tr><td>' + (ConvertTo-SweeprReportText (Get-SweeprReportValue $d 'Drive')) + '</td><td>' +
             (ConvertTo-SweeprReportSize (Get-SweeprReportValue $d 'FreeBytes')) + '</td><td>' +
             (ConvertTo-SweeprReportSize (Get-SweeprReportValue $d 'SizeBytes')) + '</td><td>' +
-            (ConvertTo-SweeprReportText (Get-SweeprReportValue $d 'Health')) + '</td></tr>'
+            (ConvertTo-SweeprReportText (Get-SweeprReportValue $d 'Health')) + '</td><td>' +
+            (ConvertTo-SweeprReportText $optimized) + '</td></tr>'
         }
-        [void]$lines.Add((Get-SweeprReportTable -Headers @('Drive', 'Free', 'Size', 'Health') -Rows $rows))
+        [void]$lines.Add((Get-SweeprReportTable -Headers @('Drive', 'Free', 'Size', 'Health', 'Last optimized') -Rows $rows))
     }
     else { [void]$lines.Add($missing) }
 
@@ -183,8 +199,12 @@ function Get-SweeprReportSystemBody {
     [void]$lines.Add('<h3>Windows updates</h3>')
     $updates = Get-SweeprReportValue $Section 'Updates'
     if (Test-SweeprReportMeasured $updates) {
-        $last = ConvertTo-SweeprReportText (Get-SweeprReportValue $updates 'LastInstalledOn')
-        [void]$lines.Add("<p>Last update installed: <strong>$last</strong></p>")
+        $lastDay = ConvertTo-SweeprReportDay (Get-SweeprReportValue $updates 'LastInstalledOn')
+        $days = Get-SweeprReportValue $updates 'DaysSinceLastInstall'
+        if ($lastDay.Length -gt 0 -and $null -ne $days) {
+            [void]$lines.Add('<p>' + (ConvertTo-SweeprReportText ('Last update installed {0} ({1} days ago)' -f $lastDay, (ConvertTo-SweeprReportPlain $days))) + '</p>')
+        }
+        else { [void]$lines.Add('<p>' + (ConvertTo-SweeprReportText 'Last update installed: unknown') + '</p>') }
         $recent = @(Get-SweeprReportList (Get-SweeprReportValue $updates 'Recent'))
         if ($recent.Count -gt 0) {
             [void]$lines.Add('<ul>')
@@ -206,11 +226,23 @@ function Get-SweeprReportSystemBody {
     }
     else { [void]$lines.Add($missing) }
 
+    [void]$lines.Add('<h3>Restart</h3>')
+    $reboot = Get-SweeprReportValue $Section 'Reboot'
+    $restartText = 'Restart state not measured'
+    if (Test-SweeprReportMeasured $reboot) {
+        $pendingFlag = Get-SweeprReportValue $reboot 'Pending'
+        if ($pendingFlag -is [bool] -and $pendingFlag) { $restartText = 'Restart pending' }
+        elseif ($pendingFlag -is [bool]) { $restartText = 'Windows reports no pending restart for updates' }
+    }
+    [void]$lines.Add('<p>' + (ConvertTo-SweeprReportText $restartText) + '</p>')
+
     [void]$lines.Add('<h3>Startup entries</h3>')
     $startup = Get-SweeprReportValue $Section 'Startup'
     if (Test-SweeprReportMeasured $startup) {
-        $count = ConvertTo-SweeprReportText (Get-SweeprReportValue $startup 'Count')
-        [void]$lines.Add("<p><strong>$count</strong> programs start with Windows.</p>")
+        $countValue = Get-SweeprReportValue $startup 'Count'
+        $sentence = '{0} active programs start with Windows' -f (ConvertTo-SweeprReportPlain $countValue)
+        if ($null -ne $countValue -and [string](ConvertTo-SweeprReportPlain $countValue) -eq '1') { $sentence = '1 active program starts with Windows' }
+        [void]$lines.Add('<p>' + (ConvertTo-SweeprReportText $sentence) + '</p>')
         $entries = @(Get-SweeprReportList (Get-SweeprReportValue $startup 'Entries'))
         if ($entries.Count -gt 0) {
             $rows = foreach ($e in $entries) {
@@ -221,6 +253,18 @@ function Get-SweeprReportSystemBody {
         }
     }
     else { [void]$lines.Add($missing) }
+
+    $findings = @(Get-SweeprReportList (Get-SweeprReportValue $Section 'Findings'))
+    if ($findings.Count -gt 0) {
+        [void]$lines.Add('<h3>Problems</h3>')
+        [void]$lines.Add('<p>' + (ConvertTo-SweeprReportText ('Problems found: ' + $findings.Count)) + '</p>')
+        [void]$lines.Add('<ul>')
+        foreach ($f in $findings) {
+            $item = [string](Get-SweeprReportValue $f 'Text') + ' - ' + [string](Get-SweeprReportValue $f 'Hint')
+            [void]$lines.Add('<li>' + (ConvertTo-SweeprReportText $item) + '</li>')
+        }
+        [void]$lines.Add('</ul>')
+    }
 
     return ($lines -join "`n")
 }

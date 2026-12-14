@@ -34,7 +34,9 @@
 #       <section id="apps">      heading "Apps and features": count and the titles of the items.
 #       <section id="system">    heading "System health": drives (letter, free, size), memory used percent,
 #                                uptime days, last update and recent update ids, pending updates, startup entries
-#                                (name, source); a part with Measured = $false says "not measured".
+#                                (name, source); a part with Measured = $false says "not measured". The drive
+#                                table has a "Last optimized" column; a "Restart" part and, with findings, a
+#                                "Problems" part follow.
 #       <section id="projects">  heading "Project artifacts": total size, count, the word "incomplete" when
 #                                Complete is $false, ONE <details> with the top paths (at most 20).
 #       <section id="not-measured"> (only with entries) every entry: name and reason.
@@ -105,22 +107,27 @@ BeforeAll {
                     Status = 'ok'; Reason = $null
                     Disks = [pscustomobject][ordered]@{
                         Measured = $true
-                        Drives = @([pscustomobject][ordered]@{ Drive = 'C:'; SizeBytes = [long](500 * $script:Gb); FreeBytes = [long](125 * $script:Gb); FreePercent = 25; IsSystem = $true; Health = 'Healthy' })
+                        Drives = @(
+                            [pscustomobject][ordered]@{ Drive = 'C:'; SizeBytes = [long](500 * $script:Gb); FreeBytes = [long](125 * $script:Gb); FreePercent = 25; IsSystem = $true; Health = 'Healthy'; External = $false; LastOptimized = '2026-10-22T09:30:00'; OptimizedState = 'known' }
+                            [pscustomobject][ordered]@{ Drive = 'D:'; SizeBytes = [long](900 * $script:Gb); FreeBytes = [long](300 * $script:Gb); FreePercent = 33; IsSystem = $false; Health = 'Healthy'; External = $false; LastOptimized = $null; OptimizedState = 'unknown' }
+                        )
                     }
                     Memory = [pscustomobject][ordered]@{ Measured = $true; TotalBytes = [long](16 * $script:Gb); FreeBytes = [long](6 * $script:Gb); UsedBytes = [long](10 * $script:Gb); UsedPercent = 62.5 }
                     Uptime = [pscustomobject][ordered]@{ Measured = $true; LastBoot = '2026-10-21T08:00:00'; UptimeDays = 5.2 }
                     Updates = [pscustomobject][ordered]@{
-                        Measured = $true; LastInstalledOn = '2026-10-14T03:00:00'
+                        Measured = $true; LastInstalledOn = '2026-10-14T03:00:00'; DaysSinceLastInstall = 12
                         Recent = @([pscustomobject][ordered]@{ Id = 'KB5000001'; InstalledOn = '2026-10-14T03:00:00' })
                     }
                     PendingUpdates = [pscustomobject][ordered]@{ Measured = $true; Total = 7; Important = 3 }
                     Startup = [pscustomobject][ordered]@{
-                        Measured = $true; Count = 2
+                        Measured = $true; Count = 2; Registered = 3
                         Entries = @(
                             [pscustomobject][ordered]@{ Name = 'ExampleSync'; Source = 'HKCU Run' }
                             [pscustomobject][ordered]@{ Name = 'SampleUpdater'; Source = 'Startup folder' }
                         )
                     }
+                    Reboot = [pscustomobject][ordered]@{ Measured = $true; Pending = $false }
+                    Findings = @()
                 }
                 Projects = [pscustomobject][ordered]@{
                     Status = 'ok'; Reason = $null; Count = 2; TotalBytes = [long](2 * $script:Gb)
@@ -473,6 +480,88 @@ Describe 'ConvertTo-SweeprCheckHtml content' {
             $html | Should -BeExactly $script:Html
         }
         finally { foreach ($name in $names) { [Environment]::SetEnvironmentVariable($name, $saved[$name]) } }
+    }
+}
+
+Describe 'ConvertTo-SweeprCheckHtml system state shared with sw optimize' {
+    BeforeEach { $script:Result = New-TestResult }
+
+    It 'C-4 adds a Last optimized column with the date or unknown' {
+        $system = Get-Section (ConvertTo-SweeprCheckHtml -Result $script:Result) 'system'
+        $system | Should -Match '<th>Last optimized</th>'
+        $system | Should -Match '<td>C:</td>(<td>[^<]*</td>){3}<td>2026-10-22</td>'
+        $system | Should -Match '<td>D:</td>(<td>[^<]*</td>){3}<td>unknown</td>'
+        $system | Should -Not -Match '(?i)never'
+    }
+
+    It 'C-4 shows no date for a drive whose state is not known, even with a date' {
+        $script:Result.Sections.System.Disks.Drives[1].LastOptimized = '2026-01-02T03:04:05'
+        $system = Get-Section (ConvertTo-SweeprCheckHtml -Result $script:Result) 'system'
+        $system | Should -Match '<td>D:</td>(<td>[^<]*</td>){3}<td>unknown</td>'
+        $system | Should -Not -Match '2026-01-02'
+    }
+
+    It 'C-4 has one Restart part with one paragraph: <Expected>' -ForEach @(
+        @{ Measured = $true; Pending = $true; Expected = 'Restart pending' }
+        @{ Measured = $true; Pending = $false; Expected = 'Windows reports no pending restart for updates' }
+        @{ Measured = $false; Pending = $null; Expected = 'Restart state not measured' }
+    ) {
+        $script:Result.Sections.System.Reboot = [pscustomobject][ordered]@{ Measured = $Measured; Pending = $Pending }
+        $system = Get-Section (ConvertTo-SweeprCheckHtml -Result $script:Result) 'system'
+        ([regex]::Matches($system, '<h3>Restart</h3>')).Count | Should -Be 1
+        $system | Should -Match ('<h3>Restart</h3>\s*<p>' + [regex]::Escape($Expected) + '</p>\s*<h3>')
+    }
+
+    It 'C-4 says the restart state was not measured when the result has none' {
+        $script:Result.Sections.System.PSObject.Properties.Remove('Reboot')
+        $system = Get-Section (ConvertTo-SweeprCheckHtml -Result $script:Result) 'system'
+        $system | Should -Match '<h3>Restart</h3>\s*<p>Restart state not measured</p>'
+    }
+
+    It 'C-4 shows the date and age of the last installed update' {
+        $system = Get-Section (ConvertTo-SweeprCheckHtml -Result $script:Result) 'system'
+        $system | Should -Match '<p>Last update installed 2026-10-14 \(12 days ago\)</p>'
+    }
+
+    It 'C-4 says the last update is unknown without a date or age' {
+        $script:Result.Sections.System.Updates.LastInstalledOn = $null
+        $script:Result.Sections.System.Updates.DaysSinceLastInstall = $null
+        $system = Get-Section (ConvertTo-SweeprCheckHtml -Result $script:Result) 'system'
+        $system | Should -Match '<p>Last update installed: unknown</p>'
+        $system | Should -Not -Match 'days ago'
+    }
+
+    It 'C-4 counts the active startup programs: <Count>' -ForEach @(
+        @{ Count = 2; Expected = '2 active programs start with Windows' }
+        @{ Count = 1; Expected = '1 active program starts with Windows' }
+        @{ Count = 0; Expected = '0 active programs start with Windows' }
+    ) {
+        $script:Result.Sections.System.Startup.Count = $Count
+        $system = Get-Section (ConvertTo-SweeprCheckHtml -Result $script:Result) 'system'
+        $system | Should -Match ('<p>' + [regex]::Escape($Expected) + '</p>')
+    }
+
+    It 'C-4 has no Problems part without findings' {
+        $system = Get-Section (ConvertTo-SweeprCheckHtml -Result $script:Result) 'system'
+        $system | Should -Not -Match 'Problems'
+    }
+
+    It 'C-4 lists the problems found with text and hint' {
+        $script:Result.Sections.System.Findings = @(
+            [pscustomobject][ordered]@{ Id = 'ImportantUpdates'; Text = '3 important updates pending'; Hint = 'Open Windows Update' }
+            [pscustomobject][ordered]@{ Id = 'RestartPending'; Text = 'Restart pending'; Hint = 'Restart Windows' }
+        )
+        $system = Get-Section (ConvertTo-SweeprCheckHtml -Result $script:Result) 'system'
+        $system | Should -Match '<h3>Problems</h3>\s*<p>Problems found: 2</p>\s*<ul>\s*<li>3 important updates pending - Open Windows Update</li>\s*<li>Restart pending - Restart Windows</li>\s*</ul>'
+    }
+
+    It 'C-4 writes the text of a finding HTML-encoded' {
+        $value = Evil 'finding'
+        $script:Result.Sections.System.Findings = @([pscustomobject][ordered]@{ Id = 'DiskWarning'; Text = $value; Hint = 'Back up your data' })
+        $html = ConvertTo-SweeprCheckHtml -Result $script:Result
+        $html.Contains($value) | Should -BeFalse
+        $html.Contains((Enc ($value + ' - Back up your data'))) | Should -BeTrue
+        $html | Should -Not -Match '(?i)<\s*script'
     }
 }
 

@@ -5,7 +5,7 @@
 #
 # Platform neutral: the command functions are lifted out of bin\check.ps1 by AST extraction, so its
 # top level never runs. The four data sources (Get-SweeprCleanPreview, Get-SweeprPurgePreview,
-# Get-SweeprHealth, Get-SweeprFeatureInventory) are mocks, every changing cmdlet is a mock that
+# Get-SwHealth, Get-SweeprFeatureInventory) are mocks, every changing cmdlet is a mock that
 # throws, the profile is a fake one (C:\Users\Alice), nothing real is read or changed.
 #
 # Interface fixed by these tests (the implementer builds exactly this in bin\check.ps1, sweepr.ps1,
@@ -51,7 +51,7 @@
 #     Clean     Get-SweeprCleanPreview -SkipExternalTools [-System]   (-System only when Test-IsAdmin; GameMedia
 #               and GpuShaders are not asked for)
 #     Apps      Get-SweeprFeatureInventory                            (no arguments)
-#     System    Get-SweeprHealth
+#     System    Get-SwHealth -Now (Get-Date)   (never the image, power or volume check or an action of sw optimize)
 #     Projects  Get-SweeprPurgePreview with the limits bound explicitly and no -SearchPaths (the built-in
 #               folders): -MaxDepth 1..4, -MaxSecondsPerRoot 1..15, -MaxTotalSeconds 1..60 (and not less than
 #               the per-root limit), -MaxSizeFiles 1..50000
@@ -71,12 +71,15 @@
 #               Groups [ { Name, TotalBytes, Count } ] per cleanup section in run order,
 #               Top [ { Section, Path, SizeBytes, Count } ] the 20 biggest hits, biggest first
 #     Apps      Count, NeedsAdmin [bool: optional features could not be read], Items [ { Id, Kind, Title } ]
-#     System    Disks { Measured, Drives [ { Drive, SizeBytes, FreeBytes, FreePercent, IsSystem, Health } ] },
+#     System    Disks { Measured, Drives [ { Drive, SizeBytes, FreeBytes, FreePercent, IsSystem, Health, External,
+#                         LastOptimized [ISO string], OptimizedState [known|unknown] } ] },
 #               Memory { Measured, TotalBytes, FreeBytes, UsedBytes, UsedPercent },
 #               Uptime { Measured, LastBoot [ISO string], UptimeDays },
-#               Updates { Measured, LastInstalledOn [ISO string], Recent [ { Id, InstalledOn } ] },
+#               Updates { Measured, LastInstalledOn [ISO string], DaysSinceLastInstall, Recent [ { Id, InstalledOn } ] },
 #               PendingUpdates { Measured, Total, Important },
-#               Startup { Measured, Count, Entries [ { Name, Source } ] }       (never the command line)
+#               Startup { Measured, Count [active], Registered, Entries [ { Name, Source } ] }   (active only, never the command line)
+#               Reboot { Measured, Pending },
+#               Findings [ { Id, Text, Hint } ]
 #     Projects  Count, TotalBytes, Complete [bool], TimedOut [bool: any search root ran out of time],
 #               SkippedUnverified [int], Top [ { Path, Name, TotalBytes, SizeComplete } ] the 20 biggest projects
 #   Arrays stay JSON arrays with one element and with none.
@@ -106,7 +109,11 @@
 #       Disk C: <free> free of <size>
 #       Memory: 62.5% used
 #       Uptime: 5.2 days
-#       Startup programs: 3
+#       D: last optimized 2026-10-20                       (each other internal drive)
+#       Last update installed: 2026-10-14 (11 days ago)
+#       Restart pending: yes
+#       Startup programs: 3 active
+#       Problems found: 2                                  (only with findings, then one "  - <Text> - <Hint>" each)
 #     Project artifacts: <size> in <n> projects            (incomplete: "at least <size> ... (incomplete)")
 #     Not measured: npm, pip (external tool)               (only when there are entries)
 #     Run Sweepr in an administrator PowerShell to also check system cleanup and optional Windows features.
@@ -167,14 +174,17 @@ BeforeAll {
         'Sections.System.Disks', 'Sections.System.Disks.Measured', 'Sections.System.Disks.Drives', 'Sections.System.Disks.Drives.Drive',
         'Sections.System.Disks.Drives.SizeBytes', 'Sections.System.Disks.Drives.FreeBytes', 'Sections.System.Disks.Drives.FreePercent',
         'Sections.System.Disks.Drives.IsSystem', 'Sections.System.Disks.Drives.Health',
+        'Sections.System.Disks.Drives.External', 'Sections.System.Disks.Drives.LastOptimized', 'Sections.System.Disks.Drives.OptimizedState',
         'Sections.System.Memory', 'Sections.System.Memory.Measured', 'Sections.System.Memory.TotalBytes', 'Sections.System.Memory.FreeBytes',
         'Sections.System.Memory.UsedBytes', 'Sections.System.Memory.UsedPercent',
         'Sections.System.Uptime', 'Sections.System.Uptime.Measured', 'Sections.System.Uptime.LastBoot', 'Sections.System.Uptime.UptimeDays',
         'Sections.System.Updates', 'Sections.System.Updates.Measured', 'Sections.System.Updates.LastInstalledOn', 'Sections.System.Updates.Recent',
-        'Sections.System.Updates.Recent.Id', 'Sections.System.Updates.Recent.InstalledOn',
+        'Sections.System.Updates.Recent.Id', 'Sections.System.Updates.Recent.InstalledOn', 'Sections.System.Updates.DaysSinceLastInstall',
         'Sections.System.PendingUpdates', 'Sections.System.PendingUpdates.Measured', 'Sections.System.PendingUpdates.Total', 'Sections.System.PendingUpdates.Important',
         'Sections.System.Startup', 'Sections.System.Startup.Measured', 'Sections.System.Startup.Count', 'Sections.System.Startup.Entries',
-        'Sections.System.Startup.Entries.Name', 'Sections.System.Startup.Entries.Source',
+        'Sections.System.Startup.Entries.Name', 'Sections.System.Startup.Entries.Source', 'Sections.System.Startup.Registered',
+        'Sections.System.Reboot', 'Sections.System.Reboot.Measured', 'Sections.System.Reboot.Pending',
+        'Sections.System.Findings', 'Sections.System.Findings.Id', 'Sections.System.Findings.Text', 'Sections.System.Findings.Hint',
         'Sections.Projects', 'Sections.Projects.Status', 'Sections.Projects.Reason', 'Sections.Projects.Count', 'Sections.Projects.TotalBytes',
         'Sections.Projects.Complete', 'Sections.Projects.TimedOut', 'Sections.Projects.SkippedUnverified',
         'Sections.Projects.Top', 'Sections.Projects.Top.Path', 'Sections.Projects.Top.Name', 'Sections.Projects.Top.TotalBytes', 'Sections.Projects.Top.SizeComplete'
@@ -259,16 +269,29 @@ BeforeAll {
         }
     }
 
-    # Parts carry extra properties a careless copy would pass on (host name, address, serial).
+    # Parts carry extra properties a careless copy would pass on (host name, address, serial, disk name, command line).
+    # The drives are the system drive C:, an internal D: with a known date of the last optimization, an external E: and
+    # an internal F: whose date is unknown. One startup entry is switched off and must not appear.
+    function script:New-HealthDrive {
+        param([string]$Drive, [bool]$IsSystem, $External, $Last, [string]$State)
+        return [pscustomobject]@{
+            Drive = $Drive; Label = 'ALICE-DATA'; FileSystem = 'NTFS'; SizeBytes = [long](500GB); FreeBytes = [long](120GB)
+            FreePercent = 24; IsSystem = $IsSystem; Health = 'Healthy'; Serial = 'SN-0042'
+            DiskNumber = 0; DiskName = 'Example Disk SN-0042'; MediaType = 'SSD'; External = $External; LastOptimized = $Last; OptimizedState = $State
+        }
+    }
     function script:New-HealthData {
         return [pscustomobject]@{
             IsAdmin = $true
             Disks = [pscustomobject]@{
                 Measured = $true; Reason = $null
-                Drives = @([pscustomobject]@{
-                        Drive = 'C:'; Label = 'ALICE-DATA'; FileSystem = 'NTFS'; SizeBytes = [long](500GB); FreeBytes = [long](120GB)
-                        FreePercent = 24; IsSystem = $true; Health = 'Healthy'; Serial = 'SN-0042'
-                    })
+                Drives = @(
+                    (New-HealthDrive 'C:' $true $false ([datetime]'2026-10-22T09:30:00') 'known')
+                    (New-HealthDrive 'D:' $false $false ([datetime]'2026-10-20T07:15:00') 'known')
+                    (New-HealthDrive 'E:' $false $true ([datetime]'2026-10-19T07:15:00') 'known')
+                    (New-HealthDrive 'F:' $false $null $null 'unknown')
+                )
+                PhysicalDisks = [pscustomobject]@{ Measured = $true; Reason = $null; Items = @([pscustomobject]@{ Name = 'Example Disk SN-0042'; DeviceId = '0'; Health = 'Healthy'; MediaType = 'SSD' }) }
             }
             Memory = [pscustomobject]@{
                 Measured = $true; Reason = $null; TotalBytes = [long](16GB); FreeBytes = [long](6GB); UsedBytes = [long](10GB)
@@ -276,19 +299,25 @@ BeforeAll {
             }
             Uptime = [pscustomobject]@{ Measured = $true; Reason = $null; LastBoot = [datetime]'2026-10-20T08:00:00'; UptimeDays = 5.2 }
             Updates = [pscustomobject]@{
-                Measured = $true; Reason = $null; LastInstalledOn = [datetime]'2026-10-14T00:00:00'
+                Measured = $true; Reason = $null; LastInstalledOn = [datetime]'2026-10-14T00:00:00'; DaysSinceLastInstall = 11
                 Recent = @([pscustomobject]@{ Id = 'KB5000001'; Description = 'Security Update'; InstalledOn = [datetime]'2026-10-14T00:00:00' })
             }
             PendingUpdates = [pscustomobject]@{ Measured = $true; Reason = $null; Total = 2; Important = 1 }
             Startup = [pscustomobject]@{
-                Measured = $true; Reason = $null; Count = 3; Missing = @()
+                Measured = $true; Reason = $null; Count = 3; Registered = 4; Missing = @()
                 Entries = @(
-                    [pscustomobject]@{ Name = 'ExampleSync'; Command = '"C:\Users\Alice\AppData\Local\ExampleSync\sync.exe" --token=SECRET123'; Source = 'HKCU Run' }
-                    [pscustomobject]@{ Name = 'Helper'; Command = 'C:\Program Files\Helper\h.exe'; Source = 'HKLM Run' }
-                    [pscustomobject]@{ Name = 'start.lnk'; Command = 'C:\Users\Alice\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup\start.lnk'; Source = 'Startup folder' }
+                    [pscustomobject]@{ Name = 'ExampleSync'; Command = '"C:\Users\Alice\AppData\Local\ExampleSync\sync.exe" --token=SECRET123'; Source = 'HKCU Run'; Active = $true }
+                    [pscustomobject]@{ Name = 'Helper'; Command = 'C:\Program Files\Helper\h.exe'; Source = 'HKLM Run'; Active = $true }
+                    [pscustomobject]@{ Name = 'SwitchedOffTool'; Command = 'C:\Program Files\Off\off.exe'; Source = 'HKLM Run (32-bit)'; Active = $false }
+                    [pscustomobject]@{ Name = 'start.lnk'; Command = 'C:\Users\Alice\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup\start.lnk'; Source = 'Startup folder'; Active = $true }
                 )
             }
+            Reboot = [pscustomobject]@{ Measured = $true; Reason = $null; Pending = $true; Markers = @('WindowsUpdate') }
             NotMeasured = @()
+            Findings = @(
+                [pscustomobject]@{ Id = 'ImportantUpdates'; Text = '1 important update pending'; Hint = 'Open Windows Update' }
+                [pscustomobject]@{ Id = 'RestartPending'; Text = 'Restart pending'; Hint = 'Restart Windows' }
+            )
         }
     }
 
@@ -382,7 +411,9 @@ BeforeAll {
             if ($script:Fail.Apps) { throw $script:Fail.Apps }
             return $script:AppsData
         }
-        Mock Get-SweeprHealth {
+        $script:HealthArgs = $null
+        Mock Get-SwHealth {
+            $script:HealthArgs = @{ Keys = @($PesterBoundParameters.Keys); Now = $PesterBoundParameters['Now'] }
             $script:Order.Add('System')
             $script:Seen.Add("System dry=$(Test-DryRunMode) oplog=$($env:SWEEPR_NO_OPLOG)")
             if ($script:Fail.System) { throw $script:Fail.System }
@@ -625,7 +656,7 @@ Describe 'sw check router and help' {
         $run.Exit | Should -Be 0
         Should -Invoke Get-SweeprCleanPreview -Times 0 -Exactly
         Should -Invoke Get-SweeprPurgePreview -Times 0 -Exactly
-        Should -Invoke Get-SweeprHealth -Times 0 -Exactly
+        Should -Invoke Get-SwHealth -Times 0 -Exactly
         Should -Invoke Get-SweeprFeatureInventory -Times 0 -Exactly
         Should -Invoke Invoke-SweeprCheckReport -Times 0 -Exactly
     }
@@ -640,7 +671,7 @@ Describe 'sw check run' {
         $run.Exit | Should -Be 0
         Should -Invoke Get-SweeprCleanPreview -Times 1 -Exactly
         Should -Invoke Get-SweeprFeatureInventory -Times 1 -Exactly
-        Should -Invoke Get-SweeprHealth -Times 1 -Exactly
+        Should -Invoke Get-SwHealth -Times 1 -Exactly
         Should -Invoke Get-SweeprPurgePreview -Times 1 -Exactly
         Should -Invoke Invoke-SweeprCheckReport -Times 0 -Exactly
     }
@@ -1377,5 +1408,240 @@ Describe 'sw check run through the router with the real project search' {
         $json = $out.Substring($out.IndexOf('{')) | ConvertFrom-Json
         $json.Sections.Projects.Status | Should -BeExactly 'ok'
         # The clean area asks the Windows identity (not available off Windows), so only the project area is judged here.
+    }
+}
+
+Describe 'sw check system state shared with sw optimize' {
+    BeforeAll {
+        # The actions of sw optimize live in bin\optimize.ps1, which sw check does not load; stand-ins let Pester count calls.
+        foreach ($name in @('Invoke-SwVolumeOptimize', 'Invoke-SwImageRepair', 'Invoke-SwSystemFileCheck', 'Optimize-Volume', 'Repair-WindowsImage')) {
+            if (-not (Get-Command $name -ErrorAction SilentlyContinue)) { Set-Item -Path "function:script:$name" -Value { param() } }
+        }
+    }
+    BeforeEach {
+        Initialize-CheckEnvironment
+        foreach ($name in @('Get-SwImageHealth', 'Get-SwPowerState', 'Get-SwVolumeHealth', 'Invoke-SwVolumeOptimize', 'Invoke-SwImageRepair',
+                'Invoke-SwSystemFileCheck', 'Optimize-Volume', 'Repair-WindowsImage')) {
+            Mock $name {}
+        }
+    }
+    AfterEach { Restore-CheckEnvironment }
+
+    It 'C-1 asks Get-SwHealth once, with -Now set to the current time' {
+        $before = Get-Date
+        $null = Invoke-Check
+        $after = Get-Date
+        Should -Invoke Get-SwHealth -Times 1 -Exactly
+        $script:HealthArgs.Keys | Should -Contain 'Now'
+        $script:HealthArgs.Now | Should -BeOfType [datetime]
+        $script:HealthArgs.Now | Should -BeGreaterOrEqual $before.AddSeconds(-1)
+        $script:HealthArgs.Now | Should -BeLessOrEqual $after.AddSeconds(1)
+    }
+
+    It 'C-1 never asks the image, power or volume check and never starts an action of sw optimize, as administrator or not' {
+        foreach ($admin in @($true, $false)) {
+            $script:IsAdmin = $admin
+            $null = Invoke-Check -Params @{ Report = $true; NoOpen = $true }
+            $null = Get-CheckJson
+        }
+        foreach ($name in @('Get-SwImageHealth', 'Get-SwPowerState', 'Get-SwVolumeHealth', 'Invoke-SwVolumeOptimize', 'Invoke-SwImageRepair',
+                'Invoke-SwSystemFileCheck', 'Optimize-Volume', 'Repair-WindowsImage')) {
+            Should -Invoke -CommandName $name -Times 0 -Exactly
+        }
+        foreach ($name in $script:ChangingCommands) { Should -Invoke -CommandName $name -Times 0 -Exactly }
+    }
+
+    It 'C-1 copies External, the date and state of the last optimization of every drive, and no disk name, number or media type' {
+        $r = Get-CheckJson
+        $drives = @($r.Json.Sections.System.Disks.Drives)
+        @($drives | ForEach-Object { $_.Drive }) | Should -Be @('C:', 'D:', 'E:', 'F:')
+        $drives[0].External | Should -BeFalse
+        $drives[2].External | Should -BeTrue
+        $drives[3].External | Should -BeNullOrEmpty
+        $drives[1].OptimizedState | Should -BeExactly 'known'
+        $r.Raw | Should -Match '"LastOptimized"\s*:\s*"2026-10-20T07:15:00"'
+        $drives[3].OptimizedState | Should -BeExactly 'unknown'
+        $drives[3].LastOptimized | Should -BeNullOrEmpty
+        $r.Raw | Should -Not -Match 'DiskName|DiskNumber|MediaType|PhysicalDisks|SN-0042|Example Disk'
+    }
+
+    It 'C-1 passes the disk health NotRead on as it is' {
+        $script:HealthData.Disks.Drives[0].Health = 'NotRead'
+        $r = Get-CheckJson
+        @($r.Json.Sections.System.Disks.Drives)[0].Health | Should -BeExactly 'NotRead'
+    }
+
+    It 'C-1 gives an optimization state other than known as unknown without a date' -ForEach @(
+        @{ State = 'unknown' }, @{ State = 'never' }, @{ State = '' }
+    ) {
+        $script:HealthData.Disks.Drives[1].OptimizedState = $State
+        $r = Get-CheckJson
+        $drive = @($r.Json.Sections.System.Disks.Drives)[1]
+        $drive.OptimizedState | Should -BeExactly 'unknown'
+        $drive.LastOptimized | Should -BeNullOrEmpty
+    }
+
+    It 'C-1 copies the days since the last installed update' {
+        $r = Get-CheckJson
+        [int]$r.Json.Sections.System.Updates.DaysSinceLastInstall | Should -Be 11
+        $script:HealthData.Updates.DaysSinceLastInstall = $null
+        $script:HealthData.Updates.LastInstalledOn = $null
+        $r = Get-CheckJson
+        $r.Json.Sections.System.Updates.DaysSinceLastInstall | Should -BeNullOrEmpty
+    }
+
+    It 'C-1 counts and lists only the active startup entries, with the number of registered ones and without command lines' {
+        $script:HealthData.Startup.Entries = @(
+            [pscustomobject]@{ Name = 'NotesSync'; Command = 'C:\Example\sync.exe --token=SECRET123'; Source = 'HKCU Run'; Active = $true }
+            [pscustomobject]@{ Name = 'ChatApp'; Command = 'C:\Example\chat.exe'; Source = 'HKCU Run'; Active = $false }
+            [pscustomobject]@{ Name = 'Tool.lnk'; Command = 'C:\Example\Startup\Tool.lnk'; Source = 'Startup folder'; Active = $true }
+        )
+        $script:HealthData.Startup.Count = 2
+        $script:HealthData.Startup.Registered = 3
+        $r = Get-CheckJson
+        $startup = $r.Json.Sections.System.Startup
+        [int]$startup.Count | Should -Be 2
+        [int]$startup.Registered | Should -Be 3
+        @($startup.Entries).Count | Should -Be 2
+        @($startup.Entries | ForEach-Object { $_.Name }) | Should -Be @('NotesSync', 'Tool.lnk')
+        $r.Raw | Should -Not -Match 'ChatApp|Command|SECRET123|chat\.exe'
+    }
+
+    It 'C-1 gives the restart state as Reboot with Measured and Pending: <Label>' -ForEach @(
+        @{ Label = 'pending'; Measured = $true; Pending = $true; WantMeasured = $true; WantPending = $true }
+        @{ Label = 'none reported'; Measured = $true; Pending = $false; WantMeasured = $true; WantPending = $false }
+        @{ Label = 'not read'; Measured = $false; Pending = $null; WantMeasured = $false; WantPending = $null }
+    ) {
+        $script:HealthData.Reboot = [pscustomobject]@{ Measured = $Measured; Reason = 'CBS: Access denied on CONTOSO-PC01'; Pending = $Pending; Markers = @('CBS') }
+        $r = Get-CheckJson
+        $reboot = $r.Json.Sections.System.Reboot
+        $reboot.Measured | Should -Be $WantMeasured
+        if ($null -eq $WantPending) { $reboot.Pending | Should -BeNullOrEmpty } else { $reboot.Pending | Should -Be $WantPending }
+        @($reboot.PSObject.Properties.Name) | Should -Be @('Measured', 'Pending')
+        $r.Raw | Should -Not -Match 'Markers|CONTOSO'
+    }
+
+    It 'C-1 copies the findings with Id, Text and Hint and replaces control characters in them' {
+        $esc = [char]27
+        $script:HealthData.Findings = @(
+            [pscustomobject]@{ Id = 'DiskWarning'; Text = ('Disk Bad' + $esc + '[31mName reports Warning'); Hint = 'Back up your data; the disk may fail'; Extra = 'EXTRA-FINDING' }
+            [pscustomobject]@{ Id = 'UpdatesOld'; Text = 'Last update installed 46 days ago'; Hint = 'Open Windows Update' }
+        )
+        $r = Get-CheckJson
+        $findings = @($r.Json.Sections.System.Findings)
+        $findings.Count | Should -Be 2
+        $findings[0].Id | Should -BeExactly 'DiskWarning'
+        $findings[0].Text | Should -BeExactly 'Disk Bad [31mName reports Warning'
+        $findings[0].Hint | Should -BeExactly 'Back up your data; the disk may fail'
+        $findings[1].Text | Should -BeExactly 'Last update installed 46 days ago'
+        $r.Raw | Should -Not -Match 'EXTRA-FINDING'
+        $r.Raw.Contains([string]$esc) | Should -BeFalse
+        $r.Raw | Should -Not -Match '\\u001b'
+    }
+
+    It 'C-1 keeps the findings a JSON array with one element and with none' {
+        $script:HealthData.Findings = @([pscustomobject]@{ Id = 'RestartPending'; Text = 'Restart pending'; Hint = 'Restart Windows' })
+        (Get-CheckJson).Raw | Should -Match '"Findings"\s*:\s*\['
+        $script:HealthData.Findings = @()
+        (Get-CheckJson).Raw | Should -Match '"Findings"\s*:\s*\[\s*\]'
+    }
+
+    It 'C-2 lists a restart state that could not be read as not measured, with a reason from the fixed list' {
+        $script:HealthData.Reboot = [pscustomobject]@{ Measured = $false; Reason = 'CBS: Access denied on CONTOSO-PC01'; Pending = $null; Markers = @() }
+        $r = Get-CheckJson
+        $entry = @($r.Json.NotMeasured | Where-Object { $_.Section -eq 'System' -and $_.Name -eq 'Reboot' })
+        $entry.Count | Should -Be 1
+        $script:ReasonList | Should -Contain $entry[0].Reason
+        $r.Raw | Should -Not -Match 'CONTOSO|Access denied'
+    }
+
+    It 'C-2 lists no restart entry when the restart state was read' {
+        $r = Get-CheckJson
+        @($r.Json.NotMeasured | Where-Object { $_.Name -eq 'Reboot' }).Count | Should -Be 0
+    }
+}
+
+Describe 'sw check console: system state lines' {
+    BeforeEach { Initialize-CheckEnvironment }
+    AfterEach { Restore-CheckEnvironment }
+
+    It 'C-3 shows the date of the last update and its age' {
+        $lines = @((Invoke-Check).Host -split "`n")
+        $lines | Should -Contain '  Last update installed: 2026-10-14 (11 days ago)'
+    }
+
+    It 'C-3 says the last update is unknown when <Label>' -ForEach @(
+        @{ Label = 'the updates were not read'; Case = 'unmeasured' }
+        @{ Label = 'no update has a date'; Case = 'nodate' }
+    ) {
+        if ($Case -eq 'unmeasured') {
+            $script:HealthData.Updates = [pscustomobject]@{ Measured = $false; Reason = 'ambiguous date format'; LastInstalledOn = $null; DaysSinceLastInstall = $null; Recent = @() }
+        }
+        else {
+            $script:HealthData.Updates.LastInstalledOn = $null
+            $script:HealthData.Updates.DaysSinceLastInstall = $null
+            $script:HealthData.Updates.Recent = @()
+        }
+        $lines = @((Invoke-Check).Host -split "`n")
+        $lines | Should -Contain '  Last update installed: unknown'
+        @($lines | Where-Object { $_ -match 'days ago' }).Count | Should -Be 0
+    }
+
+    It 'C-3 shows the restart state as "<Expected>"' -ForEach @(
+        @{ Measured = $true; Pending = $true; Expected = '  Restart pending: yes' }
+        @{ Measured = $true; Pending = $false; Expected = '  Restart pending: none reported' }
+        @{ Measured = $false; Pending = $null; Expected = '  Restart pending: not measured' }
+    ) {
+        $script:HealthData.Reboot = [pscustomobject]@{ Measured = $Measured; Reason = $null; Pending = $Pending; Markers = @() }
+        $lines = @((Invoke-Check).Host -split "`n")
+        $lines | Should -Contain $Expected
+        @($lines | Where-Object { $_ -like '  Restart pending:*' }).Count | Should -Be 1
+    }
+
+    It 'C-3 shows one line with the date of the last optimization for each other internal drive, none for the system drive and an external one' {
+        $lines = @((Invoke-Check).Host -split "`n")
+        $lines | Should -Contain '  D: last optimized 2026-10-20'
+        $lines | Should -Contain '  F: last optimization unknown'
+        @($lines | Where-Object { $_ -match '^  [CE]: last optimi' }).Count | Should -Be 0
+        ($lines -join "`n") | Should -Not -Match '(?i)never'
+    }
+
+    It 'C-3 shows no drive line when the drives were not read' {
+        $script:HealthData.Disks = [pscustomobject]@{ Measured = $false; Reason = 'CIM is not available'; Drives = @() }
+        $lines = @((Invoke-Check).Host -split "`n")
+        $lines | Should -Contain '  Disks: not measured'
+        @($lines | Where-Object { $_ -match 'last optimi' }).Count | Should -Be 0
+    }
+
+    It 'C-3 shows the number of active startup programs' {
+        $lines = @((Invoke-Check).Host -split "`n")
+        $lines | Should -Contain '  Startup programs: 3 active'
+    }
+
+    It 'C-3 lists the problems found with text and hint' {
+        $lines = @((Invoke-Check).Host -split "`n")
+        $at = [array]::IndexOf($lines, '  Problems found: 2')
+        $at | Should -BeGreaterThan -1
+        $lines[$at + 1] | Should -BeExactly '  - 1 important update pending - Open Windows Update'
+        $lines[$at + 2] | Should -BeExactly '  - Restart pending - Restart Windows'
+    }
+
+    It 'C-3 shows no problem line when there are no findings' {
+        $script:HealthData.Findings = @()
+        $text = (Invoke-Check).Host
+        $text | Should -Not -Match 'Problems found'
+    }
+
+    It 'C-3 writes no control character of a finding to the console' {
+        $script:HealthData.Findings = @([pscustomobject]@{ Id = 'DiskWarning'; Text = ('Disk A' + [char]13 + 'B reports Warning'); Hint = 'Back up your data; the disk may fail' })
+        $lines = @((Invoke-Check).Host -split "`n")
+        $lines | Should -Contain '  - Disk A B reports Warning - Back up your data; the disk may fail'
+    }
+
+    It 'C-5 the help names the restart, the date of the last update and the active startup programs' {
+        $help = (Invoke-Check -Params @{ ShowHelp = $true }).Host
+        $help | Should -Match '(?i)restart'
+        $help | Should -Match '(?i)last update'
+        $help | Should -Match '(?i)active startup'
     }
 }
