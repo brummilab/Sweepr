@@ -894,6 +894,24 @@ function Test-SwUninstallHostsSweepr {
     return $false
 }
 
+function Test-SwUninstallRegistration {
+    # Whether the entry of a registry program still reads as it did for the list and is still offered.
+    param($Program)
+
+    $found = @((Get-SwUninstallRegistryEntries).Entries | Where-Object { $_.KeyPath -eq $Program.RegistryKey })
+    if ($found.Count -ne 1) { return $false }
+    $values = $found[0].Values
+    $name = Get-SwUninstallText -Values $values -Name 'DisplayName'
+    if ($name -cne $Program.Name -or (Test-SwUninstallProtectedName -Name $name) -or -not (Test-SwUninstallOfferedEntry -Values $values)) { return $false }
+    foreach ($field in 'UninstallString', 'QuietUninstallString') {
+        if ((Get-SwUninstallText -Values $values -Name $field) -cne $Program.$field) { return $false }
+    }
+    if ((ConvertTo-SwUninstallInstallFolder -Value (Get-SwUninstallText -Values $values -Name 'InstallLocation')) -cne $Program.InstallLocation) { return $false }
+    if (((Get-SwUninstallNumber -Values $values -Name 'WindowsInstaller') -ne 0) -ne $Program.WindowsInstaller) { return $false }
+    $member = ConvertTo-SwUninstallCandidate -Entry $found[0]
+    return (-not (Test-SwUninstallHostsSweepr -Members @($member) -HostPaths @(Get-SwUninstallHostPaths)))
+}
+
 function Get-SwUninstallInventory {
     <#
     .SYNOPSIS

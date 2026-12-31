@@ -75,7 +75,7 @@ BeforeAll {
             'Write-SwWarning', 'Write-SwError', 'Write-SwDryRun', 'Write-SwDiagnosticLine', 'Start-SwSpinner', 'Update-SwSpinner',
             'Stop-SwSpinner', 'Test-SwInteractiveOutput', 'Test-SwOutputRedirected', 'Show-SwResultFrame', 'Get-SwConsoleSize',
             'Measure-SwDisplayWidth', 'Split-SwTextElements', 'Format-SwSizeRow', 'Get-SwColor', 'Get-SwIcon')
-        'lib/uninstall/removal.ps1' = @('Write-SwOperation')
+        'lib/uninstall/removal.ps1' = @('Write-SwOperation', 'Test-SwUninstallRegistration')
     }
     $script:PlainMembers = @(
         'ToString', 'Trim', 'TrimStart', 'TrimEnd', 'ToUpper', 'ToLower', 'ToUpperInvariant', 'ToLowerInvariant', 'Equals', 'Compare',
