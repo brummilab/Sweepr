@@ -309,6 +309,22 @@ Describe 'Select-SwUninstallPrograms' {
             $screen | Should -Match 'tool'
         }
 
+        It 'UC-8 shows the only hit of a search, ticks it and gives it back as one program' {
+            # Windows PowerShell 5.1 gives a single object no Count. This property stands in for that on every
+            # host: a list of one that was unrolled has no number of hits.
+            foreach ($program in $script:List) { $program | Add-Member -NotePropertyName Count -NotePropertyValue $null }
+            $result = Invoke-TestMenu -Programs $script:List -Keys @($script:Slash, $script:Space, $script:Enter) -Searches 'beta'
+            $script:Screens.Count | Should -Be 3
+            $found = Get-TestScreen 2
+            $found | Should -Match '\[ \].*Beta App'
+            $found | Should -Match 'Page 1 of 1'
+            $found | Should -Not -Match 'Alpha Tool'
+            $found | Should -Not -Match 'No matches\.'
+            Get-TestRowLine 3 'Beta App' | Should -Match '\[x\]'
+            @($result).Count | Should -Be 1
+            @($result)[0].Name | Should -BeExactly 'Beta App'
+        }
+
         It 'UC-8 says "No matches." and ignores Space and arrows without a hit' {
             $keys = @($script:Slash, $script:Space, $script:Down, $script:Up, $script:PageDown, $script:PageUp, $script:Space, $script:Enter, $script:Escape)
             $result = Invoke-TestMenu -Programs $script:List -Keys $keys -Searches 'zzz'

@@ -27,6 +27,7 @@ BeforeDiscovery {
         @{ Function = 'Format-SwUninstallRow'; Parameters = @('Program', 'Width') }
         @{ Function = 'Get-SwUninstallWaitText'; Parameters = @('Elapsed') }
         @{ Function = 'Get-SwUninstallPathCollision'; Parameters = @('Path', 'Edition') }
+        @{ Function = 'Stop-SwUninstallHost'; Parameters = @('ExitCode') }
     )
 }
 
@@ -100,7 +101,11 @@ function Get-SwUninstallInventory {
 function ConvertTo-SwUninstallListJson { param([object[]]$Programs) '[{"name":"Substitute"}]' }
 '@
         [System.IO.File]::WriteAllText((P $root 'lib' 'uninstall' 'inventory.ps1'), $inventory)
-        [System.IO.File]::WriteAllText((P $root 'lib' 'uninstall' 'removal.ps1'), '. ([System.IO.Path]::Combine($PSScriptRoot, ''inventory.ps1''))')
+        $removal = @'
+. ([System.IO.Path]::Combine($PSScriptRoot, 'inventory.ps1'))
+function Test-SwUninstallStoreRemovalPending { $false }
+'@
+        [System.IO.File]::WriteAllText((P $root 'lib' 'uninstall' 'removal.ps1'), $removal)
         $root
     }
     function script:Invoke-TestFake([string]$Install, [string]$Arguments = '', [hashtable]$Environment = @{}) {

@@ -25,6 +25,7 @@ BeforeDiscovery {
         @{ Function = 'Remove-SwUninstallStorePackage'; Parameters = @('PackageFullName', 'Name', 'OnWait') }
         @{ Function = 'Set-SwUninstallCtrlCInput'; Parameters = @('Enabled') }
         @{ Function = 'Test-SwUninstallCtrlCPressed'; Parameters = @() }
+        @{ Function = 'Test-SwUninstallStoreRemovalPending'; Parameters = @() }
     )
 }
 
@@ -63,7 +64,7 @@ BeforeAll {
         'ConvertTo-SwUninstallText', 'Test-SwUninstallFolderName', 'Get-SwUninstallOwnership', 'Get-SwUninstallUserFolders',
         'Get-SwUninstallFolderReport', 'Get-SwUninstallLaunch', 'Start-SwUninstallNativeProcess', 'Invoke-SwUninstallProcess',
         'Invoke-SwUninstallProgram', 'Start-SwUninstallStoreRemoval', 'Remove-SwUninstallStorePackage', 'Set-SwUninstallCtrlCInput',
-        'Test-SwUninstallCtrlCPressed')
+        'Test-SwUninstallCtrlCPressed', 'Test-SwUninstallStoreRemovalPending', 'Stop-SwUninstallHost')
     $script:PlainCommands = @(
         'Where-Object', 'ForEach-Object', 'Sort-Object', 'Select-Object', 'Measure-Object', 'Group-Object', 'Set-StrictMode', 'Get-Date',
         'Start-Sleep', 'New-Object', 'Out-Null', 'Test-Path', 'Get-Variable', 'Add-Member', 'New-TimeSpan', 'Split-Path', 'Join-Path',
@@ -93,6 +94,7 @@ BeforeAll {
             'SetEnvironmentVariable' = @('*')
             'GetResolvedProviderPathFromPSPath' = @('Get-SwUninstallPathCollision')
             'ReadKey' = @('Read-SwUninstallKey', 'Clear-SwUninstallInputBuffer')
+            'Exit' = @('Stop-SwUninstallHost')
         }
         'lib/uninstall/removal.ps1' = @{
             'Start' = @('Start-SwUninstallNativeProcess')
@@ -161,6 +163,7 @@ Describe 'What the uninstall files may call' {
                 if ($places -notcontains '*' -and $places -notcontains $where) { $violations.Add("line ${line}: $member in '$where'") }
                 if ($member -ieq 'Start' -and $receiver -notmatch '(?i)Diagnostics\.Process\]$') { $violations.Add("line ${line}: Start on $receiver") }
                 if ($member -ieq 'Create' -and $receiver -notmatch '(?i)powershell|runspace') { $violations.Add("line ${line}: Create on $receiver") }
+                if ($member -ieq 'Exit' -and $receiver -notmatch '(?i)^\[(System\.)?Environment\]$') { $violations.Add("line ${line}: Exit on $receiver") }
                 continue
             }
             if (@($script:PlainMembers | Where-Object { $_ -ieq $member }).Count -eq 0) { $violations.Add("line ${line}: member $member of $receiver") }
@@ -238,6 +241,52 @@ Describe 'What the uninstall files may call' {
             if ($assignment.Left.Extent.Text -match '(?i)\.Verb$') { $violations.Add("line $($assignment.Extent.StartLineNumber): a verb") }
         }
         $violations -join "`n" | Should -BeNullOrEmpty
+    }
+
+    It 'S-13 ends the own process in one place only, Stop-SwUninstallHost' {
+        $found = @()
+        foreach ($file in 'bin/uninstall.ps1', 'lib/uninstall/inventory.ps1', 'lib/uninstall/removal.ps1') {
+            foreach ($call in (Get-TestMembers (Get-TestAst $file))) {
+                if ([string]$call.Member.Value -match '^(Exit|FailFast|SetShouldExit)$') {
+                    $found += $file + ' ' + (Get-TestEnclosing $call) + ' ' + $call.Expression.Extent.Text + '::' + $call.Member.Value
+                }
+            }
+        }
+        $found.Count | Should -Be 1 -Because ($found -join '; ')
+        $found[0] | Should -Match '^bin/uninstall\.ps1 Stop-SwUninstallHost \[(System\.)?Environment\]::Exit$'
+    }
+
+    It 'S-13 UB-15 calls Stop-SwUninstallHost only in the head of the script and only for a pending removal' {
+        $calls = @()
+        foreach ($file in 'bin/uninstall.ps1', 'lib/uninstall/inventory.ps1', 'lib/uninstall/removal.ps1') {
+            foreach ($command in (Get-TestCommands (Get-TestAst $file))) {
+                if ($command.GetCommandName() -ieq 'Stop-SwUninstallHost') { $calls += @{ File = $file; Node = $command } }
+            }
+        }
+        $calls.Count | Should -Be 1
+        $calls[0].File | Should -BeExactly 'bin/uninstall.ps1'
+        $call = $calls[0].Node
+        Get-TestEnclosing $call | Should -BeExactly ''
+
+        $ast = Get-TestAst 'bin/uninstall.ps1'
+        # The question itself, or a variable that holds its answer.
+        $answers = @(Find-TestNodes $ast ([System.Management.Automation.Language.AssignmentStatementAst]) |
+                Where-Object { $_.Right.Extent.Text -match 'Test-SwUninstallStoreRemovalPending' } | ForEach-Object { $_.Left.Extent.Text })
+        $guards = 0
+        $node = $call.Parent
+        while ($null -ne $node) {
+            if ($node -is [System.Management.Automation.Language.IfStatementAst]) {
+                foreach ($clause in $node.Clauses) {
+                    $body = $clause.Item2.Extent
+                    if ($call.Extent.StartOffset -lt $body.StartOffset -or $call.Extent.EndOffset -gt $body.EndOffset) { continue }
+                    $condition = $clause.Item1.Extent.Text
+                    $asks = $condition -match 'Test-SwUninstallStoreRemovalPending' -or @($answers | Where-Object { $condition.Contains($_) }).Count -gt 0
+                    if ($asks -and $condition -notmatch '(?i)(^|\s|\()(-not|!|-or)(\s|\(|\$)') { $guards++ }
+                }
+            }
+            $node = $node.Parent
+        }
+        $guards | Should -BeGreaterThan 0
     }
 
     It 'redirects no output of <File> into a file' -TestCases $script:AllFiles {

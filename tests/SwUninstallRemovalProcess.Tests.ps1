@@ -362,6 +362,17 @@ Describe 'Starting and waiting' {
             (Invoke-TestFake @{ TimeoutMilliseconds = 8000 }).Outcome | Should -BeExactly 'Completed'
         }
 
+        It 'UB-12 does not count a process made after the end of a collected descendant was seen' {
+            Use-TestStart -ExitAfter 0.3
+            Mock Get-SwUninstallProcessTable {
+                Get-TestBaseRows
+                if ((Get-TestElapsed) -lt 2.5) { New-TestRow 2000 1000 $script:StartTime 'child.exe' }
+                else { New-TestRow 3000 2000 $script:StartTime.AddHours(1) 'stranger.exe' }
+            }
+            (Invoke-TestFake @{ TimeoutMilliseconds = 8000 }).Outcome | Should -BeExactly 'Completed'
+            Get-TestElapsed | Should -BeGreaterOrEqual 2.5
+        }
+
         It 'UB-12 does not count a process made more than a second before the start' {
             Use-TestStart -ExitAfter 0
             Mock Get-SwUninstallProcessTable {

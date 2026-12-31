@@ -516,6 +516,41 @@ Describe 'Invoke-SwUninstallProgram' {
         }
     }
 
+    Context 'a difference of one character without width' {
+        It 'UB-8 UB-10 starts nothing when the confirmed <Field> differs only by such a character' -TestCases @(
+            @{ Field = 'FilePath' }
+            @{ Field = 'Arguments' }
+        ) {
+            $program = New-TestProgram
+            $expected = Get-SwUninstallLaunch -Program $program
+            $expected.$Field = $expected.$Field.Insert($expected.$Field.Length - 1, [string][char]0x200B)
+            $result = Invoke-SwUninstallProgram -Program $program -ExpectedLaunch $expected
+            $result.Result | Should -BeExactly 'Failed'
+            $result.Detail | Should -BeExactly 'registration changed'
+            Should -Invoke Invoke-SwUninstallProcess -Times 0 -Exactly
+            Get-TestActions | Should -BeExactly 'FAILED'
+        }
+
+        It 'UB-8 takes <Name> that now differs only by such a character as changed' -TestCases @(
+            @{ Name = 'UninstallString' }
+            @{ Name = 'QuietUninstallString' }
+            @{ Name = 'DisplayName' }
+            @{ Name = 'InstallLocation' }
+        ) {
+            $program = New-TestProgram -Set @{ QuietUninstallString = (Q $script:Exe) + ' /quiet' }
+            Test-SwUninstallRegistration -Program $program | Should -BeTrue
+            $value = [string]$script:Registry[$program.RegistryKey][$Name]
+            $script:Registry[$program.RegistryKey][$Name] = $value.Insert($value.Length - 2, [string][char]0x200B)
+
+            Test-SwUninstallRegistration -Program $program | Should -BeFalse
+            $result = Invoke-TestProgram $program
+            $result.Result | Should -BeExactly 'Failed'
+            $result.Detail | Should -BeExactly 'registration changed'
+            Should -Invoke Invoke-SwUninstallProcess -Times 0 -Exactly
+            Get-TestActions | Should -BeExactly 'FAILED'
+        }
+    }
+
     Context 'another installation is running' {
         It 'UB-14 adds it to the text and the log line after exit code 1618 for <Label>' -TestCases @(
             @{ Label = 'a program that stays'; Main = 'Present'; Other = $null; Result = 'StillInstalled'; Text = 'still installed, exit code 1618, another installation is running' }
