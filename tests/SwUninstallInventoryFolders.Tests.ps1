@@ -287,6 +287,19 @@ Describe 'Uninstall inventory: claims on folders (UB-20)' {
             Get-Folders (Get-SwUninstallOwnership) 'App' | Should -Contain $folder
         }
 
+        It 'UB-20 reads the paths of this host in a command and in a service image, also without the file' {
+            # On Linux these paths start with a slash, on Windows with a drive.
+            Mock Test-SwUninstallFolderName { 'Candidate' }
+            $base = Join-Path $TestDrive 'host-paths'
+            $tool = Join-Path (Join-Path $base 'Missing') 'tool.exe'
+            $service = Join-Path (Join-Path $base 'Service') 'service.exe'
+            Add-Entry 'App' @{ DisplayName = 'App'; UninstallString = '"' + $tool + '" /x' }
+            $script:Services = @([pscustomobject]@{ Name = 'ContosoSvc'; ImagePath = '"' + $service + '" -k run' })
+            $ownership = Get-SwUninstallOwnership
+            Get-Folders $ownership 'App' | Should -Contain (Split-Path -Parent $tool)
+            @(@(Get-Entry $ownership 'service:ContosoSvc')[0].Folders) | Should -Contain (Split-Path -Parent $service)
+        }
+
         It 'UB-20 does not list a folder that is Blocked' {
             Add-Entry 'Msi' @{ DisplayName = 'Msi'; InstallLocation = 'C:\Program Files'; UninstallString = 'C:\Windows\System32\msiexec.exe /x{11111111-2222-3333-4444-555555555555}' }
             @(Get-Folders (Get-SwUninstallOwnership) 'Msi').Count | Should -Be 0

@@ -337,6 +337,21 @@ Describe 'Uninstall inventory: store apps' {
             Test-SwUninstallStoreEligibility -PackageFullName $script:Full | Should -BeExactly 'Ineligible'
         }
 
+        It 'UA-6 UA-22 lists a package whose manifest cannot be read and is Ineligible for it' {
+            Add-Package $script:Package $null
+            $programs = @((Get-Inventory).Programs)
+            $programs.Count | Should -Be 1
+            $programs[0].PackageFullName | Should -BeExactly $script:Full
+            Test-SwUninstallStoreEligibility -PackageFullName $script:Full | Should -BeExactly 'Ineligible'
+        }
+
+        It 'UA-22 is Ineligible when the manifest of a listed package can no longer be read' {
+            Add-Package $script:Package (New-Manifest)
+            @((Get-Inventory).Programs).Count | Should -Be 1
+            $script:Manifests.Remove($script:Full)
+            Test-SwUninstallStoreEligibility -PackageFullName $script:Full | Should -BeExactly 'Ineligible'
+        }
+
         It 'UA-22 is Ineligible for a package that hosts Sweepr' {
             $script:HostPaths = @((Join-Path $script:Package.InstallLocation 'pwsh.exe'))
             Add-Package $script:Package (New-Manifest)

@@ -327,6 +327,27 @@ Describe 'Uninstall inventory: folder report' {
             Assert-Check (Get-Row $script:Folder) 'claimed by another entry'
         }
 
+        It 'UB-21 (7) compares a claimed folder <_> it without case' -ForEach @('equal to', 'below', 'above') {
+            $other = $script:Folder
+            if ($_ -eq 'below') { $other = Join-Path $script:Folder 'sub' }
+            if ($_ -eq 'above') { $other = Split-Path -Parent $script:Folder }
+            $script:Claims = @(New-Claim ($script:KeyRoot + '\Other') @($other.ToUpperInvariant()))
+            Assert-Check (Get-Row $script:Folder) 'claimed by another entry'
+        }
+
+        It 'UB-21 (7) compares the folder named in a command of another entry without case' {
+            $text = 'host.exe --plugin ' + $script:Folder.ToUpperInvariant() + '\plugin.bin'
+            $script:Claims = @(New-Claim ($script:KeyRoot + '\Other') @() @($text))
+            Assert-Check (Get-Row $script:Folder) 'claimed by another entry'
+        }
+
+        It 'UB-21 (7) compares a claim of the final spelling without case' {
+            $final = Join-Path (New-Work) 'final'
+            $script:FinalPaths[$script:Folder] = $final
+            $script:Claims = @(New-Claim ($script:KeyRoot + '\Other') @($final.ToUpperInvariant()))
+            Assert-Check (Get-Row $script:Folder) 'claimed by another entry'
+        }
+
         It 'UB-21 (7) ignores a sibling folder that only starts like this one' {
             $script:Claims = @(New-Claim ($script:KeyRoot + '\Other') @($script:Folder + '2') @($script:Folder + '2\a.exe'))
             Assert-Left (Get-Row $script:Folder)

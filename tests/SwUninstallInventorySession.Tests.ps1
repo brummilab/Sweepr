@@ -247,6 +247,18 @@ Describe 'Uninstall inventory: session' {
             Get-Owns @{ DisplayIcon = $script:Inside + ',0' } | Should -BeTrue
         }
 
+        It 'UA-23 is true when DisplayIcon is <Label>' -ForEach @(
+            @{ Label = 'a quoted path'; Format = '"{0}"' }
+            @{ Label = 'a quoted path with index 0'; Format = '"{0}",0' }
+            @{ Label = 'a quoted path with index 12'; Format = '"{0}",12' }
+        ) {
+            Get-Owns @{ DisplayIcon = $Format -f $script:Inside } | Should -BeTrue
+        }
+
+        It 'UA-23 is false when a quoted DisplayIcon names a file outside the folder' {
+            Get-Owns @{ DisplayIcon = '"{0}",0' -f $script:Outside } | Should -BeFalse
+        }
+
         It 'UA-23 is true when a member of the merged group names a file in the folder' {
             Add-App 'Member' @{ DisplayName = 'App'; InstallLocation = $script:Folder; DisplayIcon = $script:Inside; EstimatedSize = 0 }
             Get-Owns @{ DisplayName = 'App' } | Should -BeTrue

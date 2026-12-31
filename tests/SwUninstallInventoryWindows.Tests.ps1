@@ -29,6 +29,8 @@ Describe 'Uninstall inventory on Windows: registry (W-1)' -Skip:(-not $script:On
             $key.SetValue('Big', [long]5000000000, [Microsoft.Win32.RegistryValueKind]::QWord)
             $key.SetValue('Raw', [byte[]](1, 2, 3), [Microsoft.Win32.RegistryValueKind]::Binary)
             $key.SetValue('List', [string[]]@('a', 'b'), [Microsoft.Win32.RegistryValueKind]::MultiString)
+            $key.SetValue('Negative', -1, [Microsoft.Win32.RegistryValueKind]::DWord)
+            $key.SetValue('Untyped', [byte[]](4, 5), [Microsoft.Win32.RegistryValueKind]::None)
         }
         finally { $key.Dispose() }
         $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($script:Uninstall + '\With/Slash')
@@ -52,6 +54,8 @@ Describe 'Uninstall inventory on Windows: registry (W-1)' -Skip:(-not $script:On
         $entry.Values['Big'] | Should -Be 5000000000
         @($entry.Values['Raw']) | Should -Be @(1, 2, 3)
         @($entry.Values['List']) | Should -Be @('a', 'b')
+        $entry.Values['Negative'] | Should -Be -1
+        @($entry.Values['Untyped']) | Should -Be @(4, 5)
     }
 
     It 'W-1 reports a key without read permission as incomplete and reads the others' {
@@ -107,8 +111,10 @@ Describe 'Uninstall inventory on Windows: the machine' -Skip:(-not $script:OnWin
         $system[0].PSObject.Properties.Name | Should -Contain 'NonRemovable'
         $manifest = Get-AppxPackageManifest -Package $system[0].PackageFullName
         $manifest.Package.Properties.DisplayName | Should -Not -BeNullOrEmpty
+        $manifest.Package.Properties.PublisherDisplayName | Should -Not -BeNullOrEmpty
         $inventory = Get-SwUninstallInventory -NoCacheWrite
         $inventory.StoreComplete | Should -BeTrue
+        $inventory.ProtectedCount | Should -BeGreaterThan 0
         @($inventory.Programs | Where-Object { $_.PackageFullName -eq $system[0].PackageFullName }).Count | Should -Be 0
         Test-SwUninstallStoreEligibility -PackageFullName $system[0].PackageFullName | Should -BeExactly 'Ineligible'
     }
@@ -255,6 +261,43 @@ Describe 'Uninstall inventory on Windows: junctions (W-7)' -Skip:(-not $script:O
         $rows.Count | Should -Be 1
         $rows[0].Status | Should -BeExactly 'CheckYourself'
         $rows[0].Reason | Should -BeExactly 'content not cleared'
+    }
+}
+
+Describe 'Uninstall inventory on Windows: a folder under Program Files (W-7)' -Skip:(-not $script:OnWindows) {
+    BeforeAll {
+        $script:Folder = Join-Path $env:ProgramFiles ('Contoso Test ' + [guid]::NewGuid().ToString('N'))
+        $script:File = Join-Path $script:Folder 'log.txt'
+        $script:Created = $false
+        try {
+            [void][System.IO.Directory]::CreateDirectory($script:Folder)
+            [System.IO.File]::WriteAllText($script:File, 'x')
+            $script:Created = $true
+        }
+        catch [System.UnauthorizedAccessException] { $script:Created = $false }
+        $script:Config = @{ ConfigPath = (Join-Path $TestDrive 'config'); CachePath = (Join-Path $TestDrive 'cache'); WhitelistFile = '' }
+    }
+    AfterAll {
+        if ($script:Created) {
+            [System.IO.File]::Delete($script:File)
+            [System.IO.Directory]::Delete($script:Folder, $false)
+        }
+    }
+
+    It 'W-7 names the path of a folder left behind under Program Files' {
+        if (-not $script:Created) { Set-ItResult -Skipped -Because 'no right to create a folder under Program Files'; return }
+        $key = 'HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Contoso Test'
+        # The entries of the machine differ from host to host, so no other entry claims anything here.
+        Mock Get-SwUninstallOwnership { [pscustomobject]@{ Complete = $true; HasUnknownLocation = $false; Entries = @() } }
+        Mock Get-SwUninstallEntryState { 'Gone' }
+        $program = [pscustomobject]@{ Id = 'registry:' + $key; Name = 'Contoso Test'; Source = 'Registry'; InstallLocation = $script:Folder; RegistryKey = $key
+            KeyName = 'Contoso Test'; MergedKeys = @($key); Selectable = $true; OwnsFolder = $true; PackageFullName = $null }
+        $outcome = [pscustomobject]@{ Program = $program; Result = [pscustomobject]@{ Result = 'Removed'; RestartNeeded = $false; StopReason = $null } }
+        $rows = @(Get-SwUninstallFolderReport -Outcomes @($outcome))
+        $rows.Count | Should -Be 1
+        $rows[0].Path | Should -Be $script:Folder
+        $rows[0].Status | Should -BeExactly 'LeftBehind'
+        $rows[0].Measurable | Should -BeTrue
     }
 }
 

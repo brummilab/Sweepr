@@ -227,10 +227,17 @@ Describe 'Uninstall inventory: sizes' {
             (Get-Program 'App').SizeBytes | Should -Be 2097152
         }
 
+        It 'UA-11 gives no size for a negative number as text without a folder' {
+            Add-App -EstimatedSize '-2147483648'
+            (Get-Program 'App').SizeBytes | Should -BeNullOrEmpty
+        }
+
         It 'UA-11 measures the folder when the size is <Label>' -ForEach @(
             @{ Label = 'missing'; Value = $null }
             @{ Label = 'zero'; Value = 0 }
             @{ Label = 'text that is not a number'; Value = 'abc' }
+            @{ Label = 'a negative number as text'; Value = '-2048' }
+            @{ Label = 'the lowest DWORD value as text'; Value = '-2147483648' }
         ) {
             $folder = New-App
             Add-App -Location $folder -EstimatedSize $Value
