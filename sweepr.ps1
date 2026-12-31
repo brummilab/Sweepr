@@ -118,7 +118,7 @@ $script:SwCommonParameters = @(
 # The menu entries: command, description.
 $script:SwMenuEntries = @(
     @('clean', 'Free up disk space'),
-    @('uninstall', 'Remove apps and their leftovers'),
+    @('uninstall', 'Remove apps with their own uninstaller'),
     @('optimize', 'Check the system, optimize the drive'),
     @('analyze', 'Find out what takes the space'),
     @('status', 'Live CPU, memory and disk view')
@@ -381,7 +381,7 @@ function Show-SwHelp {
     $commands = @(
         @('sw', 'Open the interactive menu'),
         @('sw clean', 'Free up disk space: temporary files, caches, logs'),
-        @('sw uninstall', 'Remove apps and their leftover folders'),
+        @('sw uninstall', 'Remove apps with their own uninstaller'),
         @('sw features', 'Remove or restore preinstalled apps and optional features'),
         @('sw check', 'Check this PC and write a report, nothing is changed'),
         @('sw optimize', 'Optimize the system drive, check the system image and files'),

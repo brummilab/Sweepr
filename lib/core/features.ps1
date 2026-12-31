@@ -15,7 +15,7 @@ $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 # Protection lock
 # ============================================================================
 
-# Mirrors the protection logic of sw uninstall (bin/uninstall.ps1) without sharing
+# Mirrors the protection logic of sw uninstall (lib/uninstall/inventory.ps1) without sharing
 # state with it: a catalog entry that hits any of these is never offered.
 $script:SweeprFeatureProtectedPackages = @(
     "Microsoft.WindowsStore"
@@ -68,7 +68,7 @@ function Get-SweeprFeatureProperty {
     return $null
 }
 
-# Same shape as Get-NormalizedFolderPath in sw uninstall: a rooted drive path with
+# A rooted drive path with
 # no empty or dot segments, otherwise $null.
 function ConvertTo-SweeprFeatureFolderPath {
     param([string]$Path)

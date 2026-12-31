@@ -10,7 +10,7 @@ Geplante Entwicklung. Die Reihenfolge kann sich ändern. Wünsche und Fehler bit
 - **Grundfunktionen:** `sw clean`, `sw uninstall`, `sw optimize`, `sw purge`, Disk-Explorer `sw analyze` und Systemmonitor
   `sw status`
 - **Sicherheit:** geschützte System- und Profilordner, Whitelist, `--dry-run` für alles, was löscht, Papierkorb für
-  Deinstallationsreste, Protokoll `operations.log` mit `sw history`
+  in `sw analyze` gelöschte Dateien, Protokoll `operations.log` mit `sw history`
 - **Portable Version** (läuft z. B. vom USB-Stick, Daten bleiben im Programmordner) und **Installation mit Komponentenauswahl**
 - **Windows entschlacken** (`sw features`): geprüfte Liste vorinstallierter Apps und optionaler Features, mit
   `--restore` zum Zurückholen

@@ -12,7 +12,7 @@
 ## Features
 
 - **Deep clean** (`sw clean`): remove temp files, caches, logs and browser leftovers
-- **Uninstall** (`sw uninstall`): remove apps with their own uninstaller and clean up leftover folders
+- **Uninstall** (`sw uninstall`): remove apps with their own uninstaller and see which install folders are left behind
 - **Optimize** (`sw optimize`): optimize the system drive (needs administrator rights and AC power; healthy disk only; without a console only an SSD is trimmed), check the system image and repair it on request, run System File Checker on request, report the problems found; never restarts Windows
 - **Disk analysis** (`sw analyze`): interactive disk explorer (TUI), find large files
 - **Live monitoring** (`sw status`): CPU, RAM, disk, network and processes in real time
@@ -126,7 +126,7 @@ Look at someone else's PC without installing or changing anything:
 ```powershell
 sw                           # Interactive menu
 sw clean                     # Clean up
-sw uninstall                 # Remove apps and leftovers
+sw uninstall                 # Remove apps
 sw optimize                  # Check the system, optimize the system drive
 sw analyze                   # Disk explorer
 sw status                    # Live system monitor
@@ -160,6 +160,7 @@ sw purge --paths             # Set project search folders
 sw purge --list              # List projects and artifacts only (JSON when redirected)
 sw analyze D:\               # Analyze another drive
 sw uninstall --list          # List installed apps (JSON when redirected)
+sw uninstall --rescan        # Measure all app sizes again
 sw analyze --json D:\        # Disk report as JSON
 ```
 
@@ -184,7 +185,10 @@ Sweepr can delete files, so paths are validated and system and profile folders a
 - `sw clean` empties the caches of npm, pnpm, pip, Go and mise only with the tool's own clean command, in the folder the tool reports; if the tool is missing or its answer is unclear, the cache stays. Office and Google Drive temporary files go only when they are older than 7 days and the app is not running
 - `sw clean` ends with exit code 1 when a section stops on an unexpected error or the run cannot start; a single skipped or failed item keeps exit code 0
 - `sw purge` searches the project folders (`Documents\GitHub`, `source\repos`, `Projects`, `Code`, `repos` and similar under the profile, `D:\Projects`, `D:\Code`, `D:\Development`; `sw purge --paths` replaces the list) on local drives only. In a Git repository it offers only artifacts that the repository's `.gitignore` or `.git/info/exclude` ignores, never tracked content; when Git cannot confirm it, the artifact is not offered and counted as not verified. Virtual environments (`.venv`/`venv` with `pyvenv.cfg`) and `build`, `dist`, `bin`, `obj`, `target` outside a Git repository are marked and only removed when chosen one by one; projects changed in the last 7 days are marked "recent" and left out of select all. Without an interactive console `sw purge` only lists and ends with exit code 1
-- `clean` and `purge` delete permanently; verified `uninstall` leftovers and files deleted in `sw analyze` go to the Recycle Bin
+- `sw uninstall` starts the app's own uninstaller and calls an app removed only when Windows no longer lists it. The list before `Continue?` shows whether an uninstaller runs silently or opens a window. `--dry-run` shows the menu and then the exact commands. Without an interactive console nothing is uninstalled: it lists the apps and ends with exit code 1, as it does when a selected app was not removed
+- `sw uninstall` deletes no folders. It names install folders that are left behind, with their size; "shared or unclear" means something else may still use the folder. Check for your own files before you delete one
+- Store apps are removed together with their data. In a PowerShell elevated to administrator through UAC, apps installed only for your user account are shown but cannot be selected
+- `clean` and `purge` delete permanently; files deleted in `sw analyze` go to the Recycle Bin
 - `sw analyze` shows OneDrive and other cloud folders but never deletes in them; files that are only online count as 0 bytes on the disk and appear as "online". Links, protected folders and Sweepr's data folders cannot be deleted there either. `sw analyze` does not read the whitelist yet
 - Run as a normal user; system steps run only in an administrator PowerShell
 - Protect paths with `sw clean --whitelist`. Entries may be in quotes (like "Copy as path"), contain `/` instead of `\` and use `%VAR%` and `~` (profile folder). Entries with `*` or `?` also protect all subfolders. The file is written as UTF-8 (with BOM); non-ASCII characters work. The same spellings apply to `purge_paths.txt`.
@@ -204,7 +208,7 @@ Please report security issues privately through [GitHub Security Advisories](htt
 | Update source | `brummilab/Sweepr`, branch `main` (source install) | new ZIP from the releases | as installed |
 
 - **Configuration and log** hold the whitelist (`whitelist.txt`), `operations.log`, the search folders of `sw purge` (`purge_paths.txt`), the list of the last `sw clean` (`clean-list.txt`), the debug log (`--debug`) and the settings of `sw status`.
-- **Cache** holds the app scan cache of `sw uninstall` and the update check data. The TUI tools `analyze.exe` and `status.exe` are not here but in the program folder under `bin\`.
+- **Cache** holds the measured app sizes of `sw uninstall` and the update check data. The TUI tools `analyze.exe` and `status.exe` are not here but in the program folder under `bin\`.
 - **`SWEEPR_DATA_DIR`** takes precedence over portable mode and the profile. A relative path is resolved against the current folder. If the folder is not writable, Sweepr stops instead of falling back to the profile. `sw remove` and `install.ps1 -Uninstall` remove only the installation, name the data folder and never delete it.
 - The active data and cache folder is always protected like a whitelist entry, even when it lies inside a cleanup target.
 

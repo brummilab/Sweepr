@@ -12,7 +12,7 @@
 ## Funktionen
 
 - **Deep Clean** (`sw clean`): Temp-Dateien, Caches, Logs und Browser-Reste entfernen
-- **Deinstallieren** (`sw uninstall`): Apps mit ihrem eigenen Uninstaller entfernen und Reste-Ordner aufräumen
+- **Deinstallieren** (`sw uninstall`): Apps mit ihrem eigenen Uninstaller entfernen und übrig gebliebene Installationsordner anzeigen
 - **Optimieren** (`sw optimize`): Systemlaufwerk optimieren (braucht Administratorrechte und Netzstrom; nur bei gesunder Platte; ohne Konsole nur SSD-Trim), Systemabbild prüfen und auf Wunsch reparieren, Systemdateiprüfung auf Wunsch, Bericht mit den gefundenen Problemen; startet Windows nie neu
 - **Speicheranalyse** (`sw analyze`): interaktiver Disk-Explorer (TUI), große Dateien finden
 - **Live-Monitoring** (`sw status`): CPU, RAM, Disk, Netzwerk, Prozesse in Echtzeit
@@ -126,7 +126,7 @@ Einen fremden PC nur ansehen, ohne etwas zu installieren oder zu ändern:
 ```powershell
 sw                           # Interaktives Menü
 sw clean                     # Aufräumen
-sw uninstall                 # Apps + Reste entfernen
+sw uninstall                 # Apps entfernen
 sw optimize                  # System prüfen, Systemlaufwerk optimieren
 sw analyze                   # Disk-Explorer
 sw status                    # Live-Systemmonitor
@@ -160,6 +160,7 @@ sw purge --paths             # Projekt-Suchordner festlegen
 sw purge --list              # Projekte und Artefakte nur auflisten (JSON bei Umleitung)
 sw analyze D:\               # Anderes Laufwerk analysieren
 sw uninstall --list          # Installierte Apps auflisten (JSON, wenn umgeleitet)
+sw uninstall --rescan        # Alle App-Größen neu messen
 sw analyze --json D:\        # Disk-Report als JSON
 ```
 
@@ -184,7 +185,10 @@ Sweepr kann Dateien löschen, deshalb werden Pfade validiert und System- sowie P
 - `sw clean` leert die Caches von npm, pnpm, pip, Go und mise nur mit dem eigenen Aufräumbefehl des Werkzeugs, in dem Ordner, den das Werkzeug nennt; fehlt das Werkzeug oder ist seine Antwort unklar, bleibt der Cache. Temporäre Dateien von Office und Google Drive gehen nur, wenn sie älter als 7 Tage sind und das Programm nicht läuft
 - `sw clean` endet mit Exit-Code 1, wenn ein Abschnitt an einem unerwarteten Fehler abbricht oder der Lauf nicht beginnen kann; ein einzelner übersprungener oder fehlgeschlagener Eintrag lässt den Exit-Code bei 0
 - `sw purge` durchsucht die Projektordner (`Documents\GitHub`, `source\repos`, `Projects`, `Code`, `repos` und ähnliche unter dem Profil, `D:\Projects`, `D:\Code`, `D:\Development`; `sw purge --paths` ersetzt die Liste) nur auf lokalen Laufwerken. In einem Git-Repository bietet es nur Artefakte an, die die `.gitignore` des Repositorys oder `.git/info/exclude` ignoriert, nie verfolgte Inhalte; kann Git das nicht bestätigen, wird das Artefakt nicht angeboten und als „nicht geprüft“ gezählt. Virtuelle Umgebungen (`.venv`/`venv` mit `pyvenv.cfg`) sowie `build`, `dist`, `bin`, `obj`, `target` außerhalb eines Git-Repositorys sind gekennzeichnet und werden nur einzeln gewählt entfernt; Projekte mit Änderungen in den letzten 7 Tagen sind als „recent“ gekennzeichnet und von „alle auswählen“ ausgenommen. Ohne interaktive Konsole listet `sw purge` nur auf und endet mit Exit-Code 1
-- `clean` und `purge` löschen endgültig; verifizierte `uninstall`-Reste und in `sw analyze` gelöschte Dateien gehen in den Papierkorb
+- `sw uninstall` startet den eigenen Uninstaller der App und meldet sie erst als entfernt, wenn Windows sie nicht mehr führt. Die Liste vor `Continue?` zeigt, ob ein Uninstaller still läuft oder ein Fenster öffnet. `--dry-run` zeigt das Menü und danach die exakten Befehle. Ohne interaktive Konsole wird nichts deinstalliert: Der Befehl listet die Apps auf und endet mit Exit-Code 1, ebenso wenn eine gewählte App nicht entfernt wurde
+- `sw uninstall` löscht keine Ordner. Es nennt übrig gebliebene Installationsordner mit ihrer Größe; „shared or unclear“ heißt, dass noch etwas anderes den Ordner nutzen könnte. Vor dem Löschen auf eigene Dateien prüfen
+- Store-Apps werden samt ihren Daten entfernt. In einer über UAC als Administrator gestarteten PowerShell sind Apps, die nur für das eigene Benutzerkonto installiert sind, sichtbar, aber nicht wählbar
+- `clean` und `purge` löschen endgültig; in `sw analyze` gelöschte Dateien gehen in den Papierkorb
 - `sw analyze` zeigt OneDrive- und andere Cloud-Ordner, löscht dort aber nie; Dateien, die nur online liegen, zählen auf dem Datenträger mit 0 Byte und erscheinen als „online“. Links, geschützte Ordner und die Datenordner von Sweepr lassen sich dort ebenfalls nicht löschen. Die Whitelist liest `sw analyze` noch nicht
 - Als normaler Benutzer ausführen; System-Schritte laufen nur in einer Administrator-PowerShell
 - Pfade schützen mit `sw clean --whitelist`. Einträge dürfen in Anführungszeichen stehen (wie "Als Pfad kopieren"), `/` statt `\` enthalten sowie `%VAR%` und `~` (Profilordner) nutzen. Einträge mit `*` oder `?` schützen auch alle Unterordner. Die Datei wird als UTF-8 (mit BOM) geschrieben; Umlaute sind möglich. Für `purge_paths.txt` gelten dieselben Schreibweisen.
@@ -204,7 +208,7 @@ Sicherheitslücken bitte privat über [GitHub Security Advisories](https://githu
 | Update-Quelle | `brummilab/Sweepr`, Branch `main` (Quell-Installation) | neues ZIP aus den Releases | wie die Installation |
 
 - **Konfiguration und Protokoll** enthalten Whitelist (`whitelist.txt`), `operations.log`, die Suchordner von `sw purge` (`purge_paths.txt`), die Liste des letzten `sw clean` (`clean-list.txt`), das Debug-Protokoll (`--debug`) und die Einstellungen von `sw status`.
-- **Cache** enthält den App-Scan-Cache von `sw uninstall` und die Daten der Update-Prüfung. Die TUI-Tools `analyze.exe` und `status.exe` liegen nicht hier, sondern im Programmordner unter `bin\`.
+- **Cache** enthält die gemessenen App-Größen von `sw uninstall` und die Daten der Update-Prüfung. Die TUI-Tools `analyze.exe` und `status.exe` liegen nicht hier, sondern im Programmordner unter `bin\`.
 - **`SWEEPR_DATA_DIR`** gilt vor dem Portable-Modus und vor dem Profil. Ein relativer Pfad wird gegen das aktuelle Verzeichnis aufgelöst. Ist der Ordner nicht beschreibbar, bricht Sweepr ab, statt ins Profil auszuweichen. `sw remove` und `install.ps1 -Uninstall` entfernen nur die Installation, nennen den Datenordner und löschen ihn nie.
 - Der aktive Daten- und Cache-Ordner steht automatisch unter dem Schutz der Whitelist, auch wenn er in einem Bereinigungsziel liegt.
 

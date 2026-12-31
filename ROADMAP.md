@@ -9,7 +9,7 @@ Planned work. The order may change. Please report wishes and bugs as an [issue](
 - **Core features:** `sw clean`, `sw uninstall`, `sw optimize`, `sw purge`, disk explorer `sw analyze` and system monitor
   `sw status`
 - **Safety:** protected system and profile folders, whitelist, `--dry-run` for everything that deletes, Recycle Bin for
-  uninstall leftovers, log `operations.log` with `sw history`
+  files deleted in `sw analyze`, log `operations.log` with `sw history`
 - **Portable version** (runs from a USB stick, for example; data stays in the program folder) and **installation with component selection**
 - **Debloat Windows** (`sw features`): reviewed list of preinstalled apps and optional features, with `--restore` to bring
   them back

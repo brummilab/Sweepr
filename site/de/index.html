@@ -39,7 +39,7 @@
           <img class="wordmark" src="../img/logo-wordmark-light.svg" alt="Sweepr" width="480" height="128">
         </picture>
         <h1>Mehr Platz, weniger Ballast.</h1>
-        <p class="lead">Kommandozeilen-Tool für Windows 10 und 11. Leert Caches, deinstalliert Apps samt Resten, zeigt, was
+        <p class="lead">Kommandozeilen-Tool für Windows 10 und 11. Leert Caches, deinstalliert Apps, zeigt, was
           Platz belegt. Jeder löschende Befehl hat eine Vorschau.</p>
         <div class="cta">
           <a class="btn btn-primary" href="#installation">Installieren</a>
@@ -61,7 +61,7 @@
           </article>
           <article class="card">
             <h3>Deinstallieren</h3>
-            <p>Apps mit ihrem eigenen Uninstaller entfernen, geprüfte Reste in den Papierkorb.</p>
+            <p>Apps mit ihrem eigenen Uninstaller entfernen; übrige Ordner werden genannt, nicht gelöscht.</p>
             <code>sw uninstall</code>
           </article>
           <article class="card">
@@ -131,8 +131,7 @@
           <li><strong>Geschützte Ordner:</strong> <code>C:\Windows</code>, <code>C:\Program Files</code>, Windows Defender und
             das Profil-Stammverzeichnis werden nie angefasst, ebenso Schlüssel- und Anmeldedaten.</li>
           <li><strong>Whitelist:</strong> eigene Pfade schützen mit <code>sw clean --whitelist</code>.</li>
-          <li><strong>Papierkorb:</strong> Deinstallationsreste und in <code>sw analyze</code> gelöschte Dateien gehen in den
-            Papierkorb.</li>
+          <li><strong>Papierkorb:</strong> in <code>sw analyze</code> gelöschte Dateien gehen in den Papierkorb.</li>
           <li><strong>Protokoll:</strong> jede Änderung steht in <code>operations.log</code>, lesbar mit
             <code>sw history</code>.</li>
           <li><strong>Normale Rechte:</strong> läuft als normaler Benutzer; System-Schritte nur in einer

@@ -39,7 +39,7 @@
           <img class="wordmark" src="img/logo-wordmark-light.svg" alt="Sweepr" width="480" height="128">
         </picture>
         <h1>More space, less clutter.</h1>
-        <p class="lead">Command-line tool for Windows 10 and 11. Clears caches, uninstalls apps with their leftovers, shows what
+        <p class="lead">Command-line tool for Windows 10 and 11. Clears caches, uninstalls apps, shows what
           takes up space. Every deleting command has a preview.</p>
         <div class="cta">
           <a class="btn btn-primary" href="#installation">Install</a>
@@ -61,7 +61,7 @@
           </article>
           <article class="card">
             <h3>Uninstall</h3>
-            <p>Remove apps with their own uninstaller; verified leftovers go to the Recycle Bin.</p>
+            <p>Remove apps with their own uninstaller; leftover folders are listed, not deleted.</p>
             <code>sw uninstall</code>
           </article>
           <article class="card">
@@ -131,8 +131,7 @@
           <li><strong>Protected folders:</strong> <code>C:\Windows</code>, <code>C:\Program Files</code>, Windows Defender and the
             profile root are never touched, nor are keys and credentials.</li>
           <li><strong>Whitelist:</strong> protect your own paths with <code>sw clean --whitelist</code>.</li>
-          <li><strong>Recycle Bin:</strong> uninstall leftovers and files deleted in <code>sw analyze</code> go to the
-            Recycle Bin.</li>
+          <li><strong>Recycle Bin:</strong> files deleted in <code>sw analyze</code> go to the Recycle Bin.</li>
           <li><strong>Log:</strong> every change is recorded in <code>operations.log</code>, readable with
             <code>sw history</code>.</li>
           <li><strong>Normal rights:</strong> runs as a normal user; system steps only in an administrator PowerShell,
