@@ -1150,6 +1150,8 @@ function Test-SwUninstallFolderName {
     if ($parts.Count -gt 0 -and $parts[0] -match '^[A-Za-z]:$') { $parts = @($parts | Select-Object -Skip 1) }
     if ($parts.Count -eq 0) { return 'Blocked' }
     $leaf = $parts[$parts.Count - 1]
+    # The Windows folder of another installation on any drive is as much a system folder as the running one.
+    if ($parts[0] -eq 'Windows') { return 'Blocked' }
 
     if ($leaf -in 'Program Files', 'Program Files (x86)', 'ProgramData', 'AppData', 'Local', 'LocalLow', 'Roaming', 'Programs', 'Windows',
         'Package Cache', 'Installer', 'Common Files', 'Temp', 'WindowsApps', 'InstallShield Installation Information', 'Uninstall Information',
@@ -1217,6 +1219,15 @@ function Get-SwUninstallTextFolders {
     }
 }
 
+function Test-SwUninstallStrayLocation {
+    # A location that says something but is no folder that can be compared. A network folder or a drive
+    # root is understood and cannot be a program folder here.
+    param([string]$Value)
+
+    $location = Get-SwUninstallValueText -Value $Value
+    return ($location.Length -gt 0 -and $null -eq (Get-SwUninstallValidFolder -Path $location) -and $location -notmatch '^([\\/]{2}|[A-Za-z]:[\\/]*$|/+$)')
+}
+
 function New-SwUninstallClaim {
     # What one registration claims: its texts and the folders, without the blocked ones.
     param([string]$KeyPath, [string[]]$Texts, [string[]]$Folders)
@@ -1246,10 +1257,9 @@ function Get-SwUninstallOwnership {
                 $text = Get-SwUninstallText -Values $values -Name $name
                 if ($null -ne $text) { [System.Environment]::ExpandEnvironmentVariables($text) }
             })
-        $location = Get-SwUninstallValueText -Value (Get-SwUninstallText -Values $values -Name 'InstallLocation')
-        $folder = Get-SwUninstallValidFolder -Path $location
-        # A network folder or a drive root is understood and cannot be a program folder here.
-        if ($location.Length -gt 0 -and $null -eq $folder -and $location -notmatch '^([\\/]{2}|[A-Za-z]:[\\/]*$|/+$)') { $complete = $false }
+        $location = Get-SwUninstallText -Values $values -Name 'InstallLocation'
+        if (Test-SwUninstallStrayLocation -Value $location) { $complete = $false }
+        $folder = ConvertTo-SwUninstallInstallFolder -Value $location
         $claim = New-SwUninstallClaim -KeyPath $entry.KeyPath -Texts $texts -Folders @($folder)
         $claims.Add($claim)
         $name = Get-SwUninstallText -Values $values -Name 'DisplayName'
@@ -1260,7 +1270,9 @@ function Get-SwUninstallOwnership {
     $store = Get-SwUninstallStorePackages
     if (-not $store.Complete) { $complete = $false }
     foreach ($package in @($store.Packages)) {
-        $folder = ConvertTo-SwUninstallInstallFolder -Value ([string](Get-SwUninstallProperty -Object $package -Name 'InstallLocation'))
+        $location = [string](Get-SwUninstallProperty -Object $package -Name 'InstallLocation')
+        if (Test-SwUninstallStrayLocation -Value $location) { $complete = $false }
+        $folder = ConvertTo-SwUninstallInstallFolder -Value $location
         $full = [string](Get-SwUninstallProperty -Object $package -Name 'PackageFullName')
         $claims.Add((New-SwUninstallClaim -KeyPath ('package:' + $full) -Texts @() -Folders @($folder)))
     }
