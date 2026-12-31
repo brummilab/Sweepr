@@ -20,6 +20,8 @@ Set-StrictMode -Version Latest
 
 $script:SwUninstallSettleSeconds = 10
 $script:SwUninstallTimeoutMilliseconds = 1800000
+# The Store removals started since loading; one that does not return keeps the process alive.
+$script:SwUninstallStoreRemovals = @()
 
 # ============================================================================
 # Ctrl+C
@@ -368,6 +370,11 @@ function Start-SwUninstallStoreRemoval {
     return $removal
 }
 
+function Test-SwUninstallStoreRemovalPending {
+    # True while a Store removal that was started here has not ended.
+    return (@($script:SwUninstallStoreRemovals | Where-Object { -not $_.IsCompleted }).Count -gt 0)
+}
+
 function Remove-SwUninstallStorePackage {
     <#
     .SYNOPSIS
@@ -381,7 +388,10 @@ function Remove-SwUninstallStorePackage {
     if (Test-SwDryRunMode) { return [pscustomobject]@{ Status = 'Preview'; Message = $null } }
 
     Write-SwOperation -Action 'STARTED' -Path (ConvertTo-SwUninstallText -Text $Name) -Detail (ConvertTo-SwUninstallText -Text ('uninstall started; package ' + $PackageFullName))
-    try { $removal = Start-SwUninstallStoreRemoval -PackageFullName $PackageFullName }
+    try {
+        $removal = Start-SwUninstallStoreRemoval -PackageFullName $PackageFullName
+        $script:SwUninstallStoreRemovals += $removal
+    }
     catch { return [pscustomobject]@{ Status = 'Failed'; Message = $_.Exception.Message } }
 
     try {

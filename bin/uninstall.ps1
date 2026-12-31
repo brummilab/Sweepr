@@ -758,6 +758,14 @@ function Invoke-SwUninstallMain {
     }
 }
 
+function Stop-SwUninstallHost {
+    # Ends the process at once, for a Store removal that does not return: its thread would keep the
+    # process alive after the summary, and closing its runspace can block for minutes. exit would wait.
+    param([int]$ExitCode)
+
+    [System.Environment]::Exit($ExitCode)
+}
+
 # ============================================================================
 # Start
 # ============================================================================
@@ -801,5 +809,7 @@ if (-not $script:SwUninstallDotSourced) {
         if ($null -ne $script:SwUninstallListJson) { Write-Output ([string]$script:SwUninstallListJson) }
     }
     finally { Stop-SwSpinner }
+    # Last, because nothing runs after it: everything has been written.
+    if (Test-SwUninstallStoreRemovalPending) { Stop-SwUninstallHost -ExitCode $script:SwUninstallExit }
     if ($script:SwUninstallExit -ne 0) { exit $script:SwUninstallExit }
 }
