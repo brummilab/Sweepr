@@ -26,7 +26,10 @@ BeforeDiscovery {
         @{ Path = 'C:\Apps \App'; Why = 'a segment ending in a space' }
         @{ Path = 'D:\apps\PROGRAM FILES'; Why = 'a blocked name in another case' }
         @{ Path = 'C:\Windows'; Why = 'the Windows folder' }
+        @{ Path = 'D:\Windows'; Why = 'a Windows folder on another drive' }
         @{ Path = 'c:\windows\Contoso\App'; Why = 'a folder under the Windows folder' }
+        @{ Path = 'D:\Windows\System32\X'; Why = 'a folder under a Windows folder on another drive' }
+        @{ Path = 'e:\WINDOWS\Contoso'; Why = 'the same in another case' }
         @{ Path = 'C:\Users'; Why = 'the folder of the profiles' }
         @{ Path = 'C:\Users\Max'; Why = 'the own profile' }
         @{ Path = 'D:\Users\Someone'; Why = 'two segments under Users' }
@@ -53,7 +56,8 @@ BeforeDiscovery {
     $script:Candidates = @(
         'C:\Program Files\Contoso', 'C:\Program Files (x86)\Contoso', 'D:\Games\Contoso', 'C:\Users\Max\AppData\Local\Programs\Contoso',
         'C:\Users\Max\AppData\Local\Programs\Contoso\bin', 'C:\Users\Max\Tools\Contoso', 'C:\Users\Max\Tools\Favorites', 'D:\SteamLibrary\steamapps\common\Spiel',
-        'D:\SteamLibrary\steamapps\common\Spiel\bin', 'C:\WindowsTools\Contoso', 'C:\Apps\Contoso'
+        'D:\SteamLibrary\steamapps\common\Spiel\bin', 'C:\WindowsTools\Contoso', 'C:\Apps\Contoso',
+        'D:\WindowsTools\X', 'D:\Tools\Windows\X'
     )
 }
 
@@ -378,6 +382,24 @@ Describe 'Uninstall inventory: claims on folders (UB-20)' {
             @{ Label = 'an empty install folder'; Value = '' }
         ) {
             Add-Entry 'A' @{ DisplayName = 'A'; InstallLocation = $Value }
+            (Get-SwUninstallOwnership).Complete | Should -BeTrue
+        }
+
+        It 'UB-20 is incomplete for a package with an install folder that cannot be understood' {
+            $script:Packages = @([pscustomobject]@{ Name = 'Contoso.App'; PackageFullName = 'Contoso.App_1_x64__a'; Version = '1'; Publisher = 'CN=C'
+                    InstallLocation = 'relative\folder' })
+            (Get-SwUninstallOwnership).Complete | Should -BeFalse
+        }
+
+        It 'UB-20 stays complete for a package with <Label>' -ForEach @(
+            @{ Label = 'a valid install folder'; Value = 'D:\Apps\Pkg' }
+            @{ Label = 'a network folder'; Value = '\\server\share\Pkg' }
+            @{ Label = 'a drive root'; Value = 'D:\' }
+            @{ Label = 'an empty install folder'; Value = '' }
+            @{ Label = 'no install folder'; Value = $null }
+        ) {
+            $script:Packages = @([pscustomobject]@{ Name = 'Contoso.App'; PackageFullName = 'Contoso.App_1_x64__a'; Version = '1'; Publisher = 'CN=C'
+                    InstallLocation = $Value })
             (Get-SwUninstallOwnership).Complete | Should -BeTrue
         }
     }
