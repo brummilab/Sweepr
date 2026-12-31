@@ -250,7 +250,7 @@ Describe 'Command scripts take their files from the configured folders' {
     It '<File> no longer hard-wires the profile for <Name>' -ForEach @(
         @{ File = 'bin\clean.ps1'; Name = 'clean-list.txt' },
         @{ File = 'bin\purge.ps1'; Name = 'purge_paths.txt' },
-        @{ File = 'bin\uninstall.ps1'; Name = 'the app cache' }
+        @{ File = 'lib\uninstall\inventory.ps1'; Name = 'the size cache' }
     ) {
         $path = Join-Path $script:ProjectRoot $File
         $hardWired = @(Select-String -LiteralPath $path -Pattern '\$env:USERPROFILE\\\.(config|cache)\\sweepr' | ForEach-Object { $_.Line.Trim() })
