@@ -63,10 +63,6 @@ Bounded developer cache scans.Keeps the Stack candidate set while bounding the s
 Bounded local Windows Update inspection.Queries the local catalog and counts a single important result
 Bounded owner process execution.Bounds a slow owner and terminates its sleeping child
 Bounded owner process execution.Captures an actual read-only owner response with a spaced executable path
-Bounded vendor uninstaller wait.Cancels the waiting pipeline without killing fixture processes
-Bounded vendor uninstaller wait.Keeps waiting for a child after the parent exits
-Bounded vendor uninstaller wait.Returns the real exit code after normal completion
-Bounded vendor uninstaller wait.Times out without killing the vendor parent or child
 CA-9 CA-10 S-10 which files are chosen, with the real search.CA-9 CA-10 [W] does not deliver a cloud placeholder file, which has the reparse point attribute
 CA-9 CA-10 S-10 which files are chosen, with the real search.CA-9 [W] does not choose a file that was written 120 days ago and created yesterday: the newer of the two times counts
 CA-9 the condition that checks the age again right before the removal.CA-9 [W] answers $false when the creation time changed to now between the search and the removal: the newer of both times counts
@@ -97,10 +93,6 @@ Cleanup physical boundaries.Reads the whitelist once for a whole tree, not once 
 Cleanup physical boundaries.Still removes an ordinary cache directory
 Clear-SwReportRoot.CL-31 [W] keeps a report when its creation time is recent although its write time is old
 Clear-SwUserTempFiles.CL-21a [W] leaves out a known folder (Documents, Desktop) as TEMP
-Complete install owner probes.Allows an empty complete inventory
-Complete install owner probes.Includes hidden registered components without applying the menu filter
-Complete install owner probes.Reports Store enumeration failures as incomplete
-Complete install owner probes.Reports registry read failures as incomplete
 Conservative cleanup targets.Keeps Spotify offline stores during automatic cleanup
 Conservative cleanup targets.Keeps Teams blob_storage while still cleaning its exact cache leaves
 Conservative cleanup targets.Keeps Teams tmp while still cleaning its exact cache leaves
@@ -164,8 +156,6 @@ File Operations Module.Test-SafePath.Should return false for the user profile ro
 File Operations Module.Test-SafePath.Should return true for safe paths
 Generated cmd launchers.Preserves apostrophes, exclamation marks, spaces, metacharacters and long flags
 Generated cmd launchers.Returns the script exit code when removal deletes its running batch file
-Generic game content in install folders.Keeps ordinary installs and a single Steam game eligible
-Generic game content in install folders.Rechecks content in the existing final leftover ownership guard
 Get-SwCacheProfiles with real identities.CL-25 [W] gives the profiles of an ordinary root when identities are real
 Get-SwCacheProfiles with real identities.CL-25 [W] leaves out a junction as a profile, keeps the others and the files behind the junction
 Get-SwFolderFiles.HE-10 [W] marks a system file as System
@@ -202,17 +192,11 @@ Get-SwTreeItems.F-12 [W] needs 1 + d calls of Get-SwPathSnapshot for a tree with
 Get-SwTreeItems.F-13 [W] throws when an entered folder is replaced during the walk
 Get-SwWindowsVersion.A-18 [W] names Windows and gives a numeric build
 Get-SweeprCleanPreview.-SkipExternalTools.Still measures the folders that need no external program
-Install folder eligibility.Accepts an app's own folder, quoted or with a trailing slash
-Install folder eligibility.Accepts one game's folder inside a Steam library
 Invoke-SwBoundedJob with a real job.HE-13 [W] a job that blocks for good is given up within 150 seconds, under Windows PowerShell 5.1 and 7
 Invoke-SwCimQuery on Windows.HE-3 [W] answers a real local query within a time limit of one second
 Invoke-SwCimQuery on Windows.HE-3 [W] throws for a class that does not exist
 Junctions and symbolic links.Removes a folder holding a junction without touching the junction's target
 Junctions and symbolic links.Removes only the link when the path itself is a junction
-Leftover install folder ownership.Allows an independent prefix sibling and ignores only the selected preview key
-Leftover install folder ownership.Previews a leftover when the only blocking key is a duplicate merged into the selected app
-Leftover install folder ownership.Rechecks ownership in the final removal guard
-Leftover install folder ownership.Retains game content that appears at the final removal boundary
 Linked protected segments.Refuses a child of a protected segment that is a junction elsewhere
 Load contract.G-4 [W] loads in a fresh Windows PowerShell 5.1 process and gives 15 icons without output
 Loading log.ps1.LG-1 [W] builds the path on a drive that does not exist without asking the drive
@@ -273,13 +257,11 @@ Purge project boundaries.matches tracked artifacts under literal bracket project
 Purge project boundaries.reads Git root paths as UTF8 for Unicode projects
 Purge project labels.names each project by its path while cleaning
 Purge project labels.shows paths under the profile from ~
-Quiet inventory scan.Scans the same inventory without host output
 Read-SwRegistryKey.HE-9 [W] gives $null for a key that does not exist
 Read-SwRegistryKey.HE-9 [W] gives only the kinds String, ExpandString, Binary, DWord, QWord, MultiString and Unknown
 Read-SwRegistryKey.HE-9 [W] gives values with Name, Kind and Data, and the names of the subkeys as strings
 Read-SwRegistryKey.HE-9 [W] reads a key of the current user
 Read-only system health queries.Collects health metrics in the current PowerShell host without query mocks
-Registered Proton Pass uninstall compatibility.Uses the exact registered normal command for the known broken quiet command
 Removal with real identities [W].F-19 [W] stops at a locked file with a real lock and leaves the rest
 Removal with real identities [W].F-22 [W] does not remove a file that was replaced during the measurement
 Removal with real identities [W].F-22 [W] does not remove a folder that was replaced during the measurement: the replacement and the original stay
@@ -302,38 +284,11 @@ Resolve-SwSafePath.B-13 [W] gives the drive root form C:\ for a drive root
 Resolve-SwSafePath.B-13 [W] gives the on-disk spelling of the case of an existing folder
 Restore-SwTuiRelease.download, verification and installation (TB-9, S5, S8).[W] Returns unavailable and keeps the old program when the destination is locked
 Safety invariants of the removal paths.S-14 [W] never removes a file inside the data folders
-Scanning installed apps.Does not reuse the v5 inventory with lost install identities and Game Bar
-Scanning installed apps.Hides system components, updates and child entries
-Scanning installed apps.Keeps a large size that the install folder cannot disprove
-Scanning installed apps.Keeps a non-ASCII app name through the cache
-Scanning installed apps.Keeps two copies with one name in different install folders
-Scanning installed apps.Keeps two distinct registered Steam library roots without measuring or removing either
-Scanning installed apps.Leaves out Store packages Windows depends on
-Scanning installed apps.Leaves out a sparse package a desktop app registers, like WinMerge's context menu
-Scanning installed apps.Measures an outlier estimate even when personal content prevents leftover removal
-Scanning installed apps.Merges entries with one name, version and publisher
-Scanning installed apps.Preserves distinct registered identities when 1 installs contain saves
-Scanning installed apps.Preserves distinct registered identities when 2 installs contain saves
-Scanning installed apps.Reads the per-user 32-bit Uninstall key too
-Scanning installed apps.Retains shared root registration identity without recursive measurement or leftover removal
-Scanning installed apps.Retains system root registration identity without recursive measurement or leftover removal
-Scanning installed apps.Shows a RustDesk-like outlier size as measured, once, beside its duplicate key
 Size measurement.F-16 [W] gives the sum of all files below a folder with real identities
 Start menu shortcut removal.Removes a 1.30.0 Sweepr.lnk that starts this install
 Start menu shortcut removal.Removes this install's shortcut and keeps another app's
 Status Command.Help Display.Should mention system metrics in help
 Status Command.Help Display.Should show help without error
-Store package eligibility at the removal boundary.Does not preview a Store package when current inventory is unreadable
-Store package eligibility at the removal boundary.Preserves discovery policy for an unreadable manifest on an ordinary Store package
-Store package eligibility at the removal boundary.Previews an eligible ordinary Store package without writing
-Store package eligibility at the removal boundary.Rechecks an explicit sparse manifest even when the cached full identity still matches
-Store package eligibility at the removal boundary.Refuses current Game Bar metadata even with an old friendly name, preview=False
-Store package eligibility at the removal boundary.Refuses current Game Bar metadata even with an old friendly name, preview=True
-Store package eligibility at the removal boundary.Retains a stale Store selection when current evidence is different version
-Store package eligibility at the removal boundary.Retains a stale Store selection when current evidence is missing
-Store package eligibility at the removal boundary.Retains a stale Store selection when current evidence is system
-Store package eligibility at the removal boundary.Retains a stale Store selection when current evidence is unreadable
-Store package eligibility at the removal boundary.Still removes an exactly matched ordinary Store app
 Sweepr.SwSpinner.LG-39 [W] writes the Braille characters to the standard output handle of a real console buffer and keeps the code page
 System Cleanup Module.Admin Requirements.Should check for admin when needed
 Test runner exit status.passes when the native Go checks pass
@@ -360,24 +315,6 @@ Tree walk snapshots.Binds the root once and each child from its parent instead o
 Tree walk snapshots.Fails the recheck when a directory is replaced after the walk
 Tree walk snapshots.Lists a junction as a link and does not walk into it
 Uninstall Command.Help Display.Should show help without error
-Uninstall dry run leftovers.Previews an app's own folder
-Uninstall entry removal check.Treats a key emptied of its name and uninstall command as removed
-Uninstall entry removal check.Treats a key that still names an app as installed
-Uninstall entry removal check.Treats a missing key as removed
-Uninstall rendered regression.publishes a measured Store size without ancestor deletion access
-Uninstalling registry apps.Adds /S only to an uninstaller carrying the NSIS marker
-Uninstalling registry apps.Adds the Inno Setup switches only to an Inno uninstaller
-Uninstalling registry apps.Keeps the install folder when the uninstall entry is still there
-Uninstalling registry apps.Never removes a profile or system folder named as the install location
-Uninstalling registry apps.Prefers the vendor's QuietUninstallString
-Uninstalling registry apps.Records a still-installed app with the same detail
-Uninstalling registry apps.Records an app with no runnable uninstaller
-Uninstalling registry apps.Records the install folder, registry key and command with each outcome
-Uninstalling registry apps.Recycles the install folder once the uninstall entry is gone
-Uninstalling registry apps.Removes MSI products with msiexec /passive
-Uninstalling registry apps.Runs an unrecognised uninstaller exactly once, as registered
-Uninstalling registry apps.Starts nothing when the registered uninstaller does not exist
-Uninstalling registry apps.Stops the batch on an uninstaller timeout even after registration disappears
 Update Command.Help Display.Should explain the source channel
 Update Command.Help Display.Should show help without error
 Update Command.Installation Refresh.Should pass the source directory to the installer by name
@@ -429,14 +366,6 @@ sw remove.Sends a Scoop install to its package manager instead of removing files
 sw remove.Sends a winget install to its package manager instead of removing files
 sw uninstall --dry-run.Describes the MSI product code it would remove
 sw uninstall --dry-run.Runs no uninstaller for MSI, EXE or Store apps
-sw uninstall --list.Escapes non-ASCII names so the console code page cannot change them
-sw uninstall --list.Keeps a single app inside a JSON array
-sw uninstall --list.Lists before dry-run setup even when combined with --dry-run
-sw uninstall --list.Never runs an uninstaller, prompts or writes the log
-sw uninstall --list.Passes --rescan to the inventory as the menu does
-sw uninstall --list.Prints an aligned table on a console and nothing to the pipeline
-sw uninstall --list.Prints an empty array for an empty inventory
-sw uninstall --list.Prints the inventory as a JSON array when output is redirected
 sweepr.ps1 command router.Preserves native TUI exit codes and resets stale results for help
 the content check of a candidate.PU-21 [W] offers a node_modules that holds a junction, never enters it and counts nothing of its target
 the real drive type of a path.PU-8 [W] names the type of the system drive Fixed
