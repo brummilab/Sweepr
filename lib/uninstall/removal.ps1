@@ -233,10 +233,14 @@ function Update-SwUninstallDescendants {
 
     do {
         $added = $false
-        $parents = @{ $RootId = @($RootEnded) }
-        foreach ($item in $Tracked.Values) { $parents[$item.Id] = @($parents[$item.Id]) + @($item.Ended) }
+        # Process id to the times at which its bearers were seen to have ended; $null while one runs.
+        $parents = @{ $RootId = @(, $RootEnded) }
+        foreach ($item in $Tracked.Values) {
+            if ($parents.ContainsKey($item.Id)) { $parents[$item.Id] += , $item.Ended }
+            else { $parents[$item.Id] = @(, $item.Ended) }
+        }
         foreach ($row in $Rows) {
-            if (-not $parents.ContainsKey([int]$row.ParentProcessId) -or [int]$row.ProcessId -eq $RootId) { continue }
+            if (-not $parents.ContainsKey([int]$row.ParentProcessId)) { continue }
             if ($null -eq $row.CreationDate) { return $false }
             $key = [string]$row.ProcessId + '|' + $row.CreationDate.Ticks
             if ($Tracked.ContainsKey($key) -or $row.CreationDate -lt $Started.AddSeconds(-1)) { continue }
@@ -552,8 +556,9 @@ function Invoke-SwUninstallProgram {
             if ($null -eq $launch) {
                 $result = New-SwUninstallResult -Result 'Failed' -Detail 'no runnable uninstaller'
             }
-            elseif ($null -eq $ExpectedLaunch -or $launch.FilePath -ne $ExpectedLaunch.FilePath -or
-                $launch.Arguments -cne $ExpectedLaunch.Arguments -or $launch.Kind -cne $ExpectedLaunch.Kind) {
+            elseif ($null -eq $ExpectedLaunch -or $launch.Kind -cne $ExpectedLaunch.Kind -or
+                -not [string]::Equals($launch.FilePath, $ExpectedLaunch.FilePath, [System.StringComparison]::OrdinalIgnoreCase) -or
+                -not [string]::Equals($launch.Arguments, $ExpectedLaunch.Arguments, [System.StringComparison]::Ordinal)) {
                 $result = New-SwUninstallResult -Result 'Failed' -Detail 'registration changed'
             }
         }
