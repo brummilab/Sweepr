@@ -264,57 +264,78 @@ Describe "Analyze debug routing" {
 Describe "Machine-readable output through installed launcher call shapes" {
     BeforeAll {
         function Invoke-SweeprShape {
-            param([string]$Shape, [string]$Sweepr, [string[]]$Arguments)
+            param([string]$Shape, [string]$Sweepr, [string[]]$Arguments, [string]$HostExe = "powershell.exe")
             # Assigning native output captures stdout only, the redirected
             # stream an agent reads; stderr stays out of the JSON.
             if ($Shape -eq "File") {
-                $lines = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $Sweepr @Arguments
+                $lines = & $HostExe -NoProfile -ExecutionPolicy Bypass -File $Sweepr @Arguments
             }
             else {
                 $quoted = @($Arguments | ForEach-Object { "'" + $_.Replace("'", "''") + "'" }) -join " "
                 $command = "& '" + $Sweepr.Replace("'", "''") + "' $quoted; exit `$LASTEXITCODE"
-                $lines = & powershell.exe -NoProfile -ExecutionPolicy Bypass -Command $command
+                $lines = & $HostExe -NoProfile -ExecutionPolicy Bypass -Command $command
             }
             [pscustomobject]@{ Text = (@($lines) -join "`n"); ExitCode = $LASTEXITCODE }
         }
     }
 
-    It "Prints the cached uninstall inventory as JSON through <Shape><Label>" -ForEach @(
+    It "Prints the installed programs as JSON through <Shape><Label>" -ForEach @(
         @{ Shape = "File"; Debug = $false; Label = "" },
         @{ Shape = "Command"; Debug = $false; Label = "" },
         @{ Shape = "File"; Debug = $true; Label = " with --debug" },
         @{ Shape = "Command"; Debug = $true; Label = " with --debug" }
     ) {
-        $profile = Join-Path $TestDrive ("list-" + $Shape + $(if ($Debug) { "-debug" } else { "" }))
-        $cacheDir = Join-Path $profile ".cache\sweepr"
-        New-Item -ItemType Directory -Path $cacheDir -Force | Out-Null
-        # A fresh cache stands in for the registry, so the child never scans this machine.
-        $cache = @(
-            [ordered]@{ Name = "Cached Tool"; Publisher = "Contoso"; Version = "3.0"; SizeKB = 1024; SizeHuman = "1.0MB"; SizeChecked = $true
-                InstallLocation = "C:\Tools\Cached"; RegistryKey = "HKLM-test\cached"; PackageFullName = $null; Source = "Registry" }
-        )
-        [System.IO.File]::WriteAllText((Join-Path $cacheDir "app_scan_cache_v6.json"), (ConvertTo-Json -InputObject $cache -Depth 3))
-        $saved = $env:USERPROFILE
+        $name = "list-" + $Shape + $(if ($Debug) { "-debug" } else { "" })
+        $root = Join-Path $TestDrive $name
+        $profile = Join-Path $TestDrive ($name + "-profile")
+        foreach ($folder in (Join-Path $root "bin"), $profile) { New-Item -ItemType Directory -Path $folder -Force | Out-Null }
+        foreach ($item in "sweepr.ps1", "VERSION", "lib") { Copy-Item -LiteralPath (Join-Path $script:WindowsDir $item) -Destination $root -Recurse }
+        Copy-Item -LiteralPath (Join-Path (Join-Path $script:WindowsDir "bin") "uninstall.ps1") -Destination (Join-Path $root "bin")
+        # One entry stands in for the registry and the Store, so the child never scans this machine.
+        $module = Join-Path (Join-Path (Join-Path $root "lib") "uninstall") "removal.ps1"
+        [System.IO.File]::AppendAllText($module, @'
+
+function Get-SwUninstallRegistryEntries {
+    Write-SwDebug 'reading the test entry'
+    $values = @{ DisplayName = 'Test Tool'; DisplayVersion = '3.0'; Publisher = 'Contoso'; UninstallString = 'C:\Tools\Test\uninstall.exe'; EstimatedSize = 1024 }
+    $key = 'HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\TestTool'
+    [pscustomobject]@{ Entries = @([pscustomobject]@{ KeyPath = $key; KeyName = 'TestTool'; Values = $values }); Complete = $true; RootsRead = 1 }
+}
+function Get-SwUninstallStorePackages { [pscustomobject]@{ Packages = @(); Complete = $true } }
+'@)
+        # The launcher uses Windows PowerShell; elsewhere this PowerShell stands in for it.
+        $hostExe = "powershell.exe"
+        if (-not (Get-Command -Name $hostExe -CommandType Application -ErrorAction SilentlyContinue)) { $hostExe = (Get-Process -Id $PID).Path }
+        $savedProfile = $env:USERPROFILE
+        $savedData = $env:SWEEPR_DATA_DIR
+        $savedDebug = $env:SWEEPR_DEBUG
         try {
             $env:USERPROFILE = $profile
+            $env:SWEEPR_DATA_DIR = $null
+            $env:SWEEPR_DEBUG = $null
             $arguments = @("uninstall", "--list")
             # Debug lines and the session notes go to stderr, not into the JSON.
             if ($Debug) { $arguments += "--debug" }
-            $result = Invoke-SweeprShape -Shape $Shape -Sweepr (Join-Path $script:WindowsDir "sweepr.ps1") -Arguments $arguments
+            $result = Invoke-SweeprShape -Shape $Shape -Sweepr (Join-Path $root "sweepr.ps1") -Arguments $arguments -HostExe $hostExe
         }
-        finally { $env:USERPROFILE = $saved }
+        finally {
+            $env:USERPROFILE = $savedProfile
+            $env:SWEEPR_DATA_DIR = $savedData
+            $env:SWEEPR_DEBUG = $savedDebug
+        }
 
         $result.ExitCode | Should -Be 0
         $result.Text.TrimStart().StartsWith("[") | Should -BeTrue
         $result.Text.TrimEnd().EndsWith("]") | Should -BeTrue
+        $settings = Join-Path (Join-Path $profile ".config") "sweepr"
         if ($Debug) {
-            [System.IO.File]::ReadAllText((Join-Path $profile ".config\sweepr\sweepr_debug_session.log")) | Should -Match 'Loading from cache'
+            [System.IO.File]::ReadAllText((Join-Path $settings "sweepr_debug_session.log")) | Should -Match 'reading the test entry'
         }
-        $parsed = ConvertFrom-Json -InputObject $result.Text
-        @($parsed).Count | Should -Be 1
-        @($parsed)[0].id | Should -BeExactly "registry:HKLM-test\cached"
-        @($parsed)[0].size_bytes | Should -Be 1048576
-        Test-Path -LiteralPath (Join-Path $profile ".config\sweepr\operations.log") | Should -BeFalse
+        $parsed = @(ConvertFrom-Json -InputObject $result.Text | ForEach-Object { $_ })
+        $parsed.Count | Should -Be 1
+        $parsed[0].id | Should -BeExactly 'registry:HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\TestTool'
+        $parsed[0].size_bytes | Should -Be 1048576
+        Test-Path -LiteralPath (Join-Path $settings "operations.log") | Should -BeFalse
     }
 
     It "Passes --interval with its value to the status tool through <_>" -ForEach @("File", "Command") {
