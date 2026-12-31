@@ -1,0 +1,314 @@
+# Sweepr - tests for the session side of lib\uninstall\inventory.ps1: the session type and what can be selected, the
+# programs Sweepr runs from, the proof that a program owns its folder and the small queries of the system.
+#
+# Seams used with Mock: Get-SwUninstallTokenInfo, Get-SwUninstallHostPaths, Get-SwUninstallProcessTable, Get-CimInstance,
+# Read-SwRegistryKey, Get-AppxPackage, Get-SwUninstallSystemFolder. No token or process of the machine is asked for.
+#
+# Platform notes:
+#   - Tests that expect the answer of a host without the Windows queries are skipped on Windows.
+
+BeforeDiscovery {
+    $script:OnWindows = [System.IO.Path]::DirectorySeparatorChar -eq '\'
+    $script:TokenRows = @(
+        @{ Type = 2; Admin = $true; Want = 'ElevatedByUac' }
+        @{ Type = 2; Admin = $false; Want = 'ElevatedByUac' }
+        @{ Type = 3; Admin = $false; Want = 'Normal' }
+        @{ Type = 3; Admin = $true; Want = 'Normal' }
+        @{ Type = 1; Admin = $false; Want = 'Normal' }
+        @{ Type = 1; Admin = $true; Want = 'ElevatedNoSplit' }
+        @{ Type = 0; Admin = $false; Want = 'Unknown' }
+        @{ Type = 4; Admin = $true; Want = 'Unknown' }
+    )
+}
+
+BeforeAll {
+    $script:RepoRoot = Split-Path -Parent $PSScriptRoot
+    . ([System.IO.Path]::Combine($script:RepoRoot, 'lib', 'uninstall', 'inventory.ps1'))
+    $script:OnWindows = [System.IO.Path]::DirectorySeparatorChar -eq '\'
+    $script:OwnExe = (Get-Process -Id $PID).Path
+    $script:WorkCounter = 0
+
+    function script:Get-AppxPackage {
+        [CmdletBinding()] param([Parameter(Position = 0)][string]$Name, [string]$Publisher, [switch]$AllUsers, [string]$User, $PackageTypeFilter, $Volume)
+    }
+    function script:Get-AppxPackageManifest {
+        [CmdletBinding()] param([Parameter(Mandatory = $true, Position = 0)][string]$Package, [string]$User)
+    }
+    function script:Get-CimInstance {
+        [CmdletBinding()] param([Parameter(Position = 0)][string]$ClassName, [string]$Namespace, [string]$Filter, [string]$Query, [string[]]$Property, [int]$OperationTimeoutSec)
+    }
+
+    $script:RootPath = 'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall'
+    function script:New-Work {
+        $script:WorkCounter++
+        $path = Join-Path $TestDrive ('w' + $script:WorkCounter)
+        [void][System.IO.Directory]::CreateDirectory($path)
+        $path
+    }
+    function script:New-File([string]$Path) {
+        [void][System.IO.Directory]::CreateDirectory([System.IO.Path]::GetDirectoryName($Path))
+        [System.IO.File]::WriteAllText($Path, 'x')
+        $Path
+    }
+    function script:Add-App([string]$KeyName, [hashtable]$Extra = @{}, [string]$Hive = 'LocalMachine') {
+        $values = [ordered]@{ DisplayName = $KeyName; UninstallString = ('C:\' + $KeyName + '\unins.exe'); EstimatedSize = 100 }
+        foreach ($name in $Extra.Keys) { $values[$name] = $Extra[$name] }
+        $script:Entries[$Hive + '|' + $KeyName] = $values
+    }
+    function script:Read-Fake([string]$Hive, [string]$Path) {
+        if ($Path -eq $script:RootPath) {
+            $names = @($script:Entries.Keys | Where-Object { $_.StartsWith($Hive + '|') } | ForEach-Object { $_.Split('|')[1] })
+            return [pscustomobject]@{ Values = @(); SubKeyNames = [string[]]$names }
+        }
+        if (-not $Path.StartsWith($script:RootPath + '\')) { return $null }
+        $values = $script:Entries[$Hive + '|' + $Path.Substring($script:RootPath.Length + 1)]
+        if ($null -eq $values) { return $null }
+        $list = @()
+        foreach ($name in $values.Keys) {
+            $kind = 'String'
+            if ($values[$name] -is [int]) { $kind = 'DWord' }
+            $list += [pscustomobject]@{ Name = $name; Kind = $kind; Data = $values[$name] }
+        }
+        [pscustomobject]@{ Values = $list; SubKeyNames = [string[]]@() }
+    }
+    function script:Get-Inventory { Get-SwUninstallInventory -NoCacheWrite }
+    function script:Get-Names($Inventory) { @($Inventory.Programs | ForEach-Object { $_.Name }) }
+    function script:New-Row([int]$Id, [int]$Parent, [datetime]$Created, [string]$Name, [string]$Exe) {
+        [pscustomobject]@{ ProcessId = $Id; ParentProcessId = $Parent; CreationDate = $Created; Name = $Name; ExecutablePath = $Exe }
+    }
+}
+
+Describe 'Uninstall inventory: session' {
+    BeforeEach {
+        $script:Entries = [ordered]@{}
+        $script:HostPaths = @()
+        $script:SystemFolder = Join-Path (Join-Path $TestDrive 'Windows') 'System32'
+        $script:Config = @{ ConfigPath = (Join-Path $TestDrive 'config'); CachePath = (Join-Path $TestDrive 'cache'); WhitelistFile = '' }
+        Mock Read-SwRegistryKey { Read-Fake -Hive $Hive -Path $Path }
+        Mock Get-AppxPackage { }
+        Mock Get-AppxPackageManifest { throw 'no manifest' }
+        Mock Get-SwUninstallSystemFolder { $script:SystemFolder }
+        Mock Measure-SwUninstallFolder { [pscustomobject]@{ Complete = $false; Bytes = [long]0 } }
+    }
+
+    Context 'session type (UA-20)' {
+        BeforeEach { Mock Get-SwUninstallHostPaths { } }
+
+        It 'UA-20 gives <Want> for elevation type <Type> with administrator <Admin>' -ForEach $script:TokenRows {
+            Mock Get-SwUninstallTokenInfo { [pscustomobject]@{ ElevationType = $Type; IsAdministrator = $Admin } }
+            Get-SwUninstallSessionType | Should -BeExactly $Want
+        }
+
+        It 'UA-20 gives Unknown and does not throw when the token cannot be read' {
+            Mock Get-SwUninstallTokenInfo { throw 'no token' }
+            Get-SwUninstallSessionType | Should -BeExactly 'Unknown'
+        }
+
+        It 'UA-20 sets which programs can be selected for <Want> (type <Type>, administrator <Admin>)' -ForEach $script:TokenRows {
+            Mock Get-SwUninstallTokenInfo { [pscustomobject]@{ ElevationType = $Type; IsAdministrator = $Admin } }
+            Add-App 'Machine'
+            Add-App 'User' -Hive 'CurrentUser'
+            Mock Get-AppxPackage {
+                [pscustomobject]@{ Name = 'Contoso.Store'; PackageFullName = 'Contoso.Store_1_x64__a'; Version = '1'; Publisher = 'CN=C'; InstallLocation = $null
+                    IsFramework = $false; IsResourcePackage = $false; IsBundle = $false; SignatureKind = 'Store'; NonRemovable = $false }
+            }
+            $inventory = Get-Inventory
+            $inventory.SessionType | Should -BeExactly $Want
+            $byName = @{}
+            foreach ($program in $inventory.Programs) { $byName[$program.Name] = $program.Selectable }
+            $byName['Machine'] | Should -BeTrue
+            $byName['Contoso.Store'] | Should -BeTrue
+            $byName['User'] | Should -Be ($Want -eq 'Normal' -or $Want -eq 'ElevatedNoSplit')
+        }
+
+        It 'UA-20 does not select HKCU programs when the token cannot be read' {
+            Mock Get-SwUninstallTokenInfo { throw 'no token' }
+            Add-App 'User' -Hive 'CurrentUser'
+            $inventory = Get-Inventory
+            $inventory.SessionType | Should -BeExactly 'Unknown'
+            @($inventory.Programs)[0].Selectable | Should -BeFalse
+        }
+    }
+
+    Context 'own environment (UA-21)' {
+        BeforeEach {
+            Mock Get-SwUninstallTokenInfo { [pscustomobject]@{ ElevationType = 3; IsAdministrator = $false } }
+            Mock Get-SwUninstallHostPaths { $script:HostPaths }
+            # TestDrive lies in the user profile on Windows, so the folder class comes from the seam: Blocked in the
+            # Windows folder of the test, Candidate elsewhere.
+            Mock Test-SwUninstallFolderName {
+                if ($Path.StartsWith((Join-Path $TestDrive 'Windows'), [System.StringComparison]::OrdinalIgnoreCase)) { 'Blocked' } else { 'Candidate' }
+            }
+            $script:Shell = Join-Path (New-Work) 'Shell'
+        }
+
+        It 'UA-21 does not offer and counts a program whose install folder holds a host path' {
+            $script:HostPaths = @((Join-Path $script:Shell 'pwsh.exe'))
+            Add-App 'Shell' @{ InstallLocation = $script:Shell }
+            Add-App 'Other'
+            $inventory = Get-Inventory
+            Get-Names $inventory | Should -Be @('Other')
+            $inventory.ProtectedCount | Should -Be 1
+        }
+
+        It 'UA-21 does not offer a program that has a host path in a folder below' {
+            $script:HostPaths = @((Join-Path (Join-Path (Join-Path $script:Shell 'a') 'b') 'pwsh.exe'))
+            Add-App 'Shell' @{ InstallLocation = $script:Shell }
+            (Get-Inventory).ProtectedCount | Should -Be 1
+        }
+
+        It 'UA-21 does not offer a program whose icon folder holds a host path' {
+            $script:HostPaths = @((Join-Path $script:Shell 'pwsh.exe'))
+            Add-App 'Shell' @{ DisplayIcon = ((Join-Path $script:Shell 'shell.exe') + ',0') }
+            $inventory = Get-Inventory
+            @($inventory.Programs).Count | Should -Be 0
+            $inventory.ProtectedCount | Should -Be 1
+        }
+
+        It 'UA-21 compares whole path segments' {
+            $script:HostPaths = @((Join-Path ($script:Shell + '2') 'pwsh.exe'))
+            Add-App 'Shell' @{ InstallLocation = $script:Shell }
+            Get-Names (Get-Inventory) | Should -Be @('Shell')
+        }
+
+        It 'UA-21 keeps a program whose icon lies in the system folder although PowerShell lies below it' {
+            $script:HostPaths = @((Join-Path (Join-Path (Join-Path $script:SystemFolder 'WindowsPowerShell') 'v1.0') 'powershell.exe'))
+            Add-App 'Icon' @{ DisplayIcon = ((Join-Path $script:SystemFolder 'shell32.dll') + ',5') }
+            $inventory = Get-Inventory
+            Get-Names $inventory | Should -Be @('Icon')
+            $inventory.ProtectedCount | Should -Be 0
+        }
+
+        It 'UA-21 keeps a program whose install folder is the Windows folder although a host path lies below it' {
+            $script:HostPaths = @((Join-Path $script:SystemFolder 'powershell.exe'))
+            Add-App 'Odd' @{ InstallLocation = $script:SystemFolder }
+            Get-Names (Get-Inventory) | Should -Be @('Odd')
+        }
+    }
+
+    Context 'host paths (UA-21)' {
+        It 'UA-21 contains the program folder of Sweepr and the program files of the own process and its parents' {
+            $now = [datetime]::Now
+            $script:Table = @(
+                (New-Row $PID 900001 $now 'pwsh' $script:OwnExe)
+                (New-Row 900001 900002 $now.AddMinutes(-1) 'shell.exe' 'C:\Tools\Shell\shell.exe')
+                (New-Row 900002 0 $now.AddMinutes(-2) 'terminal.exe' 'C:\Tools\Terminal\terminal.exe')
+                (New-Row 900003 0 $now.AddMinutes(-2) 'other.exe' 'C:\Tools\Other\other.exe')
+            )
+            Mock Get-SwUninstallProcessTable { $script:Table }
+            $paths = @(Get-SwUninstallHostPaths | ForEach-Object { $_.TrimEnd('\', '/') })
+            $paths | Should -Contain $script:RepoRoot
+            $paths | Should -Contain $script:OwnExe
+            $paths | Should -Contain 'C:\Tools\Shell\shell.exe'
+            $paths | Should -Contain 'C:\Tools\Terminal\terminal.exe'
+            $paths | Should -Not -Contain 'C:\Tools\Other\other.exe'
+        }
+
+        It 'UA-21 keeps the program folder of Sweepr and the own program file when the process table fails' {
+            Mock Get-SwUninstallProcessTable { $null }
+            $paths = @(Get-SwUninstallHostPaths | ForEach-Object { $_.TrimEnd('\', '/') })
+            $paths | Should -Contain $script:RepoRoot
+            $paths | Should -Contain $script:OwnExe
+        }
+
+        It 'UA-21 gives no process table when the query fails' {
+            Mock Get-CimInstance { throw 'query failed' }
+            Mock Invoke-SwCimQuery { throw 'query failed' }
+            $null -eq (Get-SwUninstallProcessTable) | Should -BeTrue
+        }
+    }
+
+    Context 'ownership of the folder (UA-23)' {
+        BeforeEach {
+            Mock Get-SwUninstallTokenInfo { [pscustomobject]@{ ElevationType = 3; IsAdministrator = $false } }
+            Mock Get-SwUninstallHostPaths { }
+            Mock Test-SwUninstallFolderName { 'Candidate' }
+            $script:Base = New-Work
+            $script:Folder = Join-Path $script:Base 'App'
+            $script:Inside = New-File (Join-Path (Join-Path $script:Folder 'bin') 'unins.exe')
+            $script:Outside = New-File (Join-Path (Join-Path $script:Base 'App2') 'unins.exe')
+            function script:Get-Owns([hashtable]$Values) {
+                $merged = @{ InstallLocation = $script:Folder; UninstallString = 'C:\Nothing\here.exe' }
+                foreach ($name in $Values.Keys) { $merged[$name] = $Values[$name] }
+                Add-App 'App' $merged
+                @((Get-Inventory).Programs)[0].OwnsFolder
+            }
+        }
+
+        It 'UA-23 is true when <Value> names an existing file in the folder' -ForEach @(
+            @{ Value = 'UninstallString' }, @{ Value = 'QuietUninstallString' }
+        ) {
+            $values = @{}
+            $values[$Value] = '"' + $script:Inside + '" /S'
+            Get-Owns $values | Should -BeTrue
+        }
+
+        It 'UA-23 is true when DisplayIcon with an index names an existing file in the folder' {
+            Get-Owns @{ DisplayIcon = $script:Inside + ',0' } | Should -BeTrue
+        }
+
+        It 'UA-23 is true when a member of the merged group names a file in the folder' {
+            Add-App 'Member' @{ DisplayName = 'App'; InstallLocation = $script:Folder; DisplayIcon = $script:Inside; EstimatedSize = 0 }
+            Get-Owns @{ DisplayName = 'App' } | Should -BeTrue
+        }
+
+        It 'UA-23 is false when the named file does not exist' {
+            Get-Owns @{ UninstallString = '"' + (Join-Path $script:Folder 'gone.exe') + '"' } | Should -BeFalse
+        }
+
+        It 'UA-23 is false when the named file lies outside the folder' {
+            Get-Owns @{ UninstallString = '"' + $script:Outside + '"'; DisplayIcon = $script:Outside } | Should -BeFalse
+        }
+
+        It 'UA-23 never counts msiexec' {
+            $msi = New-File (Join-Path $script:Folder 'msiexec.exe')
+            Get-Owns @{ UninstallString = '"' + $msi + '" /x{11111111-2222-3333-4444-555555555555}' } | Should -BeFalse
+        }
+
+        It 'UA-23 is false without an install folder' {
+            Add-App 'App' @{ UninstallString = '"' + $script:Inside + '"' }
+            @((Get-Inventory).Programs)[0].OwnsFolder | Should -BeFalse
+        }
+    }
+
+    Context 'small queries' {
+        It 'UA-20 gives the system directory of the process as the system folder' {
+            # The mock of this Describe is bypassed by calling the function as it is defined.
+            $definition = (Get-Item -LiteralPath function:Get-SwUninstallSystemFolder).ScriptBlock
+            [string](& $definition) | Should -BeExactly ([string][System.Environment]::SystemDirectory)
+        }
+
+        It 'UB-2 counts every path as on a fixed drive on a host without drive types' -Skip:$script:OnWindows {
+            Test-SwUninstallFixedDrive -Path $TestDrive | Should -BeTrue
+        }
+
+        It 'UB-20 lists the user folders, also Downloads and the OneDrive folders' {
+            $names = 'USERPROFILE', 'OneDrive', 'OneDriveConsumer', 'OneDriveCommercial'
+            $saved = @{}
+            foreach ($name in $names) { $saved[$name] = [System.Environment]::GetEnvironmentVariable($name) }
+            try {
+                $profileRoot = New-Work
+                $env:USERPROFILE = $profileRoot
+                $env:OneDrive = Join-Path $profileRoot 'OneDrive'
+                $env:OneDriveConsumer = Join-Path $profileRoot 'OneDrive - Personal'
+                $env:OneDriveCommercial = Join-Path $profileRoot 'OneDrive - Contoso'
+                $folders = @(Get-SwUninstallUserFolders)
+                $folders | Should -Contain (Join-Path $profileRoot 'Downloads')
+                $folders | Should -Contain $env:OneDrive
+                $folders | Should -Contain $env:OneDriveConsumer
+                $folders | Should -Contain $env:OneDriveCommercial
+                foreach ($special in 'MyDocuments', 'DesktopDirectory', 'MyPictures', 'MyMusic', 'MyVideos') {
+                    $value = [System.Environment]::GetFolderPath([System.Environment+SpecialFolder]$special)
+                    if ($value) { $folders | Should -Contain $value -Because $special }
+                }
+            }
+            finally {
+                foreach ($name in $names) {
+                    $value = $saved[$name]
+                    if ($null -eq $value) { $value = [NullString]::Value }
+                    [System.Environment]::SetEnvironmentVariable($name, $value)
+                }
+            }
+        }
+    }
+}
