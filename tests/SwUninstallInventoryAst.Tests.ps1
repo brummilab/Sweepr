@@ -172,9 +172,9 @@ BeforeAll {
         }
 
         foreach ($command in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true)) {
-            if ($command.GetCommandName() -ieq 'Get-SwCachePath' -and (Get-EnclosingFunction $command) -ne $script:CacheWriter -and
-                (Get-EnclosingFunction $command) -ne $script:CacheReader) {
-                $found.Add("line $($command.Extent.StartLineNumber): Get-SwCachePath outside the size file functions")
+            # Get-SwCachePath creates the folder, so only the writing of the size file may call it.
+            if ($command.GetCommandName() -ieq 'Get-SwCachePath' -and (Get-EnclosingFunction $command) -ne $script:CacheWriter) {
+                $found.Add("line $($command.Extent.StartLineNumber): Get-SwCachePath outside the function that writes the size file")
             }
         }
         foreach ($redirect in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FileRedirectionAst] }, $true)) {
@@ -186,16 +186,12 @@ BeforeAll {
         @($found)
     }
 
-    # The one function with WriteAllText, and the one that reads the size file (both work on the file uninstall_sizes.json).
+    # The one function with WriteAllText: it writes the size file.
     $script:CacheWriter = ''
-    $script:CacheReader = ''
     if ([System.IO.File]::Exists($script:InventoryScript)) {
         $ast = Get-FileAst $script:InventoryScript
         $writes = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -and [string]$n.Member.Extent.Text -eq 'WriteAllText' }, $true))
         if ($writes.Count -gt 0) { $script:CacheWriter = Get-EnclosingFunction $writes[0] }
-        $reads = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Get-SwCachePath' }, $true) |
-                ForEach-Object { Get-EnclosingFunction $_ } | Where-Object { $_ -ne $script:CacheWriter } | Select-Object -Unique)
-        if ($reads.Count -eq 1) { $script:CacheReader = $reads[0] }
     }
 }
 
