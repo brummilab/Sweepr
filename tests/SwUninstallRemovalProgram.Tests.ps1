@@ -352,16 +352,19 @@ Describe 'Invoke-SwUninstallProgram' {
             $result.StopReason | Should -BeExactly 'Unproven'
         }
 
-        It 'UB-12 passes OnWait on to the waiting' {
+        It 'UB-12 passes OnWait on to the waiting with the time and the names' {
             $program = New-TestProgram
-            $script:Calls = 0
+            $script:Seen = New-Object System.Collections.ArrayList
             Mock Invoke-SwUninstallProcess {
                 $script:Started = $true
-                if ($OnWait) { & $OnWait ([timespan]::FromSeconds(1)) @() }
+                if ($OnWait) { & $OnWait ([timespan]::FromSeconds(7)) ([string[]]@('child.exe')) }
                 $script:Outcome
             }
-            $null = Invoke-TestProgram $program -Extra @{ OnWait = { $script:Calls++ } }
-            $script:Calls | Should -BeGreaterThan 0
+            $null = Invoke-TestProgram $program -Extra @{ OnWait = { param($First, $Second) $null = $script:Seen.Add(@{ Time = $First; Names = $Second }) } }
+            $script:Seen.Count | Should -Be 1
+            $script:Seen[0].Time | Should -Be ([timespan]::FromSeconds(7))
+            $script:Seen[0].Names -is [string[]] | Should -BeTrue
+            $script:Seen[0].Names -join ',' | Should -BeExactly 'child.exe'
         }
     }
 
@@ -510,6 +513,37 @@ Describe 'Invoke-SwUninstallProgram' {
             $result.RestartNeeded | Should -Be $Restart
             [string]$result.StopReason | Should -BeExactly $Reason
             $result.Result | Should -BeExactly 'Removed'
+        }
+    }
+
+    Context 'another installation is running' {
+        It 'UB-14 adds it to the text and the log line after exit code 1618 for <Label>' -TestCases @(
+            @{ Label = 'a program that stays'; Main = 'Present'; Other = $null; Result = 'StillInstalled'; Text = 'still installed, exit code 1618, another installation is running' }
+            @{ Label = 'another registration that remains'; Main = 'Gone'; Other = 'Present'; Result = 'StillInstalled'; Text = 'another registration remains, another installation is running' }
+            @{ Label = 'a removal that cannot be verified'; Main = 'Unknown'; Other = $null; Result = 'Failed'; Text = 'removal could not be verified, another installation is running' }
+        ) {
+            $keys = @(('HKEY_LOCAL_MACHINE\' + $script:UninstallKey + '\Contoso'), ('HKEY_LOCAL_MACHINE\' + $script:UninstallKey + '\Contoso2'))
+            $program = New-TestProgram -Set @{ MergedKeys = $keys }
+            $script:StateAfter[$keys[0]] = $Main
+            if ($Other) { $script:StateAfter[$keys[1]] = $Other }
+            $script:Outcome = New-TestOutcome 'Completed' 1618
+            $answer = Invoke-TestProgram $program
+            $answer.Result | Should -BeExactly $Result
+            $answer.Detail | Should -BeExactly $Text
+            $answer.StopReason | Should -BeExactly 'Busy'
+            Get-TestActions | Should -BeExactly 'STARTED,FAILED'
+            $script:Ops[1].Detail | Should -BeExactly ($Text + (Get-TestTail $program))
+        }
+
+        It 'UB-14 adds nothing after exit code 1618 when the program is removed' {
+            $program = New-TestProgram
+            $script:Outcome = New-TestOutcome 'Completed' 1618
+            $result = Invoke-TestProgram $program
+            $result.Result | Should -BeExactly 'Removed'
+            $result.Detail | Should -BeExactly 'exit code 1618'
+            $result.StopReason | Should -BeExactly 'Busy'
+            Get-TestActions | Should -BeExactly 'STARTED,UNINSTALLED'
+            $script:Ops[1].Detail | Should -BeExactly ('exit code 1618' + (Get-TestTail $program))
         }
     }
 

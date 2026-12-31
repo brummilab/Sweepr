@@ -270,6 +270,40 @@ Describe 'Starting and waiting' {
             $script:Calls | Should -BeGreaterThan 0
         }
 
+        It 'UB-12 calls OnWait by position with the elapsed time and an empty name list while the start process runs' {
+            Use-TestStart -ExitAfter 2.5
+            $script:Seen = New-Object System.Collections.ArrayList
+            $result = Invoke-TestFake @{ OnWait = { param($First, $Second)
+                    $null = $script:Seen.Add(@{ Time = $First; Names = $Second; Extra = $args.Count; At = (Get-TestElapsed) }) } }
+            $result.Outcome | Should -BeExactly 'Completed'
+            $running = @($script:Seen | Where-Object { $_.At -lt 2.4 })
+            $running.Count | Should -BeGreaterThan 0
+            foreach ($call in $running) {
+                $call.Extra | Should -Be 0
+                $call.Time -is [timespan] | Should -BeTrue
+                $call.Time.TotalSeconds | Should -BeGreaterThan 0
+                $call.Time.TotalSeconds | Should -BeLessThan 30
+                $call.Names -is [string[]] | Should -BeTrue
+                $call.Names.Count | Should -Be 0
+            }
+        }
+
+        It 'UB-12 gives OnWait one waiting descendant as a list of names' {
+            Use-TestStart -ExitAfter 0.3
+            Mock Get-SwUninstallProcessTable {
+                Get-TestBaseRows
+                if ((Get-TestElapsed) -lt 3.5) { New-TestRow 2000 1000 $script:StartTime 'child.exe' }
+            }
+            $script:Seen = New-Object System.Collections.ArrayList
+            $null = Invoke-TestFake @{ OnWait = { param($First, $Second) $null = $script:Seen.Add(@{ Time = $First; Names = $Second }) } }
+            $script:Seen.Count | Should -BeGreaterThan 0
+            foreach ($call in $script:Seen) {
+                $call.Time -is [timespan] | Should -BeTrue
+                $call.Names -is [string[]] | Should -BeTrue
+            }
+            @($script:Seen | Where-Object { ($_.Names -join ',') -ceq 'child.exe' }).Count | Should -BeGreaterThan 0
+        }
+
         It 'UB-12 ignores an exception of OnWait' {
             Use-TestStart -ExitAfter 2.5
             $script:Calls = 0

@@ -150,6 +150,22 @@ Describe 'Store apps' {
             $script:Calls | Should -BeGreaterThan 0
         }
 
+        It 'UB-12 UB-15 calls OnWait by position with the elapsed time and an empty name list for a package' {
+            $script:After.Seconds = 2.5
+            $script:Seen = New-Object System.Collections.ArrayList
+            $result = Remove-TestPackage @{ OnWait = { param($First, $Second) $null = $script:Seen.Add(@{ Time = $First; Names = $Second; Extra = $args.Count }) } }
+            $result.Status | Should -BeExactly 'Removed'
+            $script:Seen.Count | Should -BeGreaterThan 0
+            foreach ($call in $script:Seen) {
+                $call.Extra | Should -Be 0
+                $call.Time -is [timespan] | Should -BeTrue
+                $call.Time.TotalSeconds | Should -BeGreaterThan 0
+                $call.Time.TotalSeconds | Should -BeLessThan 30
+                $call.Names -is [string[]] | Should -BeTrue
+                $call.Names.Count | Should -Be 0
+            }
+        }
+
         It 'UB-15 gives TimedOut at the limit and does not stop the removal' {
             $script:After.Seconds = 60
             $script:After.Present = $true
@@ -174,7 +190,7 @@ Describe 'Store apps' {
             @{ Status = 'Removed'; Result = 'Removed'; Reason = ''; Action = 'UNINSTALLED'; Text = 'Store package removed' }
             @{ Status = 'AlreadyRemoved'; Result = 'AlreadyRemoved'; Reason = ''; Action = 'SKIPPED'; Text = 'already removed' }
             @{ Status = 'Ineligible'; Result = 'Skipped'; Reason = ''; Action = 'SKIPPED'; Text = 'Store package no longer eligible' }
-            @{ Status = 'StillInstalled'; Result = 'StillInstalled'; Reason = ''; Action = 'FAILED'; Text = '' }
+            @{ Status = 'StillInstalled'; Result = 'StillInstalled'; Reason = ''; Action = 'FAILED'; Text = 'still installed' }
             @{ Status = 'Failed'; Result = 'Failed'; Reason = ''; Action = 'FAILED'; Text = 'deployment failed' }
             @{ Status = 'Unknown'; Result = 'Unproven'; Reason = 'Unproven'; Action = 'FAILED'; Text = 'end of removal not confirmed' }
             @{ Status = 'TimedOut'; Result = 'TimedOut'; Reason = 'TimedOut'; Action = 'FAILED'; Text = 'timed out after 30 minutes, uninstaller still running' }
@@ -187,7 +203,31 @@ Describe 'Store apps' {
             [string]$answer.StopReason | Should -BeExactly $Reason
             Get-TestActions | Should -BeExactly $Action
             $script:Ops[0].Path | Should -BeExactly 'Contoso Notes'
-            if ($Text) { $script:Ops[0].Detail | Should -BeExactly ($Text + '; location ' + $script:Location + '; package ' + $script:Package) }
+            $answer.Detail | Should -BeExactly $Text
+            $script:Ops[0].Detail | Should -BeExactly ($Text + '; location ' + $script:Location + '; package ' + $script:Package)
+        }
+
+        It 'UB-15 gives "still installed" without an exit code for a package that stays' {
+            $script:After.Present = $true
+            $answer = Invoke-SwUninstallProgram -Program (New-TestStoreProgram)
+            $answer.Result | Should -BeExactly 'StillInstalled'
+            $answer.Detail | Should -BeExactly 'still installed'
+            $answer.ExitCode | Should -BeNullOrEmpty
+            Get-TestActions | Should -BeExactly 'STARTED,FAILED'
+            $script:Ops[1].Detail | Should -BeExactly ('still installed; location ' + $script:Location + '; package ' + $script:Package)
+        }
+
+        It 'UB-12 UB-15 passes OnWait on to the removal of a package' {
+            Mock Remove-SwUninstallStorePackage {
+                if ($OnWait) { & $OnWait ([timespan]::FromSeconds(3)) ([string[]]@()) }
+                [pscustomobject]@{ Status = 'Removed'; Message = $null }
+            }
+            $script:Seen = New-Object System.Collections.ArrayList
+            $null = Invoke-SwUninstallProgram -Program (New-TestStoreProgram) -OnWait { param($First, $Second) $null = $script:Seen.Add(@{ Time = $First; Names = $Second }) }
+            $script:Seen.Count | Should -Be 1
+            $script:Seen[0].Time | Should -Be ([timespan]::FromSeconds(3))
+            $script:Seen[0].Names -is [string[]] | Should -BeTrue
+            $script:Seen[0].Names.Count | Should -Be 0
         }
 
         It 'UB-15 writes exactly one STARTED and one result line for an eligible package' {

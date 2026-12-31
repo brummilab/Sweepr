@@ -66,7 +66,11 @@ BeforeAll {
         Remove-TestAnsi (@($script:Lines.ToArray())[$Index..($script:Lines.Count - 1)] -join "`n")
     }
     function script:Get-TestLineCount([string]$Text) { @($script:Lines | Where-Object { $_.Contains($Text) }).Count }
-    function script:Add-TestLine($Text) { $script:Lines.Add([string]$Text) }
+    # A written line and whether Ctrl+C was taken as a key when it was written.
+    function script:Add-TestLine($Text) {
+        $script:Lines.Add([string]$Text)
+        $script:LineStates.Add([bool]$script:CtrlCEnabled)
+    }
     function script:Get-TestFrame {
         $script:Frames.Count | Should -Be 1
         $script:Frames[0]
@@ -80,6 +84,7 @@ Describe 'A run of sw uninstall' {
         $env:SWEEPR_DRY_RUN = $null
         $script:SavedState = $script:SweeprDryRunMode
         $script:Lines = New-Object System.Collections.Generic.List[string]
+        $script:LineStates = New-Object System.Collections.Generic.List[bool]
         $script:Frames = New-Object System.Collections.Generic.List[object]
         $script:Events = New-Object System.Collections.Generic.List[string]
         $script:Invoked = New-Object System.Collections.Generic.List[string]
@@ -125,6 +130,7 @@ Describe 'A run of sw uninstall' {
         }
         Mock Measure-SwUninstallFolder {
             $script:Events.Add('measure:' + $Path)
+            $script:StateSeen['ctrlc-measure:' + $Path] = $script:CtrlCEnabled
             $script:TimeoutSeen = $TimeoutSeconds
             if ($script:Sizes.ContainsKey($Path)) { return $script:Sizes[$Path] }
             [pscustomobject]@{ Complete = $true; Bytes = [long]2097152 }
@@ -163,6 +169,7 @@ Describe 'A run of sw uninstall' {
         Mock Write-SwDiagnosticLine { Add-TestLine $Message }
         Mock Show-SwResultFrame {
             $script:Events.Add('frame')
+            $script:StateSeen['ctrlc-frame'] = $script:CtrlCEnabled
             $script:Frames.Add([pscustomobject]@{ Heading = [string]$Heading; Details = @($Details) })
         }
         Mock Get-SwConsoleSize { @{ Width = 80; Height = 24 } }
@@ -319,12 +326,78 @@ Describe 'A run of sw uninstall' {
             $script:Invoked -join ',' | Should -BeExactly 'B,D,A,C'
         }
 
-        It 'UC-11 takes Ctrl+C as a key from the first start to the end of the pass' {
+        It 'UC-11 takes Ctrl+C as a key from the first start on, not at the question' {
             $null = Invoke-TestRun
             $script:StateSeen['ctrlc-read'] | Should -BeFalse
             $script:StateSeen['ctrlc-invoke'] | Should -BeTrue
             $script:StateSeen['ctrlc-report'] | Should -BeTrue
             $script:CtrlCEnabled | Should -BeFalse
+        }
+
+        It 'UC-11 keeps the Ctrl+C mode through the last folder line and ends it before the summary frame' {
+            $script:Folders = @((New-TestFolder 'Contoso Editor' 'C:\Tools\First'), (New-TestFolder 'Fabrikam Viewer' 'C:\Tools\Second' 'CheckYourself'))
+            $null = Invoke-TestRun
+            foreach ($path in 'C:\Tools\First', 'C:\Tools\Second') {
+                $written = @(0..($script:Lines.Count - 1) | Where-Object { $script:Lines[$_].Contains($path) })
+                $written.Count | Should -Be 1
+                $script:LineStates[$written[0]] | Should -BeTrue
+                $script:StateSeen['ctrlc-measure:' + $path] | Should -BeTrue
+            }
+            $script:Frames.Count | Should -Be 1
+            $script:StateSeen['ctrlc-frame'] | Should -BeFalse
+        }
+
+        It 'UC-11 has ended the Ctrl+C mode when the frame appears <Label>' -TestCases @(
+            @{ Label = 'after a run without folder lines'; Result = 'Removed'; Reason = $null }
+            @{ Label = 'after a pass that ends at the time limit'; Result = 'TimedOut'; Reason = 'TimedOut' }
+            @{ Label = 'after a pass that Ctrl+C ends'; Result = 'Cancelled'; Reason = 'Cancelled' }
+        ) {
+            $script:Results['Contoso Editor'] = New-TestResult $Result $Reason
+            $null = Invoke-TestRun
+            $script:Events | Should -Contain 'ctrlc:True'
+            $script:Frames.Count | Should -Be 1
+            $script:StateSeen['ctrlc-frame'] | Should -BeFalse
+        }
+
+        It 'UC-11 ends the Ctrl+C mode when <Label>' -TestCases @(
+            @{ Label = 'the folder report fails'; Fail = 'report' }
+            @{ Label = 'a measurement fails'; Fail = 'measure' }
+        ) {
+            if ($Fail -eq 'report') { Mock Get-SwUninstallFolderReport { throw 'report failed' } }
+            else {
+                $script:Folders = @(New-TestFolder 'Contoso Editor' 'C:\Tools\Left')
+                Mock Measure-SwUninstallFolder { throw 'measurement failed' }
+            }
+            $null = Invoke-TestRun
+            $script:Events | Should -Contain 'ctrlc:True'
+            $script:CtrlCEnabled | Should -BeFalse
+            if ($script:Frames.Count -gt 0) { $script:StateSeen['ctrlc-frame'] | Should -BeFalse }
+        }
+
+        It 'UC-12 shows the time and the names that OnWait is given by position' {
+            Use-TestPrograms @(New-TestProgram 'Contoso Editor')
+            $script:Shown = New-Object System.Collections.Generic.List[string]
+            Mock Start-SwSpinner { $script:Shown.Add([string]$Message) }
+            Mock Update-SwSpinner { $script:Shown.Add([string]$Message) }
+            Mock Invoke-SwUninstallProgram {
+                & $OnWait ([timespan]::FromSeconds(65)) ([string[]]@())
+                & $OnWait ([timespan]::FromSeconds(121)) ([string[]]@('browser.exe', 'helper.exe'))
+                & $OnWait ([timespan]::FromSeconds(122)) ([string[]]@('browser.exe', 'helper.exe'))
+                New-TestResult 'Removed'
+            }
+            $saved = $script:SwUninstallHintSeconds
+            try {
+                $script:SwUninstallHintSeconds = 120
+                (Invoke-TestRun) | Should -Be 0
+            }
+            finally { $script:SwUninstallHintSeconds = $saved }
+            $shown = $script:Shown -join "`n"
+            $shown | Should -Match '(?<!\d)1:05(?!\d)'
+            $shown | Should -Match '(?<!\d)2:01(?!\d)'
+            Get-TestLineCount 'The uninstaller may be waiting in its own window. Press Ctrl+C to stop; the uninstaller keeps running.' | Should -Be 1
+            Get-TestLineCount 'Still waiting for:' | Should -Be 1
+            Get-TestLineCount 'Still waiting for: browser.exe' | Should -Be 1
+            Get-TestLineCount 'helper.exe' | Should -Be 1
         }
 
         It 'UC-11 names each program before it starts and writes its result after it' {
