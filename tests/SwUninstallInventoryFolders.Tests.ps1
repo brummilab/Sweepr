@@ -329,6 +329,13 @@ Describe 'Uninstall inventory: claims on folders (UB-20)' {
             @($entry.Texts) | Should -Contain 'D:\FromProcess\Tool\u.exe'
             @($entry.Texts) | Should -Contain 'D:\FromMachine\Tool\u.exe'
         }
+
+        It 'UB-20 UB-1a claims the process and the machine reading of a service image' {
+            $script:Services = @([pscustomobject]@{ Name = 'ContosoSvc'; ImagePath = '%windir%\Tool\svc.exe -k run' })
+            $entry = @(Get-Entry (Get-SwUninstallOwnership) 'service:ContosoSvc')[0]
+            @($entry.Folders) | Should -Contain 'D:\FromProcess\Tool'
+            @($entry.Folders) | Should -Contain 'D:\FromMachine\Tool'
+        }
     }
 
     Context 'typed and final spelling' {
