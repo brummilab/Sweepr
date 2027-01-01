@@ -630,14 +630,25 @@ function Get-SwSetupUndoProblem {
     return $null
 }
 
+function Test-SwSetupListHeld {
+    # True for a file list that is there and cannot be read now, which is not the same as a wrong one. A
+    # link is no list and is not opened.
+    param([string]$Path)
+
+    if (-not [System.IO.File]::Exists($Path) -or
+        ([System.IO.File]::GetAttributes($Path) -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) { return $false }
+    try { [System.IO.File]::OpenRead($Path).Dispose() } catch { return $true }
+    return $false
+}
+
 function Read-SwSetupNewList {
     # The file list of the version an update puts in place, wherever the way back has got to.
     param([string]$Work)
 
     $file = [System.IO.Path]::Combine($Work, 'back', 'sweepr-files.txt')
     if (-not (Test-SwSetupEntry -Path $file)) { $file = [System.IO.Path]::Combine($Work, 'new', 'sweepr-files.txt') }
-    # Thrown, because a list that cannot be read now is not a wrong one: nothing is judged without it.
-    if ([System.IO.File]::Exists($file)) { [System.IO.File]::OpenRead($file).Dispose() }
+    # Thrown, so that nothing is judged without a list that may be fine.
+    if (Test-SwSetupListHeld -Path $file) { throw "$file cannot be read" }
     return Read-SwSetupFileList -Path $file
 }
 
@@ -717,11 +728,11 @@ function Undo-SwSetupSwap {
 
         # Of what came out of the program folder, only unchanged files of the new version and files that are
         # from Sweepr by their name are deleted, and never a link.
-        $list = $null
-        $unread = $null
-        try { $list = Read-SwSetupNewList -Work $work }
-        catch { $unread = $_ }
         if (Test-SwSetupRealFolder -Path $back) {
+            $list = $null
+            $unread = $false
+            try { $list = Read-SwSetupNewList -Work $work }
+            catch { $unread = $true }
             # The list goes last, although it is one of those names: an interrupted run needs it again.
             $names = @(Get-SwSetupLeaf -Path $back -Prefix '' | Sort-Object { [string]::Equals($_, 'sweepr-files.txt', [System.StringComparison]::OrdinalIgnoreCase) })
             foreach ($name in $names) {
@@ -737,7 +748,6 @@ function Undo-SwSetupSwap {
                 else { Move-SwSetupToKept -Root $Root -Source $entry -Relative $name -Kept $kept -Seconds (Get-SwSetupStepSeconds -Watch $watch) }
             }
         }
-        if ($unread) { throw $unread }
 
         # Folders must be gone before the journal: anything left in back\ would stand in the way of the
         # next update.
@@ -772,12 +782,9 @@ function Complete-SwSetupSwap {
     $old = [System.IO.Path]::Combine($work, 'old')
     $listFile = [System.IO.Path]::Combine($old, 'sweepr-files.txt')
     # A list that cannot be read now is not a wrong one: without it nothing can be judged yet.
-    if ([System.IO.File]::Exists($listFile)) {
-        try { [System.IO.File]::OpenRead($listFile).Dispose() }
-        catch {
-            $result.Blocked = $listFile
-            return $result
-        }
+    if (Test-SwSetupListHeld -Path $listFile) {
+        $result.Blocked = $listFile
+        return $result
     }
     $list = Read-SwSetupFileList -Path $listFile
     foreach ($folder in $old, [System.IO.Path]::Combine($work, 'copy')) {
