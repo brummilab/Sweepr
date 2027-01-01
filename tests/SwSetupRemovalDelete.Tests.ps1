@@ -1067,6 +1067,47 @@ Describe 'Rests in the work folder (LD-8)' {
     }
 }
 
+Describe 'The preview only reads (LD-3)' {
+    BeforeEach { New-Install }
+
+    # A real open file: another reader is let in, whoever wants the file for itself or for writing on Windows
+    # is not.
+    It 'Previews while another process has <Name> open, which only the run refuses (LD-3)' -ForEach @(
+        @{ Name = 'lib/core/ui.ps1' }
+        @{ Name = 'sweepr.ps1' }
+        @{ Name = 'sweepr-files.txt' }
+        @{ Name = 'bin/analyze.exe' }
+    ) {
+        $path = Join-Relative $script:Root $Name
+        [System.IO.File]::SetAttributes($path, [System.IO.FileAttributes]::ReadOnly)
+        Mock Test-SwSetupFileFree { return & $script:RealFree -Path $Path }
+        Mock Open-SwSetupLock { return & $script:RealOpen -Root $Root }
+        $before = Get-Snapshot
+        $stream = [System.IO.File]::Open($path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::Read)
+        try {
+            Invoke-Remove -DryRun | Should -Be 0
+            Get-Output | Should -Match 'Dry run: nothing was changed\.'
+            Get-Output | Should -Not -Match 'is in use'
+            @(Get-Lines ('^\W*Would remove: ' + [regex]::Escape($path) + '\s*$')).Count | Should -Be 1
+            Should -Invoke Test-SwSetupFileFree -Times 0 -Exactly
+            Should -Invoke Open-SwSetupLock -Times 0 -Exactly
+            Get-Snapshot | Should -Be $before
+        }
+        finally { $stream.Dispose() }
+
+        # The run asks for the file, without its write protection, and gets it only when it is free.
+        [System.IO.File]::SetAttributes($path, [System.IO.FileAttributes]::Normal)
+        $before = Get-Snapshot
+        $stream = [System.IO.File]::Open($path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::Read)
+        try {
+            Invoke-Remove -Answer 'y', 'y' | Should -Be 1
+            Get-Output | Should -Match ([regex]::Escape("$path is in use. Close other Sweepr windows and try again. Nothing was changed."))
+            Get-Snapshot | Should -Be $before
+        }
+        finally { $stream.Dispose() }
+    }
+}
+
 Describe 'A removal stopped with Ctrl+C (LD-8)' {
     It 'Logs what was deleted when it is stopped during the <When> (LD-8)' -ForEach @(
         @{ When = 'cache' }
