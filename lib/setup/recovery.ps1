@@ -376,10 +376,10 @@ function Remove-SwSetupEmptyFolder {
     catch { $null = $_ }
 }
 
-function Move-SwSetupToKept {
-    # Moves what Sweepr cannot prove to be its own into a kept folder of the program folder. Kept holds the
-    # folder of this run and the paths of what went there; an earlier file there is never in the way.
-    param([string]$Root, [string]$Source, [string]$Relative, [hashtable]$Kept, [double]$Seconds)
+function Get-SwSetupKeptPath {
+    # Where an entry goes in a kept folder of the program folder. Kept holds the folder of this run and the
+    # paths of what went there; an earlier file there is never in the way.
+    param([string]$Root, [string]$Relative, [hashtable]$Kept)
 
     $part = $Relative.Replace('/', [string][System.IO.Path]::DirectorySeparatorChar)
     if (-not $Kept.Folder -or (Test-SwSetupEntry -Path ([System.IO.Path]::Combine($Kept.Folder, $part)))) {
@@ -387,8 +387,45 @@ function Move-SwSetupToKept {
         $Kept.Folder = [System.IO.Path]::Combine($Root, $name)
         for ($number = 2; Test-SwSetupEntry -Path $Kept.Folder; $number++) { $Kept.Folder = [System.IO.Path]::Combine($Root, "$name-$number") }
     }
-    $target = [System.IO.Path]::Combine($Kept.Folder, $part)
+    return [System.IO.Path]::Combine($Kept.Folder, $part)
+}
+
+function Move-SwSetupToKept {
+    # Moves what Sweepr cannot prove to be its own into a kept folder.
+    param([string]$Root, [string]$Source, [string]$Relative, [hashtable]$Kept, [double]$Seconds)
+
+    $target = Get-SwSetupKeptPath -Root $Root -Relative $Relative -Kept $Kept
     Move-SwSetupEntry -Source $Source -Destination $target -Seconds $Seconds
+    $Kept.Files.Add($target)
+}
+
+function Copy-SwSetupToKept {
+    # Keeps a copy of a file that is about to be replaced. It is written under another name and renamed
+    # when it is complete, so that a copy that was cut off never passes for the file.
+    param([string]$Root, [string]$Source, [string]$Relative, [hashtable]$Kept, [double]$Seconds)
+
+    $bytes = [System.IO.File]::ReadAllBytes($Source)
+    $target = Get-SwSetupKeptPath -Root $Root -Relative $Relative -Kept $Kept
+    $part = "$target.part"
+    try {
+        $null = [System.IO.Directory]::CreateDirectory($Kept.Folder)
+        $stream = [System.IO.FileStream]::new($part, [System.IO.FileMode]::CreateNew, [System.IO.FileAccess]::Write)
+        try {
+            $stream.Write($bytes, 0, $bytes.Length)
+            $stream.Flush($true)
+        }
+        finally { $stream.Dispose() }
+        Move-SwSetupEntry -Source $part -Destination $target -Seconds $Seconds
+    }
+    catch {
+        # A full disk must not leave another folder with half a file at every start.
+        try {
+            Remove-SwSetupEntry -Path $part
+            Remove-SwSetupEntry -Path $Kept.Folder
+        }
+        catch { $null = $_ }
+        throw
+    }
     $Kept.Files.Add($target)
 }
 
@@ -545,9 +582,19 @@ function Get-SwSetupUndoProblem {
     return $null
 }
 
+function Read-SwSetupNewList {
+    # The file list of the version an update puts in place, wherever the way back has got to.
+    param([string]$Work)
+
+    $file = [System.IO.Path]::Combine($Work, 'back', 'sweepr-files.txt')
+    if (-not (Test-SwSetupEntry -Path $file)) { $file = [System.IO.Path]::Combine($Work, 'new', 'sweepr-files.txt') }
+    return Read-SwSetupFileList -Path $file
+}
+
 function Undo-SwSetupSwap {
-    # The way back: only renames and deletions, so it needs no free space, and every step may be
-    # interrupted and repeated. The caller holds the lock.
+    # The way back: renames and deletions, so it needs no free space, and every step may be interrupted
+    # and repeated. It writes only to keep a copy of a router or launcher that was edited by hand, and
+    # stops when that fails. The caller holds the lock.
     param([string]$Root)
 
     $ErrorActionPreference = 'Stop'
@@ -602,6 +649,13 @@ function Undo-SwSetupSwap {
             else {
                 $previous = [System.IO.Path]::Combine($copy, $unit.Name)
                 if (-not (Test-SwSetupEntry -Path $staged) -and (Test-SwSetupEntry -Path $previous)) {
+                    if (Test-SwSetupEntry -Path $target) {
+                        # Anything but the file of the new version was edited by hand and would be lost.
+                        $list = Read-SwSetupNewList -Work $work
+                        if ($null -eq $list -or -not $list.Contains($unit.Name) -or (Get-SwSetupHash -Path $target) -cne $list[$unit.Name]) {
+                            Copy-SwSetupToKept -Root $Root -Source $target -Relative $unit.Name -Kept $kept -Seconds (Get-SwSetupStepSeconds -Watch $watch)
+                        }
+                    }
                     Move-SwSetupFileOver -Source $previous -Destination $target -Seconds (Get-SwSetupStepSeconds -Watch $watch)
                 }
             }
@@ -609,9 +663,7 @@ function Undo-SwSetupSwap {
 
         # Of what came out of the program folder, only unchanged files of the new version are deleted.
         if (Test-SwSetupRealFolder -Path $back) {
-            $listFile = [System.IO.Path]::Combine($back, 'sweepr-files.txt')
-            if (-not (Test-SwSetupEntry -Path $listFile)) { $listFile = [System.IO.Path]::Combine($new, 'sweepr-files.txt') }
-            $list = Read-SwSetupFileList -Path $listFile
+            $list = Read-SwSetupNewList -Work $work
             # The list goes last, because an interrupted run needs it again.
             $names = @(Get-SwSetupLeaf -Path $back -Prefix '' | Sort-Object { [string]::Equals($_, 'sweepr-files.txt', [System.StringComparison]::Ordinal) })
             foreach ($name in $names) {
