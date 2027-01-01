@@ -65,6 +65,10 @@ BeforeDiscovery {
         @{ Label = 'a closing bracket'; Name = 'Tools USB]' }
         @{ Label = 'an asterisk'; Name = 'a*b' }
         @{ Label = 'a question mark'; Name = 'a?b' }
+        @{ Label = 'a less-than sign'; Name = 'a<b' }
+        @{ Label = 'a greater-than sign'; Name = 'a>b' }
+        @{ Label = 'a vertical bar'; Name = 'a|b' }
+        @{ Label = 'a colon after the drive'; Name = 'a:b' }
         @{ Label = 'a tab'; Name = "a`tb" }
         @{ Label = 'a line feed'; Name = "a`nb" }
         @{ Label = 'a control character'; Name = ('a' + [char]1 + 'b') }
@@ -302,6 +306,23 @@ Describe 'Setup target' {
             Assert-Refused (Resolve-SwSetupTarget -Path $target)
         }
 
+        It 'LA-4 checks the typed text, so <Label> counts although normalizing removes the name' -ForEach $script:BadNames {
+            $target = (Get-Below 'Users', 'Example', 'Tools') + $script:Sep + $Name + $script:Sep + '..' + $script:Sep + 'sweepr'
+            Assert-Refused (Resolve-SwSetupTarget -Path $target)
+        }
+
+        It 'LA-4 allows the segments . and .. in the typed text' {
+            $target = Join-Names (Get-Below 'Users', 'Example') @('.', 'Tools', 'old', '..', 'sweepr')
+            Assert-Allowed (Resolve-SwSetupTarget -Path $target) (Get-Below 'Users', 'Example', 'Tools', 'sweepr')
+        }
+
+        It 'LA-4 refuses the folder <Name> of the profile itself' -ForEach @(@{ Name = '.config' }, @{ Name = '.cache' }) {
+            $folder = Get-Below 'Users', 'Example', $Name
+            Assert-Refused (Resolve-SwSetupTarget -Path $folder)
+            Assert-Refused (Resolve-SwSetupTarget -Path $folder -ForRemoval)
+            Assert-Refused (Resolve-SwSetupTarget -Path ($folder.ToUpperInvariant() + $script:Sep))
+        }
+
         It 'LA-4 allows a path of 100 characters and refuses one of 101' {
             $start = (Get-Below 'len') + $script:Sep
             $fits = $start + ('a' * (100 - $start.Length))
@@ -327,7 +348,13 @@ Describe 'Setup target' {
             [System.IO.File]::ReadAllText((Join-Names $data @('state.json'))) | Should -BeExactly '{}'
         }
 
-        It 'LA-4 refuses everything while <Name> cannot be determined' -ForEach @(@{ Name = 'Profile' }, @{ Name = 'LocalAppData' }) {
+        It 'LA-4 refuses everything while <Name> cannot be determined' -ForEach @(
+            @{ Name = 'Profile' }
+            @{ Name = 'LocalAppData' }
+            @{ Name = 'Windows' }
+            @{ Name = 'ProgramFiles' }
+            @{ Name = 'ProgramData' }
+        ) {
             $script:Known[$Name] = $null
             Assert-Refused (Resolve-SwSetupTarget -Path (Get-Below 'Tools', 'sweepr'))
             Assert-Refused (Resolve-SwSetupTarget -Path (Get-Below 'Tools', 'sweepr') -ForRemoval)
