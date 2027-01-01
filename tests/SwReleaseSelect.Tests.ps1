@@ -130,6 +130,25 @@ Describe 'Select-SwRelease' {
         }
     }
 
+    Context 'strict mode' {
+        It 'LE-3 takes entries that lack fields, also when the caller uses strict mode (<Field>)' -ForEach @(
+            @{ Field = 'draft' }, @{ Field = 'prerelease' }, @{ Field = 'tag_name' }, @{ Field = 'assets' }
+        ) {
+            $broken = New-Entry 'V0.9.0-windows'
+            $broken.Remove($Field)
+            $json = ConvertTo-ReleaseJson @($broken, (New-Entry 'V1.0.0-windows'))
+            Set-StrictMode -Version Latest
+            (Select-SwRelease -Json $json).Version | Should -BeExactly '1.0.0'
+        }
+
+        It 'LE-1 passes over assets without state when the caller uses strict mode' {
+            $json = '[null,{},{"tag_name":"V1.0.0-windows","draft":false,"prerelease":false,"assets":[{},{"name":"x"},{"name":"SHA256SUMS.txt","state":"uploaded"}]}]'
+            Set-StrictMode -Version Latest
+            $release = Select-SwRelease -Json $json
+            @($release.Assets) -join ',' | Should -BeExactly 'SHA256SUMS.txt'
+        }
+    }
+
     Context 'assets' {
         It 'LE-1 lists only the files whose state is uploaded' {
             $assets = [ordered]@{ 'SHA256SUMS.txt' = 'starter'; 'sweepr-1.0.0-x64.zip' = 'uploaded'; 'other.exe' = 'open'; 'notes.txt' = 'uploaded' }

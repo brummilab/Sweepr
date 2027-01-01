@@ -148,6 +148,44 @@ Describe 'Test-SwReleaseAddress' {
         Test-SwReleaseAddress -Address $dotless | Should -BeFalse
     }
 
+    It 'LE-4 compares the host code by code: github.com with U+<Code>' -ForEach @(
+        @{ Code = '00AD' }, @{ Code = '200B' }, @{ Code = '200C' }, @{ Code = '2060' }, @{ Code = 'FEFF' }, @{ Code = '034F' }
+    ) {
+        $letter = [string][char][System.Convert]::ToInt32($Code, 16)
+        foreach ($case in @(
+                @{ Address = "https://git$($letter)hub.com/brummilab/sweepr/releases/download/V1.0.0-windows/x"; Host = 'github.com'; Previous = '' }
+                @{ Address = "https://api.git$($letter)hub.com/repos/brummilab/sweepr/releases"; Host = 'api.github.com'; Previous = '' }
+                @{ Address = "https://release-assets.githubusercontent$($letter).com/a"; Host = 'release-assets.githubusercontent.com'; Previous = $script:File }
+            )) {
+            # Where [uri] takes the character out, the address is the real one.
+            $uri = $null
+            $same = [uri]::TryCreate($case.Address, [System.UriKind]::Absolute, [ref]$uri) -and
+                [string]::Equals($uri.Host, $case.Host, [System.StringComparison]::OrdinalIgnoreCase)
+            if ($case.Previous) { Test-SwReleaseAddress -Address $case.Address -Previous $case.Previous | Should -Be $same }
+            else { Test-SwReleaseAddress -Address $case.Address | Should -Be $same }
+        }
+    }
+
+    It 'LE-4 tells the names apart in the same way in the culture tr-TR' {
+        $child = @'
+param($ReleaseFile)
+[System.Threading.Thread]::CurrentThread.CurrentCulture = [System.Globalization.CultureInfo]::GetCultureInfo('tr-TR')
+. $ReleaseFile
+$file = 'HTTPS://GITHUB.COM/BRUMMILAB/SWEEPR/releases/download/V1.0.0-windows/x'
+Test-SwReleaseAddress -Address $file
+Test-SwReleaseAddress -Address 'HTTPS://API.GITHUB.COM/repos/BRUMMILAB/SWEEPR/releases'
+Test-SwReleaseAddress -Address 'HTTPS://RELEASE-ASSETS.GITHUBUSERCONTENT.COM/a' -Previous $file
+Test-SwReleaseAddress -Address ('https://github.com/brumm' + [char]0x0130 + 'lab/sweepr/releases/download/V1.0.0-windows/x')
+Test-SwReleaseAddress -Address ('https://api.github.com/repos/brumm' + [char]0x0131 + 'lab/sweepr/releases')
+'@
+        $script = [System.IO.Path]::Combine($TestDrive, 'culture-address.ps1')
+        [System.IO.File]::WriteAllText($script, $child)
+        $exe = [System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
+        $release = [System.IO.Path]::Combine($script:RepoRoot, 'lib', 'setup', 'release.ps1')
+        $output = @(& $exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $script $release)
+        $output -join ' ' | Should -BeExactly 'True True True False False'
+    }
+
     It 'LE-4 answers <Expected> for a redirect from <Previous> to <Address>' -ForEach $script:Redirects {
         Test-SwReleaseAddress -Address $Address -Previous $Previous | Should -Be $Expected
     }
