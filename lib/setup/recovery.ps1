@@ -4,8 +4,6 @@
 # Loads no other file and must stay able to run on its own. Loading writes nothing and only defines
 # functions and the script variables below, which are read at every use.
 
-# Key below HKCU that holds the user PATH.
-$script:SwSetupEnvironmentKey = 'Environment'
 # Longest wait for a file that another program holds: for one step, and for a whole way back.
 $script:SwSetupRetrySeconds = 5
 $script:SwSetupUndoSeconds = 30
@@ -49,6 +47,15 @@ function Get-SwSetupHash {
     finally { $stream.Dispose() }
 }
 
+function Test-SwSetupName {
+    # True when the name matches the pattern, which is written in small letters, whatever the case of the
+    # name. Names are never compared by culture: -match takes a dotted capital I for i, and -eq skips
+    # invisible characters. Sweepr's own names are ASCII, so no other name ever matches.
+    param([string]$Name, [string]$Pattern)
+
+    return ($Name -cnotmatch '[^\x00-\x7F]' -and $Name.ToLowerInvariant() -cmatch $Pattern)
+}
+
 function Test-SwSetupListPath {
     # True for a path that a file list may name. A name that was once accepted stays accepted, because
     # later versions must still recognize the files of earlier ones.
@@ -58,7 +65,7 @@ function Test-SwSetupListPath {
     if ([System.Array]::IndexOf($rootFiles, $Path) -ge 0) { return $true }
     if ($Path.Length -gt 120 -or $Path -cnotmatch '\A(bin|lib)(/[A-Za-z0-9_]([A-Za-z0-9._-]*[A-Za-z0-9_-])?)+\z') { return $false }
     # Windows opens a device for these names, with any extension.
-    return $Path -notmatch '/(CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])(\.|/|\z)'
+    return -not (Test-SwSetupName -Name $Path -Pattern '/(con|prn|aux|nul|com[0-9]|lpt[0-9])(\.|/|\z)')
 }
 
 function Read-SwSetupFileList {
@@ -72,7 +79,7 @@ function Read-SwSetupFileList {
         if ([System.IO.FileInfo]::new($Path).Length -gt 1MB) { return $null }
         # Every other byte, a byte order mark too, turns into a character that no line may hold.
         $text = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes($Path))
-        if (-not $text.EndsWith("`n")) { return $null }
+        if (-not $text.EndsWith("`n", [System.StringComparison]::Ordinal)) { return $null }
         $lines = $text.Substring(0, $text.Length - 1).Split("`n")
         if ($lines.Count -gt 2000) { return $null }
         $table = [System.Collections.Specialized.OrderedDictionary]::new([System.StringComparer]::OrdinalIgnoreCase)
@@ -104,7 +111,7 @@ function Add-SwSetupContent {
     foreach ($entry in $entries) {
         $name = $Prefix + [System.IO.Path]::GetFileName($entry)
         # The work area of an update is not part of the content.
-        if ($name -eq '.sweepr-update') { continue }
+        if ([string]::Equals($name, '.sweepr-update', [System.StringComparison]::OrdinalIgnoreCase)) { continue }
         try {
             $attributes = [System.IO.File]::GetAttributes($entry)
             # A link is never entered and never counts as a file of Sweepr.
@@ -122,7 +129,7 @@ function Add-SwSetupContent {
             }
             else {
                 $null = $Result.Seen.Add($name)
-                if ($name -match $ownName) {
+                if (Test-SwSetupName -Name $name -Pattern $ownName) {
                     $Result.Own.Add($name)
                     $found = $true
                 }
@@ -175,8 +182,10 @@ function Remove-SwSetupEntry {
     $ErrorActionPreference = 'Stop'
     # A closing separator would name what a link points to.
     $entry = $Path.TrimEnd([System.IO.Path]::DirectorySeparatorChar, [System.IO.Path]::AltDirectorySeparatorChar)
-    # A relative path or a bare drive would mean a folder of the process.
-    if (-not [System.IO.Path]::IsPathRooted($entry) -or [string]::IsNullOrEmpty([System.IO.Path]::GetDirectoryName($entry))) {
+    # Anything but a full path (C:x, \x, a bare drive) would be completed from the state of the process.
+    $full = '\A/'
+    if ([System.IO.Path]::DirectorySeparatorChar -eq '\') { $full = '\A([A-Za-z]:[\\/]|[\\/]{2})' }
+    if ($entry -cnotmatch $full -or [string]::IsNullOrEmpty([System.IO.Path]::GetDirectoryName($entry))) {
         throw "Not a full path to an entry: $Path"
     }
     try { $attributes = [System.IO.File]::GetAttributes($entry) }
@@ -186,7 +195,8 @@ function Remove-SwSetupEntry {
     # Write protection is not cleared on a link, because that would reach the target.
     $link = ($attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0
     if (-not $link -and ($attributes -band [System.IO.FileAttributes]::ReadOnly) -ne 0) {
-        [System.IO.File]::SetAttributes($entry, [System.IO.FileAttributes]::Normal)
+        # Only this attribute; Normal stands for "none left" and is ignored beside others.
+        [System.IO.File]::SetAttributes($entry, ($attributes -bxor [System.IO.FileAttributes]::ReadOnly) -bor [System.IO.FileAttributes]::Normal)
     }
     if (($attributes -band [System.IO.FileAttributes]::Directory) -ne 0) { [System.IO.Directory]::Delete($entry, $false) }
     else { [System.IO.File]::Delete($entry) }
