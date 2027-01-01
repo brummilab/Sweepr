@@ -19,10 +19,11 @@ Geplante Entwicklung. Die Reihenfolge kann sich ändern. Wünsche und Fehler bit
 - `sw analyze` und `sw status` schlanker; `sw analyze` zeigt OneDrive-Ordner, ohne dort zu löschen
 - `sw clean` überarbeitet: `--system` räumt nur noch alte Windows-Fehlerberichte unter `ProgramData` (die Ziele unter `C:\Windows` hatten keine Wirkung), Exit-Code 1, wenn ein Abschnitt abbricht; Entwickler- und Programm-Caches überarbeitet: Werkzeug-Caches nur über den eigenen Befehl des Werkzeugs, temporäre Office- und Drive-Dateien nur, wenn alt und das Programm geschlossen ist, Spielaufnahmen nur aus den eigenen Ordnern der Aufnahmeprogramme
 - `sw purge` überarbeitet: in Git-Repositorys nur ignorierte Artefakte, nie verfolgte Inhalte; virtuelle Umgebungen, Artefakte ohne Git und kürzlich geänderte Projekte nur nach eigener Wahl; neu `--list` (JSON bei Umleitung); ohne Konsole nur Auflistung
+- Installation, `sw update` und `sw remove` überarbeitet: immer das neueste Release als ZIP mit Prüfsummenprüfung, ohne Git; nach einem fehlgeschlagenen oder unterbrochenen Update bleibt die bisherige Version; `sw remove --dry-run` zeigt, was wegfällt; ein Git-Klon wird nie gelöscht
 
 ## Als Nächstes
 
-- **Neues Release** mit fertigen `analyze`- und `status`-Programmen, damit beide wieder ohne Go laufen
+- **Erstes Release** für die neue Installation und `sw update`, mit fertigen `analyze`- und `status`-Programmen, damit beide wieder ohne Go laufen
 - **Bekannte Fehler beheben:** Release-Workflow, Pfade mit Sonderzeichen, kleinere
   Fehler aus der letzten Prüfung
 - **Kern überarbeiten:** Verlauf (`sw history`), Schutz- und Löschlogik, Protokoll und Befehlsaufruf neu aufbauen,
@@ -31,9 +32,8 @@ Geplante Entwicklung. Die Reihenfolge kann sich ändern. Wünsche und Fehler bit
 
 ## Danach
 
-- Befehle `clean`, `purge`, `optimize`, `uninstall` sowie Installation und Update im überarbeiteten Kern
+- Befehle `clean`, `purge`, `optimize` und `uninstall` im überarbeiteten Kern
 - Feinschliff für `sw features` und den `sw check`-Bericht, einheitliche Gesundheitsprüfung
-- Reste älterer Installationen beim Update sauber aufräumen
 - Alle Go- und PowerShell-Tests vollständig in der CI
 
 ## Später

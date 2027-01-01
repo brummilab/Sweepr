@@ -147,24 +147,29 @@
         <h2>Installation</h2>
         <div class="grid grid-3">
           <article class="card">
+            <h3>Eine Zeile in PowerShell</h3>
+            <p>Lädt das neueste Release, prüft es gegen dessen Prüfsummenliste und installiert es. Braucht weder Git noch
+              Go. In einer normalen PowerShell ausführen, nicht als Administrator.</p>
+            <div class="copy"><pre><code>irm https://raw.githubusercontent.com/brummilab/Sweepr/main/quick-install.ps1 | iex</code></pre><button type="button" data-copy>Kopieren</button></div>
+          </article>
+          <article class="card">
             <h3>Portable</h3>
             <p>Nichts installieren: das portable ZIP aus den
               <a href="https://github.com/brummilab/Sweepr/releases">Releases</a> entpacken, z. B. auf einen USB-Stick, und
               <code>sw.exe</code> starten. Alle Daten bleiben im Ordner.</p>
           </article>
           <article class="card">
-            <h3>Install-ZIP</h3>
-            <p>Release-ZIP entpacken und den Installer starten. Braucht weder Git noch Go.</p>
-            <div class="copy"><pre><code>powershell -ExecutionPolicy Bypass -File .\install.ps1 -AddToPath</code></pre><button type="button" data-copy>Kopieren</button></div>
-          </article>
-          <article class="card">
-            <h3>Quick-Install</h3>
-            <p>Installiert aus dem Quellcode und lässt sich mit <code>sw update</code> aktualisieren. Braucht Git.</p>
-            <div class="copy"><pre><code>iwr -useb https://raw.githubusercontent.com/brummilab/Sweepr/main/quick-install.ps1 | iex</code></pre><button type="button" data-copy>Kopieren</button></div>
+            <h3>Release-ZIP</h3>
+            <p>Das Release-ZIP in einen eigenen Ordner entpacken und den Installer starten.</p>
+            <div class="copy"><pre><code>powershell -ExecutionPolicy Bypass -File .\install.ps1</code></pre><button type="button" data-copy>Kopieren</button></div>
           </article>
         </div>
-        <p class="note">Releases sind nicht code-signiert; jedes Release enthält <code>SHA256SUMS.txt</code> zum Prüfen der
-          Downloads. Entfernen mit <code>sw remove</code>.</p>
+        <p class="note">Es gibt noch kein Release; bis zum ersten meldet die Zeile nur das.</p>
+        <p class="note">Aktualisieren mit <code>sw update</code>. <code>sw remove --dry-run</code> zeigt, was entfernt würde,
+          <code>sw remove</code> entfernt Sweepr; das Protokoll und Dateien, die nicht von Sweepr stammen, bleiben. Jedes
+          Release enthält <code>SHA256SUMS.txt</code>. Eine Prüfsumme ist keine Signatur; die Releases sind nicht
+          code-signiert. Vor dem ersten Release mit Git installiert?
+          <a href="https://github.com/brummilab/Sweepr/blob/main/README.de.md#aktualisieren-und-entfernen">Einmal neu installieren</a>.</p>
       </div>
     </section>
 
@@ -183,6 +188,7 @@
               <li><code>sw features</code> mit Wiederherstellung</li>
               <li><code>sw check</code> mit HTML-Bericht</li>
               <li>Schlankere Analyse und Monitor</li>
+              <li>Installation und Update aus geprüften Releases, ohne Git</li>
             </ul>
           </li>
           <li class="now">

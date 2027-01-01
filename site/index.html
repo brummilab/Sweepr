@@ -147,24 +147,28 @@
         <h2>Installation</h2>
         <div class="grid grid-3">
           <article class="card">
+            <h3>One line in PowerShell</h3>
+            <p>Downloads the latest release, checks it against its checksum list and installs it. Needs neither Git nor Go.
+              Run it in a normal PowerShell, not as administrator.</p>
+            <div class="copy"><pre><code>irm https://raw.githubusercontent.com/brummilab/Sweepr/main/quick-install.ps1 | iex</code></pre><button type="button" data-copy>Copy</button></div>
+          </article>
+          <article class="card">
             <h3>Portable</h3>
             <p>Install nothing: unzip the portable ZIP from the
               <a href="https://github.com/brummilab/Sweepr/releases">releases</a>, for example to a USB stick, and run
               <code>sw.exe</code>. All data stays in the folder.</p>
           </article>
           <article class="card">
-            <h3>Install ZIP</h3>
-            <p>Unzip the release ZIP and run the installer. Needs neither Git nor Go.</p>
-            <div class="copy"><pre><code>powershell -ExecutionPolicy Bypass -File .\install.ps1 -AddToPath</code></pre><button type="button" data-copy>Copy</button></div>
-          </article>
-          <article class="card">
-            <h3>Quick install</h3>
-            <p>Installs from source and updates with <code>sw update</code>. Needs Git.</p>
-            <div class="copy"><pre><code>iwr -useb https://raw.githubusercontent.com/brummilab/Sweepr/main/quick-install.ps1 | iex</code></pre><button type="button" data-copy>Copy</button></div>
+            <h3>Release ZIP</h3>
+            <p>Unzip the release ZIP into a folder of its own and run the installer.</p>
+            <div class="copy"><pre><code>powershell -ExecutionPolicy Bypass -File .\install.ps1</code></pre><button type="button" data-copy>Copy</button></div>
           </article>
         </div>
-        <p class="note">Releases are not code-signed; every release includes <code>SHA256SUMS.txt</code> to check the
-          downloads. Remove with <code>sw remove</code>.</p>
+        <p class="note">There is no release yet; until the first one the line only reports that.</p>
+        <p class="note">Update with <code>sw update</code>. <code>sw remove --dry-run</code> shows what would be removed,
+          <code>sw remove</code> removes Sweepr; the log and files that are not from Sweepr stay. Every release includes
+          <code>SHA256SUMS.txt</code>. A checksum is not a signature; releases are not code-signed. Installed with Git
+          before the first release? <a href="https://github.com/brummilab/Sweepr#update-and-remove">Reinstall once</a>.</p>
       </div>
     </section>
 
@@ -183,6 +187,7 @@
               <li><code>sw features</code> with restore</li>
               <li><code>sw check</code> with HTML report</li>
               <li>Leaner analysis and monitor</li>
+              <li>Installation and update from checked releases, without Git</li>
             </ul>
           </li>
           <li class="now">

@@ -25,75 +25,105 @@ Sweepr runs on Windows 10 and 11 with the built-in Windows PowerShell 5.1. Relea
 
 | File | Purpose |
 | --- | --- |
-| `sweepr-<version>-x64.zip` | Program files with `install.ps1`, `sw.exe` and the prebuilt TUI tools; regular installation |
-| `sweepr-<version>-x64-portable.zip` | The same plus the marker file `sweepr.portable`; runs without installation, see [Portable version](#portable-version) |
+| `sweepr-<version>-x64.zip` | Program files with `install.ps1` and the prebuilt TUI tools; regular installation. The `sw.exe` in it is for package managers and is not installed |
+| `sweepr-<version>-x64-portable.zip` | The same plus the marker file `sweepr.portable`; started with `sw.exe`, runs without installation, see [Portable version](#portable-version) |
 | `analyze-windows-x64.exe`, `status-windows-x64.exe` | The two TUI tools on their own; Sweepr downloads them when needed and checks them against `SHA256SUMS.txt` |
 | `SHA256SUMS.txt` | SHA-256 checksums of both ZIPs and both TUI tools |
 
-Three ways to get Sweepr:
+Ways to get Sweepr:
 
-1. **Portable ZIP**: install nothing, unzip the folder and run `sw.exe` ([details](#portable-version)).
-2. **Install ZIP**: unzip `sweepr-<version>-x64.zip` and run the installer in it. Needs neither Git nor Go, because the TUI tools are in the ZIP:
+### One line in PowerShell
 
-   ```powershell
-   powershell -ExecutionPolicy Bypass -File .\install.ps1 -AddToPath
-   ```
+```powershell
+irm https://raw.githubusercontent.com/brummilab/Sweepr/main/quick-install.ps1 | iex
+```
 
-   It installs to `%LOCALAPPDATA%\Programs\sweepr-cli`. A copy installed this way has no `.git`; `sw update` cannot update it and points to a reinstall (remove or rename the folder, then use Quick install or a new release ZIP with a different `-InstallDir`).
-3. **Quick install from source**: clones `main` to `%LOCALAPPDATA%\Programs\sweepr-cli` and runs the installer. Needs **Git**. For `analyze.exe` and `status.exe` the installer uses the verified release binary only when the cloned source matches the release tag; otherwise it builds them with **Go**. Without Go the tool stays unavailable for now (the installer warns).
+Downloads the ZIP of the latest release, checks it against `SHA256SUMS.txt` and runs its `install.ps1`. Needs neither Git nor Go. Run it in a normal PowerShell, not as administrator; Sweepr installs for the current user only. Running it again updates or repairs the installation.
 
-   ```powershell
-   iwr -useb https://raw.githubusercontent.com/brummilab/Sweepr/main/quick-install.ps1 | iex
-   ```
+With another program folder:
 
-   Or review the code first and install locally (keeps `.git`, so `sw update` works):
+```powershell
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/brummilab/Sweepr/main/quick-install.ps1))) -InstallDir D:\Tools\sweepr
+```
 
-   ```powershell
-   $installDir = "$env:LOCALAPPDATA\Programs\sweepr-cli"
-   git clone https://github.com/brummilab/Sweepr.git $installDir
-   powershell -ExecutionPolicy Bypass -File "$installDir\install.ps1" -InstallDir $installDir -AddToPath
-   ```
+There is no release yet. Until the first one is published, the line above only reports that and installs nothing; use a [Git clone](#git-clone) until then.
 
-With the install ZIP and Quick install, `sw` and `sweepr` go on the user PATH when the component `path` is selected (see [Installation with component selection](#installation-with-component-selection)). A Start menu entry is the component `shortcut`. Remove with `sw remove`.
+### Release ZIP
 
-Compare the checksum of a download:
+Unzip `sweepr-<version>-x64.zip` into a folder of its own, not into the program folder, and run the installer in it. Afterwards the unzipped folder is no longer needed.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\install.ps1
+```
+
+### Portable ZIP
+
+Install nothing: unzip the folder and run `sw.exe`, see [Portable version](#portable-version).
+
+### Git clone
+
+For development, or to read the code first. `install.ps1` sets the clone up where it is and copies nothing:
+
+```powershell
+git clone https://github.com/brummilab/Sweepr.git
+powershell -ExecutionPolicy Bypass -File .\Sweepr\install.ps1
+```
+
+For `analyze.exe` and `status.exe` the installer uses the release files only when the source in the clone matches the release; otherwise it builds them with **Go**. To update, run `git pull` and then `install.ps1` again; `sw update` changes nothing in a clone.
+
+### Checksum
 
 ```powershell
 Get-FileHash .\sweepr-<version>-x64.zip -Algorithm SHA256   # compare with SHA256SUMS.txt
 ```
 
+The checksum shows that a file is complete and is the one from the release. It is not a signature: it comes from the same place as the file, and releases are not code-signed.
+
 ## Installation with component selection
 
-`install.ps1` has four selectable components; the core (program files, `sw.cmd`, `sweepr.cmd`) is always installed:
+The program goes to `%LOCALAPPDATA%\Programs\sweepr-cli`, or to the folder given with `-InstallDir`. That folder must be empty or hold a Sweepr installation, be on a local drive, have a path of at most 100 characters, and must not be inside Windows, Program Files or a temp folder. Four components can be selected; the core (program files, `sw.cmd`, `sweepr.cmd`) is always installed:
 
-| Component | Effect |
-| --- | --- |
-| `path` | Add the install folder to the user PATH |
-| `shortcut` | Create the Start menu entry "Sweepr CLI" |
-| `analyze` | Provide `analyze.exe` during installation |
-| `status` | Provide `status.exe` during installation |
+| Component | Effect | Default |
+| --- | --- | --- |
+| `path` | Add the program folder to the user PATH | on |
+| `shortcut` | Create the Start menu entry "Sweepr CLI" | off |
+| `analyze` | Provide `analyze.exe` during installation | on |
+| `status` | Provide `status.exe` during installation | on |
 
-Selecting `analyze` and `status` matters for source installs: TUI tools that are not selected are not provided up front, but downloaded or built on the first `sw analyze` or `sw status`. The install ZIP and the portable ZIP already carry both tools in `bin\`; the installer copies them in any case.
+A TUI tool that is not selected is downloaded at the first `sw analyze` or `sw status`.
 
-The first matching rule decides the selection:
+For a new installation the first matching rule decides:
 
-1. `-Components path,shortcut,analyze,status` (comma-separated, case-insensitive): exactly these components.
-2. Environment variable `SWEEPR_COMPONENTS` (same format): exactly these components. With rules 1 and 2, `-AddToPath` and `-CreateShortcut` do not count.
-3. A real console (input and output not redirected) and no `-NoPrompt`: a menu. Up/Down moves, Space toggles, Enter installs, Esc or Q cancels (message "Installation cancelled", nothing is installed, exit code 3).
-4. Otherwise the default: `analyze` and `status`, plus `path` with `-AddToPath` and `shortcut` with `-CreateShortcut`.
+1. `-Components path,shortcut,analyze,status` (separated by commas or spaces): exactly these components.
+2. Environment variable `SWEEPR_COMPONENTS` (same format): exactly these components.
+3. A real console and no `-NoPrompt`: a menu with the default preselected. Up/Down moves, Space toggles, Enter installs, Esc or Q cancels (nothing is installed, exit code 3).
+4. Otherwise the default.
 
-The menu starts with the same default as rule 4 preselected. Because `quick-install.ps1` calls the installer with `-AddToPath`, `path`, `analyze` and `status` are preselected there. An unknown component name stops with exit code 2 before anything is copied.
+An unknown component name stops with exit code 2 before anything is changed.
 
 ```powershell
 # Without a menu: only PATH and the status tool
 powershell -ExecutionPolicy Bypass -File .\install.ps1 -Components path,status -NoPrompt
-
-# The same through the environment (for scripts)
-$env:SWEEPR_COMPONENTS = "path,status"
-powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
-The selection is not saved. `sw update` runs the installer with `-NoPrompt` (never a menu) and keeps the PATH entry when the folder is already on the user PATH. Cancelling the menu in `quick-install.ps1` reports "Installation cancelled" (exit code 1) and removes the folder cloned in this run; an existing folder is not deleted. An existing source install has, however, already been updated with `git fetch` and `git pull --ff-only` before the installer runs.
+When Sweepr is already installed there is no menu, and PATH entry, shortcut and tools stay as they are: a PATH entry you removed does not come back. Use `-Components` to add something later.
+
+## Update and remove
+
+**Update:** `sw update` installs the latest release. It checks the download against `SHA256SUMS.txt`, loads nothing when Sweepr is up to date and never installs an older version. When an update fails, the previous version stays; an interrupted update is undone at the next start of `sw`. Program files you changed yourself are kept in a folder `kept-<date>` in the program folder. The portable version, a Git clone and packages from winget or Scoop are not changed; `sw update` names the right way for them.
+
+**Remove:** `sw remove --dry-run` lists everything that would go and everything that stays, and changes nothing. `sw remove` asks `(y/N)` for the program first and then for the settings; it needs an interactive console. These stay:
+
+- files in the program folder that are not from Sweepr or that you changed, and the `kept-<date>` folders
+- the log `operations.log` and `features-removed.json`, which `sw features --restore` needs; the other settings unless you agree to remove them
+- the folder of `SWEEPR_DATA_DIR`
+- the folder of a Git clone; there `sw remove` only takes away the PATH entry, the shortcut, the cache and, after asking, the settings
+
+An installation and a Git clone of the same user share settings and cache.
+
+Installation, `sw update` and `sw remove` refuse to run as administrator. The only exception is a PC without a normal session, with UAC switched off or the built-in administrator account.
+
+**Reinstall once:** installations made with Git before the first release cannot be updated with `sw update`. Rename the old folder (`%LOCALAPPDATA%\Programs\sweepr-cli`), for example to `sweepr-cli-old`, run the line from [One line in PowerShell](#one-line-in-powershell), and copy files of your own back if there are any. Then delete the old folder. Settings and log are in the profile and stay.
 
 ## Portable version
 
@@ -133,7 +163,7 @@ sw status                    # Live system monitor
 sw purge                     # Remove project build artifacts
 sw features                  # Remove preinstalled apps / Windows features
 
-sw update                    # Update a source install (git pull from main)
+sw update                    # Update to the latest release (portable, clone: names the way)
 sw remove                    # Remove Sweepr from the PC (portable: deletes nothing)
 sw --help                    # Help
 sw --version                 # Version
@@ -147,6 +177,7 @@ sw uninstall --dry-run
 sw optimize --dry-run
 sw purge --dry-run
 sw features --dry-run        # Shows the exact commands, changes nothing
+sw remove --dry-run          # Lists what would go and what stays
 sw features --list           # List only (JSON when redirected)
 sw features --restore        # Restore what was removed earlier (preview only with --dry-run)
 sw history                   # What was removed, and when?
@@ -190,7 +221,7 @@ Sweepr can delete files, so paths are validated and system and profile folders a
 - Store apps are removed together with their data. In a PowerShell elevated to administrator through UAC, desktop apps installed only for your user account are shown but cannot be selected
 - `clean` and `purge` delete permanently; files deleted in `sw analyze` go to the Recycle Bin
 - `sw analyze` shows OneDrive and other cloud folders but never deletes in them; files that are only online count as 0 bytes on the disk and appear as "online". Links, protected folders and Sweepr's data folders cannot be deleted there either. `sw analyze` does not read the whitelist yet
-- Run as a normal user; system steps run only in an administrator PowerShell
+- Run as a normal user; system steps run only in an administrator PowerShell. Installation, `sw update` and `sw remove` refuse to run as administrator
 - Protect paths with `sw clean --whitelist`. Entries may be in quotes (like "Copy as path"), contain `/` instead of `\` and use `%VAR%` and `~` (profile folder). Entries with `*` or `?` also protect all subfolders. The file is written as UTF-8 (with BOM); non-ASCII characters work. The same spellings apply to `purge_paths.txt`.
 - Activity is logged in `%USERPROFILE%\.config\sweepr\operations.log` (portable: `data\config\operations.log`; `sw history`; turn off with `SWEEPR_NO_OPLOG=1`)
 - `C:\Windows`, `C:\Program Files`, Windows Defender folders and the profile root are never touched
@@ -205,7 +236,7 @@ Please report security issues privately through [GitHub Security Advisories](htt
 | Programs (incl. TUI tools in `bin\`) | `%LOCALAPPDATA%\Programs\sweepr-cli` | the unzipped folder | as installed |
 | Configuration and log | `%USERPROFILE%\.config\sweepr` | `<program folder>\data\config` | `<folder>\config` |
 | Cache | `%USERPROFILE%\.cache\sweepr` | `<program folder>\data\cache` | `<folder>\cache` |
-| Update source | `brummilab/Sweepr`, branch `main` (source install) | new ZIP from the releases | as installed |
+| Update source | latest release of `brummilab/Sweepr` (Git clone: `git pull`) | new ZIP from the releases | as installed |
 
 - **Configuration and log** hold the whitelist (`whitelist.txt`), `operations.log`, the search folders of `sw purge` (`purge_paths.txt`), the list of the last `sw clean` (`clean-list.txt`), the debug log (`--debug`) and the settings of `sw status`.
 - **Cache** holds the measured app sizes of `sw uninstall` and the update check data. The TUI tools `analyze.exe` and `status.exe` are not here but in the program folder under `bin\`.
