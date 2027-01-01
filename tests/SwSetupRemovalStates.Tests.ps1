@@ -69,7 +69,10 @@ BeforeAll {
     }
     function Read-Host {
         param($Prompt)
-        $script:Asked.Add([pscustomobject]@{ Prompt = [string]$Prompt; Output = (Get-Output); Snapshot = (Get-Snapshot) })
+        # A test can take the right to list a folder: there is no snapshot then.
+        $snapshot = $null
+        try { $snapshot = Get-Snapshot } catch { $null = $_ }
+        $script:Asked.Add([pscustomobject]@{ Prompt = [string]$Prompt; Output = (Get-Output); Snapshot = $snapshot })
         # What another program does while the question is open.
         if ($null -ne $script:OnAsk) { & $script:OnAsk }
         if ($script:Answers.Count -eq 0) { return '' }
