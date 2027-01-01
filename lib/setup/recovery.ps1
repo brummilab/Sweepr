@@ -703,17 +703,18 @@ function Undo-SwSetupSwap {
             }
         }
 
-        # Of what came out of the program folder, only unchanged files of the new version are deleted.
+        # Of what came out of the program folder, only unchanged files of the new version and files that are
+        # from Sweepr by their name are deleted, and never a link.
         if (Test-SwSetupRealFolder -Path $back) {
             $list = Read-SwSetupNewList -Work $work
-            # The list goes last, because an interrupted run needs it again.
-            $names = @(Get-SwSetupLeaf -Path $back -Prefix '' | Sort-Object { [string]::Equals($_, 'sweepr-files.txt', [System.StringComparison]::Ordinal) })
+            # The list goes last, although it is one of those names: an interrupted run needs it again.
+            $names = @(Get-SwSetupLeaf -Path $back -Prefix '' | Sort-Object { [string]::Equals($_, 'sweepr-files.txt', [System.StringComparison]::OrdinalIgnoreCase) })
             foreach ($name in $names) {
                 $entry = [System.IO.Path]::Combine($back, $name)
                 $own = $false
-                if ($null -ne $list -and ([System.IO.File]::GetAttributes($entry) -band [System.IO.FileAttributes]::ReparsePoint) -eq 0) {
-                    if ([string]::Equals($name, 'sweepr-files.txt', [System.StringComparison]::Ordinal)) { $own = $true }
-                    elseif ($list.Contains($name)) { $own = (Get-SwSetupHash -Path $entry) -ceq $list[$name] }
+                if (([System.IO.File]::GetAttributes($entry) -band [System.IO.FileAttributes]::ReparsePoint) -eq 0) {
+                    $own = Test-SwSetupOwnName -Name $name
+                    if (-not $own -and $null -ne $list -and $list.Contains($name)) { $own = (Get-SwSetupHash -Path $entry) -ceq $list[$name] }
                 }
                 if ($own) { Remove-SwSetupEntry -Path $entry }
                 else { Move-SwSetupToKept -Root $Root -Source $entry -Relative $name -Kept $kept -Seconds (Get-SwSetupStepSeconds -Watch $watch) }
