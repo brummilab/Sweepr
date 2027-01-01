@@ -100,6 +100,7 @@ BeforeAll {
     $script:Sid = 'S-1-5-21-1111111111-2222222222-3333333333-1001'
     $script:ProfileKey = 'LocalMachine|SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\' + $script:Sid
     $script:ShellKey = 'CurrentUser|Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders'
+    $script:WindowsKey = 'LocalMachine|SOFTWARE\Microsoft\Windows\CurrentVersion'
 
     function script:ConvertTo-Plain($Path) {
         if ($null -eq $Path) { return $null }
@@ -164,6 +165,10 @@ Describe 'Setup folder: known folders' {
             'Programs'      = '%USERPROFILE%\AppData\Roaming\Microsoft\Windows\Start Menu\Programs'
             'Desktop'       = '%USERPROFILE%\Desktop'
             'Personal'      = '%USERPROFILE%\Documents'
+        }
+        $script:Reg[$script:WindowsKey] = @{
+            ProgramFilesDir         = @{ Kind = 'String'; Data = 'C:\Program Files' }
+            'ProgramFilesDir (x86)' = @{ Kind = 'String'; Data = 'C:\Program Files (x86)' }
         }
         Mock Read-SwRegistryKey { Read-Fake -Hive $Hive -Path $Path }
         Mock Get-SwSetupUserSid { $script:Sid }
@@ -251,20 +256,77 @@ Describe 'Setup folder: known folders' {
         ConvertTo-Plain (Get-SwSetupKnownFolder -Name Windows) | Should -BeExactly 'C:/Windows'
     }
 
-    It 'LA-1 takes <Name> from the machine variable <Variable>' -ForEach @(
-        @{ Name = 'ProgramFiles'; Variable = 'ProgramFiles' }
-        @{ Name = 'ProgramFilesX86'; Variable = 'ProgramFiles(x86)' }
-        @{ Name = 'ProgramData'; Variable = 'ProgramData' }
+    It 'LA-1 takes <Name> from the value <Value> of the registry, not from the variables of a 32 bit process' -ForEach @(
+        @{ Name = 'ProgramFiles'; Value = 'ProgramFilesDir'; Want = 'C:/Program Files' }
+        @{ Name = 'ProgramFilesX86'; Value = 'ProgramFilesDir (x86)'; Want = 'C:/Program Files (x86)' }
     ) {
-        Mock Get-SwUninstallMachineVariable { 'C:\Machine\' + $Name }
-        ConvertTo-Plain (Get-SwSetupKnownFolder -Name $Name) | Should -BeExactly ('C:/Machine/' + $Variable)
+        # A 32 bit process sees the x86 folder in both variables.
+        Mock Get-SwUninstallMachineVariable { 'C:\Program Files (x86)' }
+        ConvertTo-Plain (Get-SwSetupKnownFolder -Name $Name) | Should -BeExactly $Want
+        $script:Reg[$script:WindowsKey][$Value] = @{ Kind = 'String'; Data = 'E:\Moved' }
+        ConvertTo-Plain (Get-SwSetupKnownFolder -Name $Name) | Should -BeExactly 'E:/Moved'
     }
 
-    It 'LA-1 gives nothing for a program folder that Windows does not name' {
+    It 'LA-1 gives nothing for <Name> while the registry has no value <Value>' -ForEach @(
+        @{ Name = 'ProgramFiles'; Value = 'ProgramFilesDir' }
+        @{ Name = 'ProgramFilesX86'; Value = 'ProgramFilesDir (x86)' }
+    ) {
+        Mock Get-SwUninstallMachineVariable { 'C:\Machine' }
+        $script:Reg[$script:WindowsKey].Remove($Value)
+        Get-SwSetupKnownFolder -Name $Name | Should -BeNullOrEmpty
+    }
+
+    It 'LA-1 gives nothing for a program folder while its registry key cannot be read' {
+        Mock Get-SwUninstallMachineVariable { 'C:\Machine' }
+        $script:Reg[$script:WindowsKey] = 'access denied'
+        Get-SwSetupKnownFolder -Name ProgramFiles | Should -BeNullOrEmpty
+        Get-SwSetupKnownFolder -Name ProgramFilesX86 | Should -BeNullOrEmpty
+    }
+
+    It 'LA-1 gives nothing for a program folder that is <Label>' -ForEach $script:Unusable {
+        Mock Get-SwUninstallMachineVariable { 'C:\Machine' }
+        $script:Reg[$script:WindowsKey]['ProgramFilesDir'] = @{ Kind = $Kind; Data = $Data }
+        Get-SwSetupKnownFolder -Name ProgramFiles | Should -BeNullOrEmpty
+    }
+
+    It 'LA-1 takes ProgramData from the machine variable' {
+        Mock Get-SwUninstallMachineVariable { 'C:\Machine\' + $Name }
+        ConvertTo-Plain (Get-SwSetupKnownFolder -Name ProgramData) | Should -BeExactly 'C:/Machine/ProgramData'
+    }
+
+    It 'LA-1 gives nothing for ProgramData while Windows does not name it' {
         Mock Get-SwUninstallMachineVariable { $null }
-        foreach ($name in 'ProgramFiles', 'ProgramFilesX86', 'ProgramData') {
-            Get-SwSetupKnownFolder -Name $name | Should -BeNullOrEmpty
+        Get-SwSetupKnownFolder -Name ProgramData | Should -BeNullOrEmpty
+    }
+
+    It 'LA-9 does not take a registry value whose name only looks like <Value> under <Culture>' -ForEach @(
+        @{ Value = 'Desktop'; Name = 'Desktop'; Culture = 'en-US' }
+        @{ Value = 'Desktop'; Name = 'Desktop'; Culture = 'tr-TR' }
+    ) {
+        # A soft hyphen is invisible and is skipped by comparisons that follow a culture.
+        $data = $script:Reg[$script:ShellKey][$Value]
+        $script:Reg[$script:ShellKey].Remove($Value)
+        $script:Reg[$script:ShellKey][$Value.Insert(2, [string][char]0x00AD)] = $data
+        $saved = [System.Threading.Thread]::CurrentThread.CurrentCulture
+        try {
+            [System.Threading.Thread]::CurrentThread.CurrentCulture = [System.Globalization.CultureInfo]::new($Culture)
+            Get-SwSetupKnownFolder -Name $Name | Should -BeNullOrEmpty
         }
+        finally { [System.Threading.Thread]::CurrentThread.CurrentCulture = $saved }
+    }
+
+    It 'LA-1 does not ask for the final spelling of a folder on a server' {
+        Mock Get-SwUninstallMachineVariable { @{ SystemDrive = 'C:'; SystemRoot = 'C:\Windows'; ProgramFiles = 'C:\Program Files'; ProgramData = 'C:\ProgramData' }[[string]$Name] }
+        # The folders of the fake user exist nowhere; whether they are links is not the question here.
+        Mock Test-SwSetupUnlinked { $true }
+        $script:Resolved = [System.Collections.Generic.List[string]]::new()
+        Mock Resolve-SwSafePath { $script:Resolved.Add([string]$Path); $Path }
+        $script:Reg[$script:ShellKey]['Personal'] = '\\server\share\Anna'
+        $work = Join-Path $TestDrive ([guid]::NewGuid().ToString('N').Substring(0, 8))
+        $null = [System.IO.Directory]::CreateDirectory($work)
+        $result = Resolve-SwSetupTarget -Path (Join-Path $work 'sweepr') -ForRemoval
+        $result.Problem | Should -BeNullOrEmpty
+        @($script:Resolved | Where-Object { $_.StartsWith('\\') }).Count | Should -Be 0
     }
 }
 
@@ -276,6 +338,31 @@ Describe 'Setup folder: on Windows' {
 
     It 'LA-1 gives the user identifier of the process token' -Skip:(-not $script:OnWindows) {
         Get-SwSetupUserSid | Should -BeExactly ([System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value)
+    }
+
+    It 'LA-1 names the 64 bit program folders also from a 32 bit PowerShell' -Skip:(-not ($script:OnWindows -and [System.Environment]::Is64BitOperatingSystem)) {
+        $exe = [System.IO.Path]::Combine($env:SystemRoot, 'SysWOW64\WindowsPowerShell\v1.0\powershell.exe')
+        $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, [Microsoft.Win32.RegistryView]::Registry64)
+        try {
+            $key = $base.OpenSubKey('SOFTWARE\Microsoft\Windows\CurrentVersion')
+            $expected = @(('ProgramFiles=' + $key.GetValue('ProgramFilesDir')), ('ProgramFilesX86=' + $key.GetValue('ProgramFilesDir (x86)')))
+            $key.Dispose()
+        }
+        finally { $base.Dispose() }
+        $code = @"
+`$ProgressPreference = 'SilentlyContinue'
+. '$($script:Module.Replace("'", "''"))'
+foreach (`$name in 'ProgramFiles', 'ProgramFilesX86') { `$name + '=' + (Get-SwSetupKnownFolder -Name `$name) }
+"@
+        $encoded = [System.Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($code))
+        $saved = $env:PSModulePath
+        try {
+            # The 32 bit host must not load the modules of the host that runs the tests.
+            $env:PSModulePath = $null
+            $output = @(& $exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $encoded)
+        }
+        finally { $env:PSModulePath = $saved }
+        $output | Should -Be $expected
     }
 
     It 'LA-1 names the same folders in a process whose folder variables were changed' -Skip:(-not $script:OnWindows) {
