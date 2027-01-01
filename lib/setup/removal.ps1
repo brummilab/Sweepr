@@ -125,7 +125,11 @@ function Get-SwSetupRemovalPlan {
     }
     try {
         $shortcut = Get-SwSetupShortcut
-        if (Test-SwSetupOwnShortcut -Shortcut $shortcut -Folder $Root) { $plan.Shortcut = $shortcut.Path }
+        if (Test-SwSetupOwnShortcut -Shortcut $shortcut -Folder $Root) {
+            # Nothing is deleted through a link.
+            if (Test-SwSetupUnlinked -Path $shortcut.Path) { $plan.Shortcut = $shortcut.Path }
+            else { $plan.KeptIntegration += New-SwSetupKept -Path $shortcut.Path -Reason 'linked folder' }
+        }
     }
     catch {
         Write-SwDebug ('the shortcut cannot be read: ' + $_.Exception.Message)
@@ -431,13 +435,16 @@ function Invoke-SwSetupRemoval {
                 }
             }
 
-            # What cannot be read stays as it is; only a change that fails ends the run.
+            # What cannot be read or lies behind a link stays as it is; only a change that fails ends the run.
             $path = Get-SwSetupShortcutPath
-            $readable = $true
-            try { $null = Get-SwSetupShortcut }
-            catch { $readable = $false }
-            if (-not $readable) { $kept.Add((New-SwSetupKept -Path $path -Reason 'cannot be read')) }
-            else {
+            $linked = $path -and -not (Test-SwSetupUnlinked -Path $path)
+            $problem = $null
+            try {
+                if ((Test-SwSetupOwnShortcut -Shortcut (Get-SwSetupShortcut) -Folder $root) -and $linked) { $problem = 'linked folder' }
+            }
+            catch { $problem = 'cannot be read' }
+            if ($problem) { $kept.Add((New-SwSetupKept -Path $path -Reason $problem)) }
+            elseif (-not $linked) {
                 $state = Remove-SwSetupShortcut -Folder $root
                 if ($state -eq 'Failed') { throw 'it cannot be removed' }
                 if ($state -eq 'Removed') { $result.Changed = $true }
