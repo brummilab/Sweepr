@@ -46,6 +46,13 @@ BeforeDiscovery {
         @{ Label = 'a registry write outside the PATH function'; Extra = "function X { `$key.SetValue('x', 1) }" }
         @{ Label = 'a registry deletion'; Extra = "function Set-SwSetupUserPath { `$key.DeleteValue('Path') }" }
         @{ Label = 'a folder creation in a reading function'; Extra = "function Get-SwSetupContent { `$folder.Create() }" }
+        @{ Label = 'StartsWith without an ordinal comparison'; Extra = 'function X { $name.StartsWith(''"'') }' }
+        @{ Label = 'EndsWith without an ordinal comparison'; Extra = 'function X { $value.EndsWith('';'') }' }
+        @{ Label = 'IndexOf of a text without an ordinal comparison'; Extra = "function X { `$text.IndexOf('\app\') }" }
+        @{ Label = 'EndsWith with a comparison that follows the culture'; Extra = "function X { `$name.EndsWith('.exe', [System.StringComparison]::CurrentCultureIgnoreCase) }" }
+        @{ Label = 'a file name compared with -eq'; Extra = "function X { `$name -eq 'sweepr-files.txt' }" }
+        @{ Label = 'a file name looked up with -contains'; Extra = "function X { `$names -contains '.git' }" }
+        @{ Label = 'a file name compared with -cne'; Extra = "function X { `$name -cne '.sweepr-update' }" }
         @{ Label = 'another Windows function'; Extra = "Add-Type -MemberDefinition '[DllImport(`"kernel32.dll`")] public static extern bool DeleteFileW(string name);' -Name X -Namespace Y" }
     )
 }
@@ -145,6 +152,13 @@ BeforeAll {
             if ($member.Expression -is [System.Management.Automation.Language.TypeExpressionAst]) { $type = [string]$member.Expression.TypeName.FullName }
             $arguments = @($member.Arguments | Where-Object { $null -ne $_ } | ForEach-Object { $_.Extent.Text })
 
+            # These follow the culture unless the call says otherwise; a single character is compared ordinally.
+            if ($method -match '^(StartsWith|EndsWith|IndexOf|LastIndexOf|CompareTo)$' -and ($type -eq '' -or $type -match '^(System\.)?String$')) {
+                $ordinal = @($arguments | Where-Object { $_ -match 'StringComparison\]::Ordinal' }).Count -gt 0
+                $character = $method -match 'IndexOf$' -and $arguments.Count -gt 0 -and $arguments[0] -match '^\[char\]'
+                if (-not $ordinal -and -not $character) { $found.Add("line ${line}: $method follows the culture without an ordinal comparison") }
+            }
+
             if ($method -match '^Delete') {
                 if ($method -ne 'Delete' -or $where -ne 'Remove-SwSetupEntry' -or $arguments -contains '$true') { $found.Add("line ${line}: $method outside the function that removes one entry, or recursive") }
                 continue
@@ -207,6 +221,21 @@ BeforeAll {
         foreach ($text in (Find-Nodes $ast ([System.Management.Automation.Language.StringConstantExpressionAst]))) {
             if ([string]$text.Value -match '^(Env:|~([\\/]|$))') { $found.Add("line $($text.Extent.StartLineNumber): the text $($text.Value)") }
         }
+        # The comparison operators skip invisible characters, so they must not decide about a file name.
+        foreach ($binary in (Find-Nodes $ast ([System.Management.Automation.Language.BinaryExpressionAst]))) {
+            if ([string]$binary.Operator -notmatch '^[IC](eq|ne|contains|notcontains|in|notin)$') { continue }
+            # Only a literal that is an operand itself, alone or in a list; a type name in an inner expression is none.
+            $literals = @(foreach ($side in $binary.Left, $binary.Right) {
+                    if ($side -is [System.Management.Automation.Language.StringConstantExpressionAst]) { $side }
+                    elseif ($side -is [System.Management.Automation.Language.ArrayLiteralAst] -or $side -is [System.Management.Automation.Language.ArrayExpressionAst]) {
+                        Find-Nodes $side ([System.Management.Automation.Language.StringConstantExpressionAst])
+                    }
+                })
+            if (@($literals | Where-Object { ([string]$_.Value).Contains('.') }).Count -gt 0) {
+                $found.Add("line $($binary.Extent.StartLineNumber): a file name compared by culture")
+            }
+        }
+
         foreach ($assignment in (Find-Nodes $ast ([System.Management.Automation.Language.AssignmentStatementAst]))) {
             if ($assignment.Left.Extent.Text -match '^\$\{?env:') { $found.Add("line $($assignment.Extent.StartLineNumber): an assignment to an environment variable") }
         }
@@ -242,6 +271,27 @@ Describe 'Setup modules: syntax tree' {
             $copy = Join-Path $TestDrive ([guid]::NewGuid().ToString('N') + '.ps1')
             [System.IO.File]::WriteAllText($copy, [System.IO.File]::ReadAllText($path) + "`r`n" + $Extra + "`r`n")
             @(Get-Violations $copy $file).Count | Should -BeGreaterThan @(Get-Violations $path $file).Count -Because "in $file"
+        }
+    }
+
+    It 'LA-9 accepts ordinal comparisons added to a copy of each module' {
+        $extra = @'
+function Get-SwSetupContent {
+    $name.StartsWith('a', [System.StringComparison]::Ordinal)
+    $name.EndsWith('.exe', [System.StringComparison]::OrdinalIgnoreCase)
+    $name.IndexOf([char]';')
+    [System.Array]::IndexOf($names, $name)
+    [string]::Equals($name, '.git', [System.StringComparison]::OrdinalIgnoreCase)
+    $kind -eq 'Missing'
+    $null -eq ('Example.Type' -as [type])
+}
+'@
+        foreach ($file in 'recovery.ps1', 'folder.ps1', 'integration.ps1') {
+            $path = [System.IO.Path]::Combine($script:SetupFolder, $file)
+            [System.IO.File]::Exists($path) | Should -BeTrue
+            $copy = Join-Path $TestDrive ([guid]::NewGuid().ToString('N') + '.ps1')
+            [System.IO.File]::WriteAllText($copy, [System.IO.File]::ReadAllText($path) + "`r`n" + $extra + "`r`n")
+            @(Get-Violations $copy $file).Count | Should -Be @(Get-Violations $path $file).Count -Because "in $file"
         }
     }
 
