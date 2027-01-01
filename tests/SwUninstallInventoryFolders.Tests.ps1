@@ -310,6 +310,27 @@ Describe 'Uninstall inventory: claims on folders (UB-20)' {
         }
     }
 
+    Context 'variables of machine entries (UB-1a)' {
+        BeforeEach {
+            $script:SavedWindir = $env:windir
+            $env:windir = 'D:\FromProcess'
+            Mock Get-SwUninstallMachineVariable { if ($Name -eq 'windir') { 'D:\FromMachine' } }
+        }
+        AfterEach {
+            if ($null -eq $script:SavedWindir) { [System.Environment]::SetEnvironmentVariable('windir', [NullString]::Value) }
+            else { $env:windir = $script:SavedWindir }
+        }
+
+        It 'UB-20 UB-1a claims the process and the machine reading of <_> of a machine entry' -ForEach @('UninstallString', 'QuietUninstallString', 'DisplayIcon') {
+            Add-Entry 'App' @{ DisplayName = 'App'; $_ = '%windir%\Tool\u.exe' }
+            $entry = @(Get-Entry (Get-SwUninstallOwnership) ($script:KeyRoot + '\App'))[0]
+            @($entry.Folders) | Should -Contain 'D:\FromProcess\Tool'
+            @($entry.Folders) | Should -Contain 'D:\FromMachine\Tool'
+            @($entry.Texts) | Should -Contain 'D:\FromProcess\Tool\u.exe'
+            @($entry.Texts) | Should -Contain 'D:\FromMachine\Tool\u.exe'
+        }
+    }
+
     Context 'typed and final spelling' {
         BeforeEach {
             # Blocked is judged elsewhere; the folders lie in TestDrive, which is in the user profile on Windows.

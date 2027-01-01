@@ -214,6 +214,46 @@ Describe 'Uninstall inventory: session' {
             }
         }
 
+        Context 'variables in the icon of an entry (UB-1a)' {
+            BeforeEach {
+                $script:SavedWindir = $env:windir
+                $script:SavedLocal = $env:LOCALAPPDATA
+                $script:Machine = @{ windir = (Join-Path (New-Work) 'machine') }
+                Mock Get-SwUninstallMachineVariable { $script:Machine[$Name] }
+                $script:HostPaths = @((Join-Path $script:Shell 'pwsh.exe'))
+                $script:IconTail = [System.IO.Path]::DirectorySeparatorChar + 'shell.exe,0'
+            }
+            AfterEach {
+                $env:windir = $script:SavedWindir
+                $env:LOCALAPPDATA = $script:SavedLocal
+            }
+
+            It 'UB-1a UA-21 offers a machine entry whose icon reaches the host folder only over %<_>%' -ForEach @('LOCALAPPDATA', 'windir') {
+                [System.Environment]::SetEnvironmentVariable($_, $script:Shell)
+                Add-App 'Shell' @{ DisplayIcon = '%' + $_ + '%' + $script:IconTail }
+                $inventory = Get-Inventory
+                Get-Names $inventory | Should -Be @('Shell')
+                $inventory.ProtectedCount | Should -Be 0
+            }
+
+            It 'UB-1a UA-21 does not offer a machine entry whose icon reaches the host folder over a machine value' {
+                $env:windir = Join-Path $TestDrive 'elsewhere'
+                $script:Machine['windir'] = $script:Shell
+                Add-App 'Shell' @{ DisplayIcon = '%windir%' + $script:IconTail }
+                $inventory = Get-Inventory
+                @($inventory.Programs).Count | Should -Be 0
+                $inventory.ProtectedCount | Should -Be 1
+            }
+
+            It 'UB-1a UA-21 does not offer a user entry whose icon reaches the host folder over a user variable' {
+                $env:LOCALAPPDATA = $script:Shell
+                Add-App 'Shell' @{ DisplayIcon = '%LOCALAPPDATA%' + $script:IconTail } -Hive 'CurrentUser'
+                $inventory = Get-Inventory
+                @($inventory.Programs).Count | Should -Be 0
+                $inventory.ProtectedCount | Should -Be 1
+            }
+        }
+
         It 'UA-21 compares whole path segments' {
             $script:HostPaths = @((Join-Path ($script:Shell + '2') 'pwsh.exe'))
             Add-App 'Shell' @{ InstallLocation = $script:Shell }
@@ -354,6 +394,41 @@ Describe 'Uninstall inventory: session' {
             It 'UB-1a UA-23 does not expand a user variable in a command of a machine entry' {
                 $env:LOCALAPPDATA = $script:Folder
                 Get-Owns @{ UninstallString = '"%LOCALAPPDATA%' + $script:Tail + '"' } | Should -BeFalse
+            }
+
+            It 'UB-1a UA-23 takes no proof from a DisplayIcon of a machine entry with %<_>%' -ForEach @('LOCALAPPDATA', 'windir') {
+                # The user can set both: the icon would then name any folder.
+                [System.Environment]::SetEnvironmentVariable($_, $script:Folder)
+                $script:Machine['windir'] = Join-Path $script:Base 'machine'
+                Get-Owns @{ DisplayIcon = '%' + $_ + '%' + $script:Tail + ',0' } | Should -BeFalse
+            }
+
+            It 'UB-1a UA-23 takes the proof from a DisplayIcon of a machine entry with a machine value, <Label>' -ForEach @(
+                @{ Label = 'bare with an index'; Format = '{0},0' }
+                @{ Label = 'quoted with an index'; Format = '"{0}",0' }
+            ) {
+                $env:windir = Join-Path $script:Base 'elsewhere'
+                $script:Machine['windir'] = $script:Folder
+                Get-Owns @{ DisplayIcon = $Format -f ('%windir%' + $script:Tail) } | Should -BeTrue
+            }
+
+            It 'UB-1a UA-23 expands %ProgramFiles% in a DisplayIcon of a machine entry from the machine value' {
+                $saved = $env:ProgramFiles
+                try {
+                    $env:ProgramFiles = Join-Path $script:Base 'elsewhere'
+                    $script:Machine['ProgramFiles'] = $script:Folder
+                    Get-Owns @{ DisplayIcon = '%ProgramFiles%' + $script:Tail } | Should -BeTrue
+                }
+                finally {
+                    if ($null -eq $saved) { $saved = [NullString]::Value }
+                    [System.Environment]::SetEnvironmentVariable('ProgramFiles', $saved)
+                }
+            }
+
+            It 'UB-1a UA-23 expands a user variable in a DisplayIcon of a user entry' {
+                $env:LOCALAPPDATA = $script:Folder
+                Add-App 'App' @{ InstallLocation = $script:Folder; DisplayIcon = '%LOCALAPPDATA%' + $script:Tail + ',0' } -Hive 'CurrentUser'
+                @((Get-Inventory).Programs)[0].OwnsFolder | Should -BeTrue
             }
 
             It 'UB-1a UA-23 expands a user variable in a command of a user entry' {

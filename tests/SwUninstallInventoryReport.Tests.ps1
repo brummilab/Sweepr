@@ -560,6 +560,23 @@ Describe 'Uninstall inventory: folder report with the real claims' {
         Assert-Check (Get-Report @(New-Outcome (New-Program -Location $script:Folder))) 'ownership could not be verified'
     }
 
+    It 'UB-20 UB-1a is CheckYourself when only the <_> reading of another machine entry names the folder' -ForEach @('process', 'machine') {
+        $saved = $env:windir
+        try {
+            $elsewhere = Join-Path (New-Work) 'elsewhere'
+            $env:windir = $elsewhere
+            $script:MachineWindir = $script:Folder
+            if ($_ -eq 'process') { $env:windir = $script:Folder; $script:MachineWindir = $elsewhere }
+            Mock Get-SwUninstallMachineVariable { if ($Name -eq 'windir') { $script:MachineWindir } }
+            $script:OtherValues = @{ DisplayName = 'Contoso Other'; UninstallString = '%windir%' + [System.IO.Path]::DirectorySeparatorChar + 'other.exe' }
+            Assert-Check (Get-Report @(New-Outcome (New-Program -Location $script:Folder))) 'claimed by another entry'
+        }
+        finally {
+            if ($null -eq $saved) { $saved = [NullString]::Value }
+            [System.Environment]::SetEnvironmentVariable('windir', $saved)
+        }
+    }
+
     It 'UB-21 (7) is CheckYourself for the folder another entry loads a library from' {
         $script:OtherValues = @{ DisplayName = 'Contoso Host'; UninstallString = 'rundll32 ' + (Join-Path $script:Folder 'un.dll') + ',Del' }
         Assert-Check (Get-Report @(New-Outcome (New-Program -Location $script:Folder))) 'claimed by another entry'
