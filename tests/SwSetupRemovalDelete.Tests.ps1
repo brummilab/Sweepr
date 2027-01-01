@@ -72,6 +72,8 @@ BeforeAll {
     function Read-Host {
         param($Prompt)
         $script:Asked.Add([pscustomobject]@{ Prompt = [string]$Prompt; Output = (Get-Output); Snapshot = (Get-Snapshot) })
+        # What another program does while the question is open.
+        if ($null -ne $script:OnAsk) { & $script:OnAsk }
         if ($script:Answers.Count -eq 0) { return '' }
         return $script:Answers.Dequeue()
     }
@@ -104,7 +106,13 @@ BeforeAll {
         if (-not [System.IO.File]::Exists($Path) -and -not [System.IO.Directory]::Exists($Path)) { & $script:RealRemove -Path $Path; return }
         Step-Change ([string]$Path)
         if ((Test-HeldPath $Path) -or $script:Refused -contains $Path) { throw (New-Object System.IO.IOException("in use: $Path")) }
+        # A virus scanner: $script:Brief names entries that are held for half a second from the first attempt.
+        if ($script:Brief.ContainsKey([string]$Path)) {
+            if ($null -eq $script:Brief[[string]$Path]) { $script:Brief[[string]$Path] = [System.Diagnostics.Stopwatch]::StartNew() }
+            if ($script:Brief[[string]$Path].Elapsed.TotalSeconds -lt 0.5) { throw (New-Object System.IO.IOException("in use: $Path")) }
+        }
         & $script:RealRemove -Path $Path
+        if ($null -ne $script:After) { & $script:After ([string]$Path) }
     }
     function Get-SwSetupHash {
         param($Path)
@@ -218,6 +226,9 @@ BeforeAll {
         $script:DieAt = [int]::MaxValue
         $script:Dead = $false
         $script:Hook = $null
+        $script:After = $null
+        $script:OnAsk = $null
+        $script:Brief = @{}
         $script:PathFails = $false
         $script:PathProblem = $null
         $script:ShortcutUnreadable = $false
@@ -347,6 +358,15 @@ BeforeAll {
     function Get-IncompleteMessage([string]$Path, [string]$Then) {
         return 'Sweepr was not removed completely: ' + [regex]::Escape($Path) + ': [^\n]+\. ' + $Then
     }
+    # A Git entry as a clone has it, or as a submodule and a linked worktree have it.
+    function Add-GitEntry([string]$Folder, [string]$Entry = 'a .git folder') {
+        if ($Entry -eq 'a .git file') { Write-Text (Join-Parts $Folder '.git') 'gitdir: C:\Users\Example\repo\.git' }
+        else { Write-Text (Join-Parts $Folder '.git' 'HEAD') 'ref: refs/heads/main' }
+    }
+    function Get-KeptLines([string]$Path, [string]$Reason, [string]$Start = 'Kept') {
+        return @(Get-Lines ('^\W*' + $Start + ': ' + [regex]::Escape($Path) + ' \(' + [regex]::Escape($Reason) + '\)\s*$'))
+    }
+    $script:GitReason = 'contains a Git clone or the program folder'
 }
 
 Describe 'Invoke-SwSetupRemoval (LD-7)' {
@@ -767,6 +787,40 @@ Describe 'Held and unreadable files (LD-7)' {
         [System.IO.Directory]::Exists($script:Root) | Should -BeTrue
     }
 
+    It 'Tries again while <Name> is held for a moment (LD-7)' -ForEach @(
+        @{ Name = 'bin/remove.ps1' }
+        @{ Name = 'lib/core/ui.ps1' }
+        @{ Name = 'sweepr.ps1' }
+        @{ Name = 'sweepr-files.txt' }
+        @{ Name = 'lib/core' }
+        @{ Name = 'lib' }
+        @{ Name = 'bin' }
+        @{ Name = 'the program folder' }
+    ) {
+        $path = $script:Root
+        if ($Name -ne 'the program folder') { $path = Join-Relative $script:Root $Name }
+        $script:Brief[$path] = $null
+        Invoke-Remove -Answer 'y', 'y' | Should -Be 0
+        $script:Brief[$path] | Should -Not -BeNullOrEmpty -Because 'it was held once'
+        Get-Output | Should -Match 'Sweepr was removed\.'
+        Get-Output | Should -Not -Match 'not removed completely|still open in another window'
+        [System.IO.Directory]::Exists($script:Root) | Should -BeFalse
+    }
+
+    It 'Names what it keeps also when <Case> cannot be deleted (LD-8)' -ForEach @(
+        @{ Case = 'a program file'; Name = 'bin/clean.ps1' }
+        @{ Case = 'a cache file'; Name = '' }
+        @{ Case = 'a core file'; Name = 'lib/core/ui.ps1' }
+    ) {
+        Add-Own
+        if ($Name) { $script:Refused = @(Join-Relative $script:Root $Name) }
+        else { $script:Refused = @(Join-Parts $script:Cache 'sizes.json') }
+        Invoke-Remove -Answer 'y', 'y' | Should -Be 1
+        Get-Output | Should -Match 'Sweepr was not removed completely: '
+        Get-KeptLines (Join-Parts $script:Root 'notizen.txt') 'not from Sweepr' | Should -HaveCount 1
+        Get-KeptLines (Join-Relative $script:Root 'bin/mein.ps1') 'not from Sweepr' | Should -HaveCount 1
+    }
+
     It '[W] Refuses while a program file is open (LD-7)' -Skip:(-not $script:IsWindowsHost) {
         $stream = [System.IO.File]::Open((Join-Parts $script:Root 'lib' 'core' 'ui.ps1'), [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::Read)
         try {
@@ -793,6 +847,28 @@ Describe 'Held and unreadable files (LD-7)' {
         finally { $process.Kill(); $process.WaitForExit() }
     }
 
+    It 'Refuses when <Name>, which cannot be listed, appears after the plan (LD-3)' -ForEach @(
+        @{ Name = 'meins' }
+        @{ Name = 'lib/meins' }
+    ) {
+        $plan = Get-SwSetupRemovalPlan -Root $script:Root
+        $folder = Join-Relative $script:Root $Name
+        Write-Text (Join-Parts $folder 'a.txt') 'mine'
+        $before = Get-Snapshot
+        Set-Listing $folder $false
+        try {
+            $denied = $false
+            try { $null = [System.IO.Directory]::GetFileSystemEntries($folder) } catch { $denied = $true }
+            if (-not $denied) { Set-ItResult -Skipped -Because 'this account can list every folder'; return }
+            $result = Invoke-SwSetupRemoval -Plan $plan -RemoveSettings $true
+            $result.Success | Should -BeFalse
+            $result.Changed | Should -BeFalse
+            $result.Message | Should -Match ('\ACannot use ' + [regex]::Escape($folder) + ': [^\n]+\. Nothing was changed\.\z')
+        }
+        finally { Set-Listing $folder $true }
+        Get-Snapshot | Should -Be $before
+    }
+
     It 'Refuses with the path while <Name> cannot be listed, <Mode> (LD-3)' -ForEach @(
         @{ Name = 'lib'; Mode = 'in the preview'; Dry = $true }
         @{ Name = 'lib'; Mode = 'in a run'; Dry = $false }
@@ -816,6 +892,333 @@ Describe 'Held and unreadable files (LD-7)' {
         }
         finally { Set-Listing $folder $true }
         Get-Snapshot | Should -Be $before
+    }
+}
+
+Describe 'What changes between the plan and the removal (LD-7)' {
+    It 'Looks at the kind again after the questions: <Case> (LD-7)' -ForEach @(
+        @{ Case = 'a clone loses .git' }
+        @{ Case = 'an installation gains .git' }
+    ) {
+        if ($Case -eq 'a clone loses .git') {
+            New-Clone
+            $script:OnAsk = {
+                $git = Join-Parts $script:Root '.git'
+                if ([System.IO.Directory]::Exists($git)) { [System.IO.Directory]::Delete($git, $true) }
+            }
+        }
+        else {
+            New-Install
+            $script:OnAsk = { Add-GitEntry $script:Root }
+        }
+        $pathBefore = $script:PathValue
+        $files = @(Get-Files $script:Root | Where-Object { $_ -notlike '.git/*' })
+        $data = @(Get-Entries $script:Cache) + @(Get-Entries $script:Settings)
+        Invoke-Remove -Answer 'y', 'y' | Should -Be 1
+        Get-Output | Should -Not -Match 'were removed|Sweepr was removed'
+        if ($Case -eq 'an installation gains .git') { Get-Output | Should -Match 'Sweepr is being changed in another window\. Try again in a moment\.' }
+        @(Get-Files $script:Root | Where-Object { $_ -notlike '.git/*' }) | Should -Be $files
+        @(Get-Entries $script:Cache) + @(Get-Entries $script:Settings) | Should -Be $data
+        $script:PathValue | Should -BeExactly $pathBefore
+        [System.IO.File]::Exists($script:Shortcut) | Should -BeTrue
+    }
+
+    It 'Creates nothing when the program folder is gone after <When> (LB-2)' -ForEach @(
+        @{ When = 'the plan' }
+        @{ When = 'the questions' }
+    ) {
+        New-Install
+        $script:Moved = Join-Parts $script:Case 'moved'
+        $before = Get-Entries $script:Root
+        if ($When -eq 'the plan') {
+            $plan = Get-SwSetupRemovalPlan -Root $script:Root
+            [System.IO.Directory]::Move($script:Root, $script:Moved)
+            $result = Invoke-SwSetupRemoval -Plan $plan -RemoveSettings $true
+            $result.Success | Should -BeFalse
+            $result.Changed | Should -BeFalse
+        }
+        else {
+            $script:OnAsk = { if ([System.IO.Directory]::Exists($script:Root)) { [System.IO.Directory]::Move($script:Root, $script:Moved) } }
+            Invoke-Remove -Answer 'y', 'y' | Should -Be 1
+        }
+        [System.IO.Directory]::Exists($script:Root) | Should -BeFalse
+        Get-Entries $script:Moved | Should -Be $before
+        [System.IO.Directory]::Exists($script:Cache) | Should -BeTrue
+    }
+
+    It 'Deletes no program file behind <Folder> that became a link <When> (S-4)' -ForEach @(
+        @{ Folder = 'bin'; When = 'after the plan' }
+        @{ Folder = 'bin'; When = 'during the removal' }
+        @{ Folder = 'lib'; When = 'after the plan' }
+        @{ Folder = 'lib'; When = 'during the removal' }
+    ) {
+        New-Install
+        $plan = Get-SwSetupRemovalPlan -Root $script:Root
+        $script:Linked = Join-Parts $script:Root $Folder
+        $script:Backup = Join-Parts $script:Case 'backup'
+        $script:BackupEntries = $null
+        $swap = {
+            [System.IO.Directory]::Move($script:Linked, $script:Backup)
+            New-Link $script:Linked $script:Backup
+            $script:BackupEntries = @(Get-Entries $script:Backup)
+        }
+        if ($When -eq 'after the plan') { & $swap }
+        else {
+            $script:Swap = $swap
+            $script:After = {
+                param($Path)
+                if ($null -eq $script:BackupEntries -and -not $Path.StartsWith($script:Linked, [System.StringComparison]::OrdinalIgnoreCase)) { . $script:Swap }
+            }
+        }
+        $null = Invoke-SwSetupRemoval -Plan $plan -RemoveSettings $true
+        $script:BackupEntries | Should -Not -BeNullOrEmpty
+        Get-Entries $script:Backup | Should -Be $script:BackupEntries
+        Test-IsLink $script:Linked | Should -BeTrue
+    }
+
+    It 'Takes no lock through a work folder that is a link (S-4)' {
+        New-Install
+        $plan = Get-SwSetupRemovalPlan -Root $script:Root
+        $target = Join-Parts $script:Case 'elsewhere'
+        Write-Text (Join-Parts $target 'new' 'important.txt') 'important'
+        New-Link (Join-Parts $script:Root '.sweepr-update') $target
+        Mock Open-SwSetupLock { return & $script:RealOpen -Root $Root }
+        $before = Get-Snapshot
+        $result = Invoke-SwSetupRemoval -Plan $plan -RemoveSettings $true
+        $result.Success | Should -BeFalse
+        $result.Changed | Should -BeFalse
+        $result.Message | Should -Match 'linked|through a link'
+        Should -Invoke Open-SwSetupLock -Times 0 -Exactly
+        Get-Snapshot | Should -Be $before
+    }
+
+    It 'Refuses when the work folder is a link once the lock is taken (S-4)' {
+        New-Install
+        $script:Elsewhere = Join-Parts $script:Case 'elsewhere'
+        Write-Text (Join-Parts $script:Elsewhere 'new' 'important.txt') 'important'
+        $files = @(Get-Files $script:Root)
+        $before = Get-Entries $script:Elsewhere
+        Mock Open-SwSetupLock {
+            New-Link (Join-Parts $script:Root '.sweepr-update') $script:Elsewhere
+            return & $script:RealOpen -Root $Root
+        }
+        $result = Invoke-Removal
+        $result.Success | Should -BeFalse
+        $result.Changed | Should -BeFalse
+        $result.Message | Should -Match 'linked|through a link'
+        Get-Entries $script:Elsewhere | Should -Be $before
+        @(Get-Files $script:Root | Where-Object { $_ -ne '.sweepr-update' }) | Should -Be $files
+    }
+}
+
+Describe 'Rests in the work folder (LD-8)' {
+    BeforeEach {
+        New-Install
+        $script:Work = Join-Parts $script:Root '.sweepr-update'
+    }
+
+    It 'Does not report success while <Entry> cannot be deleted (LD-8)' -ForEach @(
+        @{ Entry = 'new/lib/x.ps1' }
+        @{ Entry = 'copy/sweepr.ps1' }
+        @{ Entry = 'swap.tmp' }
+        @{ Entry = 'recover.ps1' }
+    ) {
+        $path = Join-Relative $script:Work $Entry
+        Write-Text $path "left $Entry"
+        $script:Held["left $Entry"] = $true
+        Invoke-Remove -Answer 'y', 'y' | Should -Be 1
+        $top = Join-Parts $script:Work $Entry.Split('/')[0]
+        Get-Output | Should -Match ('Sweepr was not removed completely: ' + [regex]::Escape($top) + '[^\n]*: [^\n]+\. Install Sweepr again, then run sw remove\.')
+        Get-Output | Should -Not -Match 'Sweepr was removed'
+        @($script:Log | Where-Object { $_.Action -ceq 'FAILED' }).Count | Should -BeGreaterThan 0
+        $script:Held.Clear()
+        [System.IO.File]::ReadAllText($path) | Should -BeExactly "left $Entry"
+    }
+
+    It 'Keeps <Entry>, which is not from Sweepr, and names it (LD-8)' -ForEach @(
+        @{ Entry = 'mine.txt' }
+        @{ Entry = 'notes/a.txt' }
+    ) {
+        $path = Join-Relative $script:Work $Entry
+        Write-Text $path 'mine'
+        Write-Text (Join-Parts $script:Work 'lock') ''
+        Invoke-Remove -Answer 'y', 'y' | Should -Be 0
+        [System.IO.File]::ReadAllText($path) | Should -BeExactly 'mine'
+        $top = Join-Parts $script:Work $Entry.Split('/')[0]
+        @(Get-Lines ('^\W*Kept: ' + [regex]::Escape($top) + '[^\n]* \(not from Sweepr\)')).Count | Should -Be 1
+        @(Get-Lines '^\W*Kept: .*[\\/]lock \(') | Should -BeNullOrEmpty
+        Get-Output | Should -Match 'Sweepr was removed\.'
+    }
+
+    It 'Previews what goes and what stays of the work folder (LD-3)' {
+        Write-Text (Join-Parts $script:Work 'new' 'lib' 'x.ps1') 'staged'
+        Write-Text (Join-Parts $script:Work 'recover.ps1') 'recover'
+        Write-Text (Join-Parts $script:Work 'mine.txt') 'mine'
+        Write-Text (Join-Parts $script:Work 'lock') ''
+        $before = Get-Snapshot
+        Invoke-Remove -DryRun | Should -Be 0
+        foreach ($name in 'new', 'recover.ps1') {
+            @(Get-Lines ('^\W*Would remove: ' + [regex]::Escape((Join-Parts $script:Work $name)))).Count | Should -BeGreaterThan 0 -Because "$name goes"
+        }
+        Get-KeptLines (Join-Parts $script:Work 'mine.txt') 'not from Sweepr' 'Would keep' | Should -HaveCount 1
+        @(Get-Lines '^\W*Would remove: .*mine\.txt') | Should -BeNullOrEmpty
+        @(Get-Lines '^\W*Would keep: .*[\\/]lock \(') | Should -BeNullOrEmpty
+        Get-Snapshot | Should -Be $before
+    }
+}
+
+Describe 'A removal stopped with Ctrl+C (LD-8)' {
+    It 'Logs what was deleted when it is stopped during the <When> (LD-8)' -ForEach @(
+        @{ When = 'cache' }
+        @{ When = 'settings' }
+    ) {
+        New-Install
+        $signal = Join-Parts $script:Case 'paused'
+        $pause = $script:Cache
+        if ($When -eq 'settings') { $pause = $script:Settings }
+        $log = [System.Collections.ArrayList]::Synchronized((New-Object System.Collections.ArrayList))
+        # The run waits after one deletion, where it is then stopped. The seams of this test do not reach
+        # another runspace, so they are replaced inside it.
+        $run = {
+            param($Removal, $Root, $Known, $Log, $Signal, $Pause)
+            # The modules take the data folders from the profile while they are loaded.
+            $before = $env:USERPROFILE
+            $env:USERPROFILE = $Known['Profile']
+            try { . $Removal } finally { $env:USERPROFILE = $before }
+            $script:SwSetupRetrySeconds = 1
+            $script:Known = $Known
+            $script:Log = $Log
+            $script:Signal = $Signal
+            $script:Pause = $Pause + [System.IO.Path]::DirectorySeparatorChar
+            $script:Matched = 0
+            $script:InnerRemove = (Get-Command -Name Remove-SwSetupEntry -CommandType Function).ScriptBlock
+            function Get-SwSetupKnownFolder { param([string]$Name) return $script:Known[$Name] }
+            function Get-SwSetupUserPath { return [pscustomobject]@{ Value = 'C:\other'; Kind = 'ExpandString' } }
+            function Set-SwSetupUserPath { param($Value, $Kind) }
+            function Send-SwSetupEnvironmentChange { }
+            function Get-SwSetupShortcut { return $null }
+            function Get-SwUninstallSessionType { return 'Normal' }
+            function Test-SwInteractiveOutput { return $true }
+            function Read-Host { return 'y' }
+            function Write-Host { }
+            function Write-SwOperation { param($Action, $Path, $Detail) [void]$script:Log.Add("$Action|$Path|$Detail") }
+            function Remove-SwSetupEntry {
+                param($Path)
+                & $script:InnerRemove -Path $Path
+                # After the second one there, so that the first is certainly noted as deleted.
+                if (([string]$Path).StartsWith($script:Pause, [System.StringComparison]::OrdinalIgnoreCase) -and ++$script:Matched -eq 2) {
+                    [System.IO.File]::WriteAllText($script:Signal, '')
+                    Start-Sleep -Seconds 60
+                }
+            }
+            [void](Invoke-SwSetupRemoveMain -Root $Root -DryRun $false)
+        }
+        $shell = [powershell]::Create()
+        try {
+            [void]$shell.AddScript($run.ToString())
+            foreach ($argument in $script:RemovalFile, $script:Root, $script:Known, $log, $signal, $pause) { [void]$shell.AddArgument($argument) }
+            $handle = $shell.BeginInvoke()
+            $watch = [System.Diagnostics.Stopwatch]::StartNew()
+            while (-not [System.IO.File]::Exists($signal) -and -not $handle.IsCompleted -and $watch.Elapsed.TotalSeconds -lt 60) { Start-Sleep -Milliseconds 50 }
+            # Enumerating the error stream would wait for the end of the run, so read it by index.
+            $errors = for ($i = 0; $i -lt $shell.Streams.Error.Count; $i++) { [string]$shell.Streams.Error[$i] }
+            [System.IO.File]::Exists($signal) | Should -BeTrue -Because (@($errors) -join '; ')
+            $shell.Stop()
+        }
+        finally { $shell.Dispose() }
+
+        $gone = @($script:Program.Keys | Where-Object { -not [System.IO.File]::Exists((Join-Relative $script:Root $_)) })
+        $gone.Count | Should -BeGreaterThan 0
+        $lines = @($log.ToArray())
+        @($lines | Where-Object { $_ -eq "REMOVED|$($script:Root)|program files: $($gone.Count)" }).Count | Should -Be 1 -Because ($lines -join '; ')
+        if ($When -eq 'settings') {
+            foreach ($folder in $script:Cache, $script:Settings) {
+                @($lines | Where-Object { $_.StartsWith("REMOVED|$folder|", [System.StringComparison]::OrdinalIgnoreCase) }).Count | Should -Be 1 -Because ($lines -join '; ')
+            }
+        }
+        $lock = Open-SwSetupLock -Root $script:Root
+        try { $lock | Should -Not -BeNullOrEmpty }
+        finally { if ($null -ne $lock) { $lock.Dispose() } }
+    }
+}
+
+Describe 'A data folder with a Git clone or the program folder (LD-6)' {
+    It 'Keeps <Folder>/sweepr as it is while it is <Where> (S-6)' -ForEach @(
+        @{ Folder = '.cache'; Place = '.cache/sweepr'; Where = 'the clone itself' }
+        @{ Folder = '.cache'; Place = '.cache/sweepr/src'; Where = 'holding the clone' }
+        @{ Folder = '.cache'; Place = '.cache'; Where = 'inside the clone' }
+        @{ Folder = '.config'; Place = '.config/sweepr'; Where = 'the clone itself' }
+        @{ Folder = '.config'; Place = '.config/sweepr/src'; Where = 'holding the clone' }
+        @{ Folder = '.config'; Place = '.config'; Where = 'inside the clone' }
+    ) {
+        New-Case
+        $script:Root = Join-Relative $script:Known.Profile $Place
+        foreach ($name in $script:Program.Keys) { Write-Text (Join-Relative $script:Root $name) ([string]$script:Program[$name]) }
+        Add-GitEntry $script:Root
+        Add-Integration
+        Add-Cache
+        Add-Settings
+        $data = Join-Parts $script:Known.Profile $Folder 'sweepr'
+        $clone = Get-Entries $script:Root
+        $before = Get-Entries $data
+        Invoke-Remove -Answer 'y', 'y' | Should -Be 0
+        Get-Entries $data | Should -Be $before
+        Get-Entries $script:Root | Should -Be $clone
+        Get-KeptLines $data $script:GitReason | Should -HaveCount 1
+        # Settings that stay are not asked about.
+        $script:Asked.Count | Should -Be $(if ($Folder -eq '.config') { 1 } else { 2 })
+        $script:PathValue | Should -BeExactly 'C:\other;%JAVA%\bin'
+        [System.IO.File]::Exists($script:Shortcut) | Should -BeFalse
+    }
+
+    It 'Keeps <Folder>/sweepr of an installation while it holds <Entry> (S-6)' -ForEach @(
+        @{ Folder = '.cache'; Entry = 'a .git folder' }
+        @{ Folder = '.cache'; Entry = 'a .git file' }
+        @{ Folder = '.config'; Entry = 'a .git folder' }
+        @{ Folder = '.config'; Entry = 'a .git file' }
+    ) {
+        New-Install
+        $data = Join-Parts $script:Known.Profile $Folder 'sweepr'
+        Add-GitEntry (Join-Parts $data 'tools' 'dotfiles') $Entry
+        $before = Get-Entries $data
+        Invoke-Remove -Answer 'y', 'y' | Should -Be 0
+        Get-Entries $data | Should -Be $before
+        Get-KeptLines $data $script:GitReason | Should -HaveCount 1
+        Get-Output | Should -Match 'Sweepr was removed\.'
+        [System.IO.Directory]::Exists($script:Root) | Should -BeFalse
+    }
+
+    It 'Says in the preview that <Folder>/sweepr with a Git clone stays (LD-6)' -ForEach @(
+        @{ Folder = '.cache' }
+        @{ Folder = '.config' }
+    ) {
+        New-Install
+        $data = Join-Parts $script:Known.Profile $Folder 'sweepr'
+        Add-GitEntry (Join-Parts $data 'dotfiles')
+        $before = Get-Snapshot
+        Invoke-Remove -DryRun | Should -Be 0
+        Get-KeptLines $data $script:GitReason 'Would keep' | Should -HaveCount 1
+        @(Get-Lines ('^\W*Would (remove|ask first): ' + [regex]::Escape($data))) | Should -BeNullOrEmpty
+        Get-Snapshot | Should -Be $before
+    }
+
+    It 'Looks again for a Git clone in <Folder>/sweepr when it appears <When> (LD-6)' -ForEach @(
+        @{ Folder = '.cache'; When = 'after the plan' }
+        @{ Folder = '.cache'; When = 'while the program files go' }
+        @{ Folder = '.config'; When = 'after the plan' }
+        @{ Folder = '.config'; When = 'while the program files go' }
+    ) {
+        New-Install
+        $data = Join-Parts $script:Known.Profile $Folder 'sweepr'
+        $before = Get-Entries $data
+        $plan = Get-SwSetupRemovalPlan -Root $script:Root
+        $script:Target = Join-Parts $data 'dotfiles'
+        if ($When -eq 'after the plan') { Add-GitEntry $script:Target }
+        else { $script:Hook = { if ($script:Changes -eq 0) { Add-GitEntry $script:Target } } }
+        $result = Invoke-SwSetupRemoval -Plan $plan -RemoveSettings $true
+        $result.Success | Should -BeTrue -Because $result.Message
+        @(Get-Entries $data | Where-Object { $_ -notlike 'dotfiles/*' }) | Should -Be $before
+        @($result.Kept | Where-Object { $_.Reason -ceq $script:GitReason }).Count | Should -Be 1
     }
 }
 
@@ -891,6 +1294,34 @@ Describe 'Cache and settings (LD-6)' {
         Get-Entries $target | Should -Be $before
         Test-IsLink $path | Should -BeTrue
         @($result.Kept | ForEach-Object { $_.Reason }) | Should -Contain 'linked folder'
+    }
+
+    It 'Deletes nothing behind <Folder> that becomes a link while it is emptied (S-4)' -ForEach @(
+        @{ Folder = '.cache'; Within = '.cache/sweepr' }
+        @{ Folder = '.cache/sweepr'; Within = '.cache/sweepr' }
+        @{ Folder = '.cache/sweepr/icons'; Within = '.cache/sweepr/icons' }
+        @{ Folder = '.config'; Within = '.config/sweepr' }
+        @{ Folder = '.config/sweepr'; Within = '.config/sweepr' }
+    ) {
+        # The folder being emptied holds files only: whichever goes first, another one is left beside it.
+        Write-Text (Join-Parts $script:Cache 'totals.json') 'cached totals'
+        if ($Folder -eq '.cache/sweepr/icons') { Write-Text (Join-Parts $script:Cache 'icons' 'b.bin') 'second icon' }
+        else { [System.IO.Directory]::Delete((Join-Parts $script:Cache 'icons'), $true) }
+        $plan = Get-SwSetupRemovalPlan -Root $script:Root
+        $script:Linked = Join-Relative $script:Known.Profile $Folder
+        $script:Within = (Join-Relative $script:Known.Profile $Within) + [System.IO.Path]::DirectorySeparatorChar
+        $script:Backup = Join-Parts $script:Case 'backup'
+        $script:BackupEntries = $null
+        $script:After = {
+            param($Path)
+            if ($null -ne $script:BackupEntries -or -not $Path.StartsWith($script:Within, [System.StringComparison]::OrdinalIgnoreCase)) { return }
+            [System.IO.Directory]::Move($script:Linked, $script:Backup)
+            New-Link $script:Linked $script:Backup
+            $script:BackupEntries = @(Get-Entries $script:Backup)
+        }
+        $null = Invoke-SwSetupRemoval -Plan $plan -RemoveSettings $true
+        $script:BackupEntries | Should -Not -BeNullOrEmpty
+        Get-Entries $script:Backup | Should -Be $script:BackupEntries
     }
 
     It 'Leaves cache and settings when the profile of the session is not the one Windows names (S-3)' {
