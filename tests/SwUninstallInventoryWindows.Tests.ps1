@@ -334,3 +334,95 @@ Describe 'Uninstall inventory on Windows: unreadable content' -Skip:(-not $scrip
         $rows[0].Reason | Should -BeExactly 'content not cleared'
     }
 }
+
+Describe 'Uninstall inventory on Windows: a folder with a second spelling' -Skip:(-not $script:OnWindows) {
+    BeforeAll {
+        $script:Base = Join-Path $TestDrive 'spellings'
+        $script:Folder = Join-Path $script:Base 'Vendor'
+        $script:Second = Join-Path $script:Base 'Second'
+        [void][System.IO.Directory]::CreateDirectory($script:Folder)
+        [System.IO.File]::WriteAllText((Join-Path $script:Folder 'log.txt'), 'x')
+        [System.IO.File]::WriteAllText((Join-Path $script:Folder 'pwsh.exe'), 'x')
+        [void](New-Item -ItemType Junction -Path $script:Second -Target $script:Folder)
+        $script:TestKey = 'Software\SweeprTest_' + [guid]::NewGuid().ToString('N')
+        $script:Root = 'HKEY_CURRENT_USER\' + $script:TestKey + '\Uninstall'
+        $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($script:TestKey + '\Uninstall\Other')
+        try {
+            $key.SetValue('DisplayName', 'Contoso Other')
+            $key.SetValue('UninstallString', 'C:\Contoso\unins.exe')
+            $key.SetValue('InstallLocation', $script:Second)
+        }
+        finally { $key.Dispose() }
+        $script:Config = @{ ConfigPath = (Join-Path $TestDrive 'config'); CachePath = (Join-Path $TestDrive 'cache'); WhitelistFile = '' }
+    }
+    AfterAll {
+        $script:SwUninstallRegistryRoots = $script:DefaultRoots
+        [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($script:TestKey, $false)
+        [System.IO.Directory]::Delete($script:Second, $false)
+    }
+    BeforeEach {
+        $script:SwUninstallRegistryRoots = @($script:Root)
+        Mock Get-SwUninstallOtherUserEntries { [pscustomobject]@{ Entries = @(); Complete = $true; RootsRead = 0 } }
+        Mock Get-SwUninstallServicePaths { }
+        Mock Get-SwUninstallStorePackages { [pscustomobject]@{ Packages = @(); Complete = $true } }
+        # TestDrive lies under AppData, which would already make the folder unclear.
+        Mock Test-SwUninstallFolderName { 'Candidate' }
+    }
+
+    It 'UB-20 lists the typed and the final spelling of a junction' {
+        $entry = @((Get-SwUninstallOwnership).Entries | Where-Object { $_.KeyPath -like '*\Other' })
+        $entry.Count | Should -Be 1
+        @($entry[0].Folders) | Should -Contain $script:Second
+        @($entry[0].Folders) | Should -Contain (Resolve-SwSafePath -Path $script:Folder)
+    }
+
+    It 'UB-21 (7) asks to check a folder another entry is registered in through a junction' {
+        $key = 'HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Vendor'
+        Mock Get-SwUninstallEntryState { 'Gone' }
+        $program = [pscustomobject]@{ Id = 'registry:' + $key; Name = 'Vendor'; Source = 'Registry'; InstallLocation = $script:Folder; RegistryKey = $key
+            KeyName = 'Vendor'; MergedKeys = @($key); Selectable = $true; OwnsFolder = $true; PackageFullName = $null }
+        $outcome = [pscustomobject]@{ Program = $program; Result = [pscustomobject]@{ Result = 'Removed'; RestartNeeded = $false; StopReason = $null } }
+        $rows = @(Get-SwUninstallFolderReport -Outcomes @($outcome))
+        $rows.Count | Should -Be 1
+        $rows[0].Status | Should -BeExactly 'CheckYourself'
+        $rows[0].Reason | Should -BeExactly 'claimed by another entry'
+    }
+
+    It 'UA-21 does not offer a program registered through a junction to the folder of a host process' {
+        Mock Get-SwUninstallHostPaths { Join-Path $script:Folder 'pwsh.exe' }
+        $inventory = Get-SwUninstallInventory -NoCacheWrite
+        @($inventory.Programs | Where-Object { $_.Name -eq 'Contoso Other' }).Count | Should -Be 0
+        $inventory.ProtectedCount | Should -Be 1
+    }
+}
+
+Describe 'Uninstall inventory on Windows: machine values (UB-1a)' -Skip:(-not $script:OnWindows) {
+    It 'UB-1a takes the machine values from the system, whatever the process environment says' {
+        $system = [System.Environment]::SystemDirectory
+        $windows = Split-Path -Parent $system
+        $folder = { param($Name) [System.Environment]::GetFolderPath([System.Environment+SpecialFolder]$Name) }
+        $expected = [ordered]@{
+            'SystemRoot' = $windows; 'windir' = $windows; 'SystemDrive' = $system.Substring(0, 2)
+            'ProgramFiles' = (& $folder 'ProgramFiles'); 'ProgramW6432' = (& $folder 'ProgramFiles'); 'ProgramFiles(x86)' = (& $folder 'ProgramFilesX86')
+            'CommonProgramFiles' = (& $folder 'CommonProgramFiles'); 'CommonProgramFiles(x86)' = (& $folder 'CommonProgramFilesX86')
+            'ProgramData' = (& $folder 'CommonApplicationData')
+        }
+        $saved = @{}
+        try {
+            foreach ($name in $expected.Keys) {
+                $saved[$name] = [System.Environment]::GetEnvironmentVariable($name)
+                [System.Environment]::SetEnvironmentVariable($name, 'C:\Contoso\foreign')
+            }
+            foreach ($name in $expected.Keys) {
+                ([string](Get-SwUninstallMachineVariable -Name $name)).TrimEnd('\') | Should -Be $expected[$name].TrimEnd('\') -Because $name
+            }
+        }
+        finally {
+            foreach ($name in $saved.Keys) {
+                $value = $saved[$name]
+                if ($null -eq $value) { $value = [NullString]::Value }
+                [System.Environment]::SetEnvironmentVariable($name, $value)
+            }
+        }
+    }
+}

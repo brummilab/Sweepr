@@ -310,6 +310,66 @@ Describe 'Uninstall inventory: claims on folders (UB-20)' {
         }
     }
 
+    Context 'typed and final spelling' {
+        BeforeEach {
+            # Blocked is judged elsewhere; the folders lie in TestDrive, which is in the user profile on Windows.
+            Mock Test-SwUninstallFolderName { 'Candidate' }
+            $script:Final = @{}
+            Mock Resolve-SwSafePath { if ($script:Final.ContainsKey($Path)) { $script:Final[$Path] } else { $Path } }
+            $base = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+            $script:Alias = Join-Path $base 'VENDOR~1'
+            $script:Real = Join-Path $base 'Vendor'
+            [void](New-File (Join-Path $script:Alias 'unins.exe'))
+            [void](New-File (Join-Path $script:Real 'unins.exe'))
+            $script:Final[$script:Alias] = $script:Real
+            function script:Add-Source([string]$Source, [string]$Folder) {
+                $file = Join-Path $Folder 'unins.exe'
+                switch ($Source) {
+                    'an install location' { Add-Entry 'App' @{ DisplayName = 'App'; InstallLocation = $Folder }; $script:KeyRoot + '\App' }
+                    'a command' { Add-Entry 'App' @{ DisplayName = 'App'; UninstallString = '"' + $file + '" /x' }; $script:KeyRoot + '\App' }
+                    'a service image' { $script:Services = @([pscustomobject]@{ Name = 'Svc'; ImagePath = '"' + $file + '"' }); 'service:Svc' }
+                    'a package' {
+                        $script:Packages = @([pscustomobject]@{ Name = 'Contoso.App'; PackageFullName = 'Contoso.App_1_x64__a'; Version = '1'; Publisher = 'CN=C'
+                                InstallLocation = $Folder })
+                        'package:Contoso.App_1_x64__a'
+                    }
+                }
+            }
+        }
+
+        It 'UB-20 lists the folder of <_> in the typed and in the final spelling' -ForEach @('an install location', 'a command', 'a service image', 'a package') {
+            $key = Add-Source $_ $script:Alias
+            $ownership = Get-SwUninstallOwnership
+            $folders = @(@(Get-Entry $ownership $key)[0].Folders)
+            $folders | Should -Contain $script:Alias
+            $folders | Should -Contain $script:Real
+            $ownership.Complete | Should -BeTrue
+        }
+
+        It 'UB-20 is incomplete when the existing folder of <_> cannot be resolved' -ForEach @('an install location', 'a command', 'a service image', 'a package') {
+            [void](Add-Source $_ $script:Alias)
+            $script:Final[$script:Alias] = $null
+            (Get-SwUninstallOwnership).Complete | Should -BeFalse
+        }
+
+        It 'UB-20 stays complete when a folder that does not exist cannot be resolved' {
+            $gone = Join-Path $TestDrive 'not-there'
+            $script:Final[$gone] = $null
+            Add-Entry 'App' @{ DisplayName = 'App'; InstallLocation = $gone }
+            $ownership = Get-SwUninstallOwnership
+            $ownership.Complete | Should -BeTrue
+            Get-Folders $ownership 'App' | Should -Contain $gone
+        }
+
+        It 'UB-20 resolves a folder named by several entries only once' {
+            Add-Entry 'One' @{ DisplayName = 'One'; InstallLocation = $script:Real }
+            Add-Entry 'Two' @{ DisplayName = 'Two'; InstallLocation = $script:Real }
+            Add-Entry 'Three' @{ DisplayName = 'Three'; UninstallString = '"' + (Join-Path $script:Real 'unins.exe') + '"' }
+            [void](Get-SwUninstallOwnership)
+            Should -Invoke Resolve-SwSafePath -ParameterFilter { $Path -eq $script:Real } -Times 1 -Exactly
+        }
+    }
+
     Context 'unknown locations' {
         It 'UB-20 has no unknown location when every entry names a folder' {
             Add-Entry 'A' @{ DisplayName = 'A'; InstallLocation = 'D:\Tools\A' }

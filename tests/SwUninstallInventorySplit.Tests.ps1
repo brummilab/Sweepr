@@ -1,0 +1,166 @@
+# Sweepr - tests for Split-SwUninstallCommand in lib\uninstall\inventory.ps1: the variables of machine entries
+# (-Machine and Get-SwUninstallMachineVariable) and an unquoted command with two possible programs.
+#
+# Seams used with Mock: Get-SwUninstallMachineVariable, Get-SwUninstallSystemFolder, Test-SwUninstallFixedDrive.
+#
+# Platform notes:
+#   - No test needs real Windows. Paths are built below TestDrive with the separator of the host.
+#   - The environment variables a test sets are put back after it.
+
+BeforeDiscovery {
+    $script:MachineNames = @('SystemRoot', 'windir', 'SystemDrive', 'ProgramFiles', 'ProgramFiles(x86)', 'ProgramW6432', 'CommonProgramFiles',
+        'CommonProgramFiles(x86)', 'ProgramData')
+    $script:UserNames = @('LOCALAPPDATA', 'USERPROFILE', 'APPDATA', 'TEMP')
+}
+
+BeforeAll {
+    $script:RepoRoot = Split-Path -Parent $PSScriptRoot
+    . ([System.IO.Path]::Combine($script:RepoRoot, 'lib', 'uninstall', 'inventory.ps1'))
+    $script:Separator = [string][System.IO.Path]::DirectorySeparatorChar
+    $script:Counter = 0
+    $script:Saved = @{}
+
+    function script:New-TestFile([string]$Path) {
+        [void][System.IO.Directory]::CreateDirectory([System.IO.Path]::GetDirectoryName($Path))
+        [System.IO.File]::WriteAllText($Path, 'MZ')
+        $Path
+    }
+    function script:Set-TestVariable([string]$Name, $Value) {
+        if (-not $script:Saved.ContainsKey($Name)) { $script:Saved[$Name] = [System.Environment]::GetEnvironmentVariable($Name) }
+        if ($null -eq $Value) { $Value = [NullString]::Value }
+        [System.Environment]::SetEnvironmentVariable($Name, $Value)
+    }
+    function script:Restore-TestVariables {
+        foreach ($name in @($script:Saved.Keys)) {
+            $value = $script:Saved[$name]
+            if ($null -eq $value) { $value = [NullString]::Value }
+            [System.Environment]::SetEnvironmentVariable($name, $value)
+        }
+        $script:Saved = @{}
+    }
+    # The command with the program un.exe below a variable.
+    function script:Get-VariableCommand([string]$Name) { '"%' + $Name + '%' + $script:Separator + 'un.exe" /S' }
+}
+
+Describe 'Uninstall inventory: command split' {
+    BeforeEach {
+        $script:Counter++
+        $script:Work = Join-Path $TestDrive ('c' + $script:Counter)
+        $script:MachineFolder = Join-Path $script:Work 'machine'
+        $script:ForeignFolder = Join-Path $script:Work 'foreign'
+        $script:Program = New-TestFile (Join-Path $script:MachineFolder 'un.exe')
+        $script:Foreign = New-TestFile (Join-Path $script:ForeignFolder 'un.exe')
+        $script:Machine = @{}
+        Mock Get-SwUninstallMachineVariable { $script:Machine[$Name] }
+        Mock Get-SwUninstallSystemFolder { Join-Path (Join-Path $script:Work 'win') 'System32' }
+        Mock Test-SwUninstallFixedDrive { $true }
+    }
+    AfterEach { Restore-TestVariables }
+
+    Context 'variables of machine entries (UB-1a)' {
+        It 'UB-1a takes %<_>% from the machine value, not from the process environment' -ForEach $script:MachineNames {
+            $script:Machine[$_] = $script:MachineFolder
+            Set-TestVariable $_ $script:ForeignFolder
+            $result = Split-SwUninstallCommand -Command (Get-VariableCommand $_) -Machine
+            $result.FilePath | Should -BeExactly $script:Program
+            $result.Arguments | Should -BeExactly '/S'
+        }
+
+        It 'UB-1a reads the variable name <_> without case' -ForEach @('WINDIR', 'programdata', 'PROGRAMFILES(X86)') {
+            $script:Machine[$_] = $script:MachineFolder
+            (Split-SwUninstallCommand -Command (Get-VariableCommand $_) -Machine).FilePath | Should -BeExactly $script:Program
+        }
+
+        It 'UB-1a takes an unquoted command with a machine variable and a space' {
+            $tool = New-TestFile (Join-Path (Join-Path $script:MachineFolder 'My App') 'un.exe')
+            $script:Machine['ProgramFiles'] = $script:MachineFolder
+            $command = '%ProgramFiles%' + $script:Separator + 'My App' + $script:Separator + 'un.exe /x'
+            $result = Split-SwUninstallCommand -Command $command -Machine
+            $result.FilePath | Should -BeExactly $tool
+            $result.Arguments | Should -BeExactly '/x'
+        }
+
+        It 'UB-1a gives nothing when only the folder of the process environment holds the file' {
+            $script:Machine['windir'] = Join-Path $script:Work 'empty'
+            Set-TestVariable 'windir' $script:ForeignFolder
+            Split-SwUninstallCommand -Command (Get-VariableCommand 'windir') -Machine | Should -BeNullOrEmpty
+        }
+
+        It 'UB-1a gives nothing when the machine value is missing' {
+            Set-TestVariable 'windir' $script:ForeignFolder
+            Split-SwUninstallCommand -Command (Get-VariableCommand 'windir') -Machine | Should -BeNullOrEmpty
+        }
+
+        It 'UB-1a gives nothing for the user variable %<_>% in the program' -ForEach $script:UserNames {
+            Set-TestVariable $_ $script:ForeignFolder
+            Split-SwUninstallCommand -Command (Get-VariableCommand $_) -Machine | Should -BeNullOrEmpty
+        }
+
+        It 'UB-1a expands the user variable %<_>% without -Machine' -ForEach $script:UserNames {
+            Set-TestVariable $_ $script:ForeignFolder
+            (Split-SwUninstallCommand -Command (Get-VariableCommand $_)).FilePath | Should -BeExactly $script:Foreign
+        }
+
+        It 'UB-1a takes windir from the process environment without -Machine' {
+            $script:Machine['windir'] = $script:MachineFolder
+            Set-TestVariable 'windir' $script:ForeignFolder
+            (Split-SwUninstallCommand -Command (Get-VariableCommand 'windir')).FilePath | Should -BeExactly $script:Foreign
+        }
+
+        It 'UB-1a gives nothing for a name without a value in the program, even when a folder has that name' {
+            Set-TestVariable 'SWTEST_UNSET' $null
+            $literal = New-TestFile (Join-Path (Join-Path $script:Work '%SWTEST_UNSET%') 'un.exe')
+            Split-SwUninstallCommand -Command ('"' + $literal + '" /S') -Machine | Should -BeNullOrEmpty
+        }
+
+        It 'UB-1a expands a machine variable in the arguments from the machine value' {
+            $script:Machine['ProgramData'] = $script:MachineFolder
+            Set-TestVariable 'ProgramData' $script:ForeignFolder
+            $result = Split-SwUninstallCommand -Command ('"' + $script:Program + '" /log "%ProgramData%"') -Machine
+            $result.Arguments | Should -BeExactly ('/log "' + $script:MachineFolder + '"')
+        }
+
+        It 'UB-1a gives nothing when the arguments hold %<_>%, which the process environment would expand' -ForEach @('LOCALAPPDATA', 'SWTEST_DIR') {
+            Set-TestVariable $_ $script:ForeignFolder
+            Split-SwUninstallCommand -Command ('"' + $script:Program + '" /log "%' + $_ + '%"') -Machine | Should -BeNullOrEmpty
+        }
+
+        It 'UB-1a keeps a name in the arguments that nothing would expand' {
+            Set-TestVariable 'SWTEST_UNSET' $null
+            $result = Split-SwUninstallCommand -Command ('"' + $script:Program + '" /name %SWTEST_UNSET%') -Machine
+            $result.FilePath | Should -BeExactly $script:Program
+            $result.Arguments | Should -BeExactly '/name %SWTEST_UNSET%'
+        }
+    }
+}
+
+Describe 'Uninstall inventory: command split without quotes (UB-1)' {
+    BeforeEach {
+        Mock Test-SwUninstallFixedDrive { $true }
+        $script:Work = Join-Path $TestDrive 'two-programs'
+    }
+
+    It 'UB-1 gives nothing when a program and a longer path behind a space in its name are both files' {
+        # The shorter reading has an accepted extension, so only the rule of exactly one file stops it.
+        $short = New-TestFile (Join-Path $script:Work 'My.exe')
+        $long = New-TestFile (Join-Path (Join-Path $script:Work 'My.exe App') 'un.exe')
+        [System.IO.File]::Exists($short) | Should -BeTrue
+        Split-SwUninstallCommand -Command ($long + ' /x') | Should -BeNullOrEmpty
+    }
+}
+
+# The real seam, so this block mocks nothing.
+Describe 'Uninstall inventory: machine values (UB-1a)' {
+    BeforeEach { $script:Foreign = Join-Path $TestDrive 'foreign-value' }
+    AfterEach { Restore-TestVariables }
+
+    It 'UB-1a never gives the value of %<_>% from the process environment' -ForEach $script:MachineNames {
+        Set-TestVariable $_ $script:Foreign
+        Get-SwUninstallMachineVariable -Name $_ | Should -Not -Be $script:Foreign
+    }
+
+    It 'UB-1a has no machine value for <_>' -ForEach @('LOCALAPPDATA', 'USERPROFILE', 'APPDATA', 'TEMP', 'SWTEST_DIR') {
+        Set-TestVariable $_ $script:Foreign
+        Get-SwUninstallMachineVariable -Name $_ | Should -BeNullOrEmpty
+    }
+}

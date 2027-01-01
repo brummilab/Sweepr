@@ -165,6 +165,55 @@ Describe 'Uninstall inventory: session' {
             $inventory.ProtectedCount | Should -Be 1
         }
 
+        Context 'typed and final spelling' {
+            BeforeEach {
+                $script:Alias = Join-Path (New-Work) 'SHELL~1'
+                foreach ($folder in $script:Shell, $script:Alias) {
+                    [void](New-File (Join-Path $folder 'pwsh.exe'))
+                    [void](New-File (Join-Path $folder 'shell.exe'))
+                }
+                $script:Final = @{ $script:Alias = $script:Shell }
+                foreach ($name in 'pwsh.exe', 'shell.exe') { $script:Final[(Join-Path $script:Alias $name)] = Join-Path $script:Shell $name }
+                Mock Resolve-SwSafePath { if ($script:Final.ContainsKey($Path)) { $script:Final[$Path] } else { $Path } }
+            }
+
+            It 'UA-21 does not offer a program whose install folder is a second spelling of the host folder' {
+                $script:HostPaths = @((Join-Path $script:Shell 'pwsh.exe'))
+                Add-App 'Shell' @{ InstallLocation = $script:Alias }
+                $inventory = Get-Inventory
+                @($inventory.Programs).Count | Should -Be 0
+                $inventory.ProtectedCount | Should -Be 1
+            }
+
+            It 'UA-21 does not offer a program whose install folder holds a host path typed in a second spelling' {
+                $script:HostPaths = @((Join-Path $script:Alias 'pwsh.exe'))
+                Add-App 'Shell' @{ InstallLocation = $script:Shell }
+                (Get-Inventory).ProtectedCount | Should -Be 1
+            }
+
+            It 'UA-21 does not offer a program whose icon folder is a second spelling of the host folder' {
+                $script:HostPaths = @((Join-Path $script:Shell 'pwsh.exe'))
+                Add-App 'Shell' @{ DisplayIcon = ((Join-Path $script:Alias 'shell.exe') + ',0') }
+                (Get-Inventory).ProtectedCount | Should -Be 1
+            }
+
+            It 'UA-21 reads a quoted DisplayIcon' {
+                $script:HostPaths = @((Join-Path $script:Shell 'pwsh.exe'))
+                Add-App 'Shell' @{ DisplayIcon = ('"' + (Join-Path $script:Shell 'shell.exe') + '",0') }
+                (Get-Inventory).ProtectedCount | Should -Be 1
+            }
+
+            It 'UA-21 still compares the typed spelling when nothing can be resolved' {
+                Mock Resolve-SwSafePath { }
+                $script:HostPaths = @((Join-Path $script:Shell 'pwsh.exe'))
+                Add-App 'Shell' @{ InstallLocation = $script:Shell }
+                Add-App 'Other' @{ InstallLocation = (New-Work) }
+                $inventory = Get-Inventory
+                Get-Names $inventory | Should -Be @('Other')
+                $inventory.ProtectedCount | Should -Be 1
+            }
+        }
+
         It 'UA-21 compares whole path segments' {
             $script:HostPaths = @((Join-Path ($script:Shell + '2') 'pwsh.exe'))
             Add-App 'Shell' @{ InstallLocation = $script:Shell }
@@ -275,6 +324,43 @@ Describe 'Uninstall inventory: session' {
         It 'UA-23 never counts msiexec' {
             $msi = New-File (Join-Path $script:Folder 'msiexec.exe')
             Get-Owns @{ UninstallString = '"' + $msi + '" /x{11111111-2222-3333-4444-555555555555}' } | Should -BeFalse
+        }
+
+        Context 'variables in the commands of machine entries (UB-1a)' {
+            BeforeEach {
+                $script:SavedWindir = $env:windir
+                $script:SavedLocal = $env:LOCALAPPDATA
+                $script:Machine = @{}
+                Mock Get-SwUninstallMachineVariable { $script:Machine[$Name] }
+                $script:Tail = [System.IO.Path]::DirectorySeparatorChar + 'bin' + [System.IO.Path]::DirectorySeparatorChar + 'unins.exe'
+            }
+            AfterEach {
+                $env:windir = $script:SavedWindir
+                $env:LOCALAPPDATA = $script:SavedLocal
+            }
+
+            It 'UB-1a UA-23 does not use the process environment for the <_> of a machine entry' -ForEach @('UninstallString', 'QuietUninstallString') {
+                $env:windir = $script:Folder
+                $script:Machine['windir'] = Join-Path $script:Base 'machine'
+                Get-Owns @{ $_ = '"%windir%' + $script:Tail + '" /S' } | Should -BeFalse
+            }
+
+            It 'UB-1a UA-23 expands the machine value in a command of a machine entry' {
+                $env:windir = Join-Path $script:Base 'elsewhere'
+                $script:Machine['windir'] = $script:Folder
+                Get-Owns @{ UninstallString = '"%windir%' + $script:Tail + '" /S' } | Should -BeTrue
+            }
+
+            It 'UB-1a UA-23 does not expand a user variable in a command of a machine entry' {
+                $env:LOCALAPPDATA = $script:Folder
+                Get-Owns @{ UninstallString = '"%LOCALAPPDATA%' + $script:Tail + '"' } | Should -BeFalse
+            }
+
+            It 'UB-1a UA-23 expands a user variable in a command of a user entry' {
+                $env:LOCALAPPDATA = $script:Folder
+                Add-App 'App' @{ InstallLocation = $script:Folder; UninstallString = '"%LOCALAPPDATA%' + $script:Tail + '"' } -Hive 'CurrentUser'
+                @((Get-Inventory).Programs)[0].OwnsFolder | Should -BeTrue
+            }
         }
 
         It 'UA-23 is false without an install folder' {

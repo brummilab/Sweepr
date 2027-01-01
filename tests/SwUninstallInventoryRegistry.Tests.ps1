@@ -1,7 +1,7 @@
 # Sweepr - tests for the registry side of lib\uninstall\inventory.ps1: the four uninstall roots, unreadable keys, which
 # entries are offered, protected programs, install folders, merging of duplicate entries and the state of one entry.
 #
-# The other test files of the module are SwUninstallInventory{Store,Size,Session,Text,List,Folders,Report,Ast,Windows}.
+# The other test files of the module are SwUninstallInventory{Store,Size,Session,Split,Text,List,Folders,Report,Ast,Windows}.
 #
 # Seams used with Mock: Read-SwRegistryKey (a table of keys), Get-AppxPackage, Get-AppxPackageManifest and the queries of the
 # session (host paths, token, system folder). Nothing real is read and nothing is written outside TestDrive.
@@ -545,6 +545,11 @@ Describe 'Uninstall inventory: registry' {
         It 'UB-13 reports Unknown when reading the key fails' {
             Add-Entry HKLM 'App' (Get-Values)
             Set-Unreadable HKLM 'App'
+            Get-SwUninstallEntryState -KeyPath $script:Key | Should -BeExactly 'Unknown'
+        }
+
+        It 'UB-13 reports Unknown, not Gone, when the key and the Uninstall key above it are both missing' {
+            # Nothing is added, so neither key exists and reading them fails with no error.
             Get-SwUninstallEntryState -KeyPath $script:Key | Should -BeExactly 'Unknown'
         }
 

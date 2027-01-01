@@ -289,6 +289,49 @@ Describe 'Uninstall inventory: folder report' {
         }
     }
 
+    Context 'condition 6 in both spellings' {
+        BeforeEach {
+            $script:Folder = New-Left
+            # Another installation of the run, typed somewhere else.
+            $script:Other = Join-Path (New-Work) 'OTHER~1'
+            [void](New-File (Join-Path $script:Other 'log.txt'))
+            function script:Get-PairReport($OtherLocation) {
+                @(Get-Report @((New-Outcome (New-Program -KeyName 'One' -Location $script:Folder)), (New-Outcome (New-Program -KeyName 'Two' -Location $OtherLocation) 'StillInstalled')))
+            }
+        }
+
+        It 'UB-21 (6) is CheckYourself when the final spelling of another installation lies inside' {
+            $inside = Join-Path $script:Folder 'plugin'
+            [void](New-File (Join-Path $inside 'log.txt'))
+            $script:FinalPaths[$script:Other] = $inside
+            Assert-Check (Get-PairReport $script:Other) 'another installation inside or above'
+        }
+
+        It 'UB-21 (6) is CheckYourself when the final spelling of another installation lies above' {
+            $script:FinalPaths[$script:Other] = Split-Path -Parent $script:Folder
+            Assert-Check (Get-PairReport $script:Other) 'another installation inside or above'
+        }
+
+        It 'UB-21 (6) is CheckYourself when another installation lies inside the final spelling of this folder' {
+            $final = Join-Path (New-Work) 'final'
+            $inside = Join-Path $final 'plugin'
+            [void](New-File (Join-Path $inside 'log.txt'))
+            $script:FinalPaths[$script:Folder] = $final
+            Assert-Check (Get-PairReport $inside) 'another installation inside or above'
+        }
+
+        It 'UB-21 (6) is CheckYourself when the existing folder of another installation cannot be resolved' {
+            $script:FinalPaths[$script:Other] = $null
+            Assert-Check (Get-PairReport $script:Other) 'another installation inside or above'
+        }
+
+        It 'UB-21 (6) ignores another installation that does not exist and cannot be resolved' {
+            $gone = Join-Path (New-Work) 'gone'
+            $script:FinalPaths[$gone] = $null
+            Assert-Left (Get-PairReport $gone)
+        }
+    }
+
     Context 'condition 7' {
         BeforeEach { $script:Folder = New-Left }
 
@@ -498,6 +541,25 @@ Describe 'Uninstall inventory: folder report with the real claims' {
     It 'UB-21 (10) is CheckYourself with an MSI entry without an install folder and a program file in the folder' {
         $script:OtherValues = @{ DisplayName = 'Contoso Msi'; UninstallString = 'MsiExec.exe /X{11111111-2222-3333-4444-555555555555}' }
         Assert-Check (Get-Report @(New-Outcome (New-Program -Location $script:Folder))) 'unknown installations'
+    }
+
+    It 'UB-20 UB-21 (7) is CheckYourself when another entry names the folder through a second spelling in <_>' -ForEach @('InstallLocation', 'UninstallString') {
+        # The second spelling exists, as an 8.3 name or a junction does.
+        $script:Alias = Join-Path (New-Work) 'APP~1'
+        [void](New-File (Join-Path $script:Alias 'unins.exe'))
+        Mock Resolve-SwSafePath { if ($Path -eq $script:Alias) { $script:Folder } else { $Path } }
+        $value = $script:Alias
+        if ($_ -eq 'UninstallString') { $value = '"' + (Join-Path $script:Alias 'unins.exe') + '"' }
+        $script:OtherValues = @{ DisplayName = 'Contoso Other'; $_ = $value }
+        Assert-Check (Get-Report @(New-Outcome (New-Program -Location $script:Folder))) 'claimed by another entry'
+    }
+
+    It 'UB-20 UB-21 (7) is CheckYourself when the existing folder of another entry cannot be resolved' {
+        $script:Alias = Join-Path (New-Work) 'APP~1'
+        [void](New-File (Join-Path $script:Alias 'log.txt'))
+        Mock Resolve-SwSafePath { if ($Path -ne $script:Alias) { $Path } }
+        $script:OtherValues = @{ DisplayName = 'Contoso Other'; InstallLocation = $script:Alias }
+        Assert-Check (Get-Report @(New-Outcome (New-Program -Location $script:Folder))) 'ownership could not be verified'
     }
 
     It 'UB-21 (7) is CheckYourself for the folder another entry loads a library from' {

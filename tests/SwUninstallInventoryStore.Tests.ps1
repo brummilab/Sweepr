@@ -258,6 +258,22 @@ Describe 'Uninstall inventory: store apps' {
             $inventory.ProtectedCount | Should -Be 1
         }
 
+        It 'UA-21 does not offer a package whose install folder is a second spelling of the host folder' {
+            $real = Join-Path $TestDrive 'host-real'
+            $alias = Join-Path $TestDrive 'HOST-R~1'
+            foreach ($folder in $real, $alias) { [void][System.IO.Directory]::CreateDirectory($folder) }
+            $script:HostPaths = @((Join-Path $real 'pwsh.exe'))
+            $script:Alias = $alias
+            $script:Real = $real
+            Mock Resolve-SwSafePath { if ($Path -eq $script:Alias) { $script:Real } else { $Path } }
+            $package = New-Package -Extra @{ InstallLocation = $alias }
+            Add-Package $package (New-Manifest)
+            $inventory = Get-Inventory
+            @($inventory.Programs).Count | Should -Be 0
+            $inventory.ProtectedCount | Should -Be 1
+            Test-SwUninstallStoreEligibility -PackageFullName $package.PackageFullName | Should -BeExactly 'Ineligible'
+        }
+
         It 'UA-21 does not offer Windows Terminal inside a Windows Terminal session' {
             $env:WT_SESSION = 'abc'
             Add-Package (New-Package -Name 'Microsoft.WindowsTerminal') (New-Manifest)
