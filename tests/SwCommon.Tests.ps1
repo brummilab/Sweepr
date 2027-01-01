@@ -1,9 +1,9 @@
 # Sweepr - tests for lib\core\common.ps1
 #
-# Written from the spec only. Covers the load contract (2.1), rules V-1 to V-7, the non-goals (5) and the
-# transition names (L7-1: old names stay as forwarding functions, not aliases).
+# Covers the load contract, rules V-1 to V-7, what the module does not do and the
+# transition names (old names stay as forwarding functions, not aliases).
 #
-# Interface pinned here (spec 2.2, L7-7):
+# Interface pinned here:
 #   Get-SwRuntimeInfo          hashtable Version, PowerShell, Windows (V-1 to V-4)
 #   Initialize-SwDataFolders   creates the config and cache folder of the current data paths (V-5 to V-7)
 #   Get-SweeprVersion / Initialize-Sweepr   old names, forwarding functions
@@ -98,30 +98,30 @@ function Get-WindowsVersion { @{ Name = 'Windows'; Version = '10.0.19045'; Build
         $script:LoadData | Should -Not -BeNullOrEmpty
     }
 
-    It 'Writes nothing while loading (2.1)' {
+    It 'Writes nothing while loading' {
         $script:LoadOutput.Trim() | Should -BeNullOrEmpty
     }
 
-    It 'Creates no Sweepr files or folders while loading (2.1)' {
+    It 'Creates no Sweepr files or folders while loading' {
         # PowerShell itself may create its own folders in the profile; Sweepr must not create any.
         @(Get-ChildItem -LiteralPath $script:FakeProfile -Force -Recurse | Where-Object { $_.FullName -match '(?i)sweepr' }).Count | Should -Be 0
         @(Get-ChildItem -LiteralPath $script:FakeRoot -Force -Recurse -Directory | Where-Object { $_.Name -eq 'data' }).Count | Should -Be 0
     }
 
-    It 'Makes the functions of version, base, log, file_ops and ui available (2.1)' {
+    It 'Makes the functions of version, base, log, file_ops and ui available' {
         @($script:LoadData.Missing) | Should -BeNullOrEmpty
     }
 
-    It 'Leaves ErrorActionPreference Stop and strict mode Latest in the caller scope (2.1)' {
+    It 'Leaves ErrorActionPreference Stop and strict mode Latest in the caller scope' {
         $script:LoadData.Eap | Should -Be 'Stop'
         $script:LoadData.Strict | Should -Be 'on'
     }
 
-    It 'Takes the installation root from its own location, not the working directory (2.1, V-1)' {
+    It 'Takes the installation root from its own location, not the working directory (V-1)' {
         $script:LoadData.Version | Should -Be '7.7.7'
     }
 
-    It 'Does not overwrite the router variables (2.3)' {
+    It 'Does not overwrite the router variables' {
         $script:LoadData.Root | Should -Be 'router-root'
         $script:LoadData.Ver | Should -Be 'router-ver'
     }
@@ -233,7 +233,7 @@ Describe 'Initialize-SwDataFolders' {
     }
 }
 
-Describe 'Sw common transition names (L7-1)' {
+Describe 'Sw common transition names' {
     It 'Keeps <Name> as a function, not an alias' -ForEach @(
         @{ Name = 'Get-SweeprVersion' }
         @{ Name = 'Initialize-Sweepr' }

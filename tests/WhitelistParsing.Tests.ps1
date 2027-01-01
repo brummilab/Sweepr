@@ -1,11 +1,11 @@
-﻿# Sweepr - the whitelist and purge_paths.txt are read robustly (B-02, bugs-core H1/H2)
+﻿# Sweepr - the whitelist and purge_paths.txt are read robustly (H1, H2)
 # H1: Windows PowerShell 5.1 reads a file without BOM through the ANSI code page. Notepad and
 #     VS Code save UTF-8 without BOM, so an entry with an umlaut matched nothing and protected
 #     nothing. The files must be read explicitly as UTF-8 (BOM tolerant, UTF-16 BOM too) and
 #     written as UTF-8 with BOM.
 # H2: Entries as the Explorer copies them ("C:\path" in quotes) or typed with / , %VAR% or ~
 #     protected nothing. They are normalized when read.
-# Decisions pinned here:
+# Checked here:
 #   - The reading code never calls Get-Content without -Encoding (or uses a .NET reader with UTF-8).
 #   - Edit-Whitelist and Edit-SwPurgePaths write UTF-8 with BOM.
 #   - ~ stands for $env:USERPROFILE; an undefined %VAR% stays literal and protects nothing else.
@@ -454,7 +454,7 @@ Describe 'purge_paths.txt entries (H1/H2 for the purge search paths)' {
     }
 }
 
-Describe 'Whitelist regressions against the previous reader (B-02 review)' {
+Describe 'Whitelist regressions against the previous reader' {
     BeforeEach {
         $script:Case = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
         New-Item -ItemType Directory -Path $script:Case | Out-Null

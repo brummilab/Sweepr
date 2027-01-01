@@ -364,7 +364,7 @@ function Get-SwUninstallStorePackages { [pscustomobject]@{ Packages = @(); Compl
     }
 }
 
-# F-04 (E31): REA and `sw inspect` are gone. The command is unknown, the help does not
+# REA and `sw inspect` are gone. The command is unknown, the help does not
 # mention it, and no tracked file outside tests/ refers to REA any more.
 Describe "REA and sw inspect are removed" {
     BeforeAll {

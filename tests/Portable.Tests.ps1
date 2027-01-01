@@ -1,4 +1,4 @@
-# Sweepr - data path resolution, portable detection and install method tests (F-01a)
+# Sweepr - data path resolution, portable detection and install method tests
 # Platform neutral: only TestDrive, environment variables and dot-sourced libraries.
 # Nothing here touches the real profile; USERPROFILE and SWEEPR_DATA_DIR are
 # redirected per test and restored afterwards.

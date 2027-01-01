@@ -434,7 +434,7 @@ Describe 'the one-liner' {
             $found.Count | Should -BeGreaterThan 0 -Because (Get-Log $case)
         }
 
-        It '2.1 takes -InstallDir when run as a file' {
+        It 'takes -InstallDir when run as a file' {
             $case = New-Case
             $folder = P $case.Base 'tools'
             $run = Invoke-Quick $case -How 'file' -Arguments ('-InstallDir ' + (Quote $folder))
@@ -458,7 +458,7 @@ Describe 'the one-liner' {
             @(Get-Lines $case).Count | Should -Be 1
         }
 
-        It '2.4 ends with 1 when the installer ends with <Code>' -ForEach @(
+        It 'ends with 1 when the installer ends with <Code>' -ForEach @(
             @{ Code = 1 }, @{ Code = 2 }, @{ Code = -1 }
         ) {
             $case = New-Case -Installer ([string]$Code)
@@ -513,7 +513,7 @@ Describe 'the one-liner' {
     }
 
     Context 'ending before the download' {
-        It '2.3 LF-5 refuses another system than Windows, also in a dry run' -ForEach @(
+        It 'LF-5 refuses another system than Windows, also in a dry run' -ForEach @(
             @{ Environment = @{} }, @{ Environment = @{ SWEEPR_DRY_RUN = '1' } }
         ) {
             $case = New-Case -OtherSystem
@@ -524,7 +524,7 @@ Describe 'the one-liner' {
             @(Get-Asked $case).Count | Should -Be 0
         }
 
-        It '2.3 S-17 answers SWEEPR_DRY_RUN = <Value> with M-3, <Label>' -ForEach @(
+        It 'S-17 answers SWEEPR_DRY_RUN = <Value> with M-3, <Label>' -ForEach @(
             @{ Value = '1'; Label = 'in a normal session'; Administrator = $false }
             @{ Value = 'vielleicht'; Label = 'in a normal session'; Administrator = $false }
             @{ Value = '1'; Label = 'in an elevated session'; Administrator = $true }
@@ -538,7 +538,7 @@ Describe 'the one-liner' {
             @(Get-Left $case).Count | Should -Be 0
         }
 
-        It '2.2 takes SWEEPR_DRY_RUN = 0 as not set' {
+        It 'takes SWEEPR_DRY_RUN = 0 as not set' {
             $case = New-Case
             $run = Invoke-Quick $case -Environment @{ SWEEPR_DRY_RUN = '0' }
             $run.Code | Should -Be 0 -Because $run.Text

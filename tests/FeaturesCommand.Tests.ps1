@@ -1,10 +1,10 @@
-# Sweepr Windows - sw features command tests (F-02b, Design Rev 3 sections 15 and 17, decisions E15-E19, L1)
+# Sweepr Windows - sw features command tests
 #
 # Platform neutral: the command functions are lifted out of bin\features.ps1 by AST extraction, so
 # its top level never runs. Every Windows cmdlet is a stub plus a Mock, menu keys and the y/N
 # answer come from mockable helpers, the operations log goes to $TestDrive. Nothing real changes.
 #
-# Interface fixed by these tests (the implementer builds exactly this in bin\features.ps1,
+# Interface these tests check (bin\features.ps1,
 # sweepr.ps1 and lib\core\history.ps1):
 #
 #   bin\features.ps1 param block ([CmdletBinding()]; -Restore is covered by tests\FeaturesRestore.Tests.ps1):
@@ -31,7 +31,7 @@
 #                                          (if any) are shown ONLY for the cursor row, below the list. When
 #                                          the rows do not fit, the menu shows a window of rows that follows
 #                                          the cursor (arrow keys scroll past the page end; PageUp/PageDown
-#                                          are optional and not tested). Nothing is checked at the start (E16),
+#                                          are optional and not tested). Nothing is checked at the start,
 #                                          the cursor starts on the first row, UpArrow/DownArrow move (no wrap),
 #                                          Spacebar toggles (the check survives scrolling), Enter returns the
 #                                          checked rows in menu order (an empty array, not $null, when none
@@ -437,7 +437,7 @@ Describe "sw features files and interface" {
         ($aliases + @($Parameter)) | Should -Contain $Alias
     }
 
-    It "Is an advanced script and has the -Restore parameter (F-02c)" {
+    It "Is an advanced script and has the -Restore parameter" {
         $script:FeaturesAst | Should -Not -BeNullOrEmpty
         @($script:FeaturesAst.ParamBlock.Attributes | Where-Object { $_.TypeName.Name -eq 'CmdletBinding' }).Count | Should -Be 1
         $names = @($script:FeaturesAst.ParamBlock.Parameters | ForEach-Object { $_.Name.VariablePath.UserPath })
@@ -459,7 +459,7 @@ Describe "sw features files and interface" {
         $text | Should -Match 'Invoke-FeaturesCommand\s+-DryRun:\$DryRun'
     }
 
-    It "Contains no self-elevation, restart, service, registry or scheduled-task change (E19)" {
+    It "Contains no self-elevation, restart, service, registry or scheduled-task change" {
         $code = (Get-Content -LiteralPath $script:BinFile -Raw) -replace '(?m)^\s*#.*$', ''
         $code | Should -Not -Match '(?i)-Verb\s+RunAs'
         $code | Should -Not -Match '(?i)\bStart-Process\b'
@@ -648,7 +648,7 @@ Describe "sw features menu" {
         )
     }
 
-    It "Starts with nothing selected (E16): Enter at once returns an empty array" {
+    It "Starts with nothing selected: Enter at once returns an empty array" {
         $script:KeyQueue.Enqueue((Get-KeyEnter))
         $selected = Show-FeaturesMenu -Items $script:Rows
         $null -eq $selected | Should -BeFalse
@@ -973,7 +973,7 @@ Describe "sw features --all-users-future" {
     }
 }
 
-Describe "sw features administrator rules (E19)" {
+Describe "sw features administrator rules" {
     BeforeEach { Initialize-FeatureEnvironment }
     AfterEach { Restore-FeatureEnvironment }
 
@@ -1057,7 +1057,7 @@ Describe "sw features administrator rules (E19)" {
         @(Get-LogRecords)[0] | Should -Match 'SKIPPED feature:Contoso-Legacy \((?!-\)).+\)'
     }
 
-    It "Still previews --all-users-future without admin (E19: preview always)" {
+    It "Still previews --all-users-future without admin (a preview is always possible)" {
         Set-AllInstalled
         $script:IsAdmin = $false
         $script:ThrowOnChange = $true

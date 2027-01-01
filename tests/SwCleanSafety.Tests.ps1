@@ -741,7 +741,7 @@ Describe 'The five files are parsed and define the new functions' {
         $ErrorActionPreference = 'Stop'
     }
 
-    It 'parses <Name> without errors and finds the functions of the slice in it' -ForEach $script:Files {
+    It 'parses <Name> without errors and finds the functions it needs in it' -ForEach $script:Files {
         $ast = Get-AstOf $Parts
         $defined = Get-DefinedFunctions $ast
         foreach ($function in $Functions) { $defined | Should -Contain $function -Because "$Name must define $function" }

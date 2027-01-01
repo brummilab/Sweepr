@@ -1,16 +1,16 @@
 # Sweepr - tests for lib\core\version.ps1
 #
-# Written from the spec only. Covers rules V-1 to V-12 and the load contract (2.1).
+# Covers rules V-1 to V-12 and the load contract.
 #
-# Interface pinned here (spec 2.2, L7):
+# Interface pinned here:
 #   Get-SwInstalledVersion -RootDir <path> [-DefaultVersion <text>]   version string (V-1 to V-6)
 #   Repair-SwModuleSearchPath [-Edition <Desktop|Core>]               cleans $env:PSModulePath (V-7 to V-12)
 #   $script:SwFallbackVersion                                          built-in fallback = repo VERSION (V-5)
-#   L7-5: an unreadable VERSION stays an error; without SystemRoot C:\Windows is used; loading the file
+#   An unreadable VERSION stays an error; without SystemRoot C:\Windows is used; loading the file
 #   does not switch on strict mode in the caller's scope.
 #
 # Platform neutral: VERSION files live in $TestDrive, PSModulePath and SystemRoot are set by the tests and
-# put back right after each call (path logic with '\' is plain text processing, spec 4).
+# put back right after each call (path logic with '\' is plain text processing).
 
 BeforeAll {
     $script:RepoRoot = Split-Path -Parent $PSScriptRoot
@@ -197,7 +197,7 @@ Describe 'Get-SwInstalledVersion' {
         }
     }
 
-    Context 'Unreadable VERSION (V-6, L7-5)' {
+    Context 'Unreadable VERSION (V-6)' {
         It 'Throws when VERSION is a folder' {
             $root = New-VersionRoot -Name 'v6-folder' -Content $null
             New-Item -ItemType Directory -Path ([System.IO.Path]::Combine($root, 'VERSION')) | Out-Null
@@ -272,12 +272,12 @@ Describe 'Repair-SwModuleSearchPath' {
             Should -BeExactly 'D:\Tools;E:\WinDir\System32\WindowsPowerShell\v1.0\Modules'
     }
 
-    It 'Uses C:\Windows when SystemRoot is missing (L7-5)' {
+    It 'Uses C:\Windows when SystemRoot is missing' {
         (Invoke-ModulePathRepair -ModulePath 'D:\Tools' -SystemRoot $null -Edition Desktop).Path |
             Should -BeExactly "D:\Tools;$script:SystemModules"
     }
 
-    It 'Returns nothing and writes nothing to the host (spec 2.2)' {
+    It 'Returns nothing and writes nothing to the host' {
         $savedPath = $env:PSModulePath
         $savedRoot = $env:SystemRoot
         try {

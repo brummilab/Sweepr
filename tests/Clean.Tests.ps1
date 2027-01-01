@@ -465,7 +465,7 @@ Describe "Owner cache accounting" {
     }
 }
 
-Describe 'Review regressions: owner log and summary' {
+Describe 'Regressions: owner log and summary' {
     BeforeEach {
         Reset-CleanupStats
         Set-DryRunMode -Enabled $false

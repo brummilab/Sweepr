@@ -1,16 +1,16 @@
-# Sweepr Windows - sw features --restore tests (F-02c, Design Rev 3 section 16, decisions E18, E19)
+# Sweepr Windows - sw features --restore tests
 #
 # Platform neutral: the command functions are lifted out of bin\features.ps1 by AST extraction.
 # Every Windows cmdlet and winget is a stub plus a Mock, menu keys and the y/N answer come from
 # mockable helpers, the operations log and the restore list go to $TestDrive. Nothing real changes.
 #
-# Interface fixed by these tests (the implementer builds exactly this):
+# Interface these tests check:
 #
 #   bin\features.ps1
 #     param block gets  [switch]$Restore  (flag --restore); the script ends with
 #       Invoke-FeaturesCommand -DryRun:$DryRun -List:$List -AllUsersFuture:$AllUsersFuture -Restore:$Restore -ShowHelp:$ShowHelp
 #     Invoke-FeaturesCommand gets -Restore. Show-FeaturesHelp documents --restore.
-#     New mockable helpers (top-level functions):
+#     Mockable helpers (top-level functions):
 #       Test-FeaturesWingetAvailable                 -> [bool], true when winget can be run
 #       Invoke-FeaturesWinget -Arguments <string[]>  -> [int] exit code; the only place that runs winget
 #   sweepr.ps1: --restore resolves to -Restore (no more "Unknown option"), Show-SwHelp lists
@@ -55,7 +55,7 @@
 #   [A-Za-z0-9._~-], Restore.Type not matching the Kind (Store for App, Enable for OptionalFeature),
 #   Restore.Feature different from Target. A name must match [A-Za-z0-9][A-Za-z0-9._~-]*\z (a trailing newline
 #   is NOT allowed; Test-SweeprFeatureSafeName "SMB1Protocol`n" is $false).
-#   Catalog binding (lead decision): the file is user-writable, so what it asks for must also be allowed today.
+#   Catalog binding: the file is user-writable, so what it asks for must also be allowed today.
 #     - OptionalFeature record: offered and run only when the catalog has an entry with the same Id, the same
 #       Kind (OptionalFeature) and the record's Target is (-ceq) one of that entry's Match names. Otherwise it is
 #       not offered (it stays in the file untouched) and a warning line naming features-removed.json says
@@ -1206,7 +1206,7 @@ Describe "sw features --restore run" {
 }
 
 # ================================================================================================
-# Lead decision on festlegung 6: an app that is already there is restored by definition.
+# An app that is already there is restored by definition.
 # "Already installed" = Get-AppxPackage -Name <Target up to the first "_"> returns exactly one package.
 # Then: no winget call, RESTORED with "already installed" in the detail, record removed.
 # winget exit codes -1978335189 (0x8A15002B) and -1978335135 (0x8A150061) count the same way.
@@ -1294,7 +1294,7 @@ Describe "sw features --restore for apps that are already installed" {
 }
 
 # ================================================================================================
-# Lead decision after review F-02c: the list in the file never decides alone what is switched on or installed.
+# The list in the file never decides alone what is switched on or installed.
 Describe "sw features --restore is bound to the catalog" {
     BeforeEach { Initialize-FeatureEnvironment }
     AfterEach { Restore-FeatureEnvironment }

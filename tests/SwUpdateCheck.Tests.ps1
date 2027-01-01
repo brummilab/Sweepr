@@ -1,9 +1,9 @@
 # Sweepr - tests for lib\core\update_check.ps1
 #
-# Written from the spec only. Covers rules V-1 to V-24, the security invariants (spec 4) and the transition
-# names (L7-1: old names stay as forwarding functions, not aliases).
+# Covers rules V-1 to V-24, the security invariants and the transition
+# names (old names stay as forwarding functions, not aliases).
 #
-# Interface pinned here (spec 2.2, L7-2, L7-4):
+# Interface pinned here:
 #   Test-SwUpdateHintAllowed -CommandName <s> -Arguments <s[]>    $true/$false (V-1 to V-5)
 #   Start-SwUpdateProbe -RootDir <path> -Version <s> -Method <s>  opaque context or $null (V-6 to V-11, V-15, V-16, V-19, V-20)
 #   Get-SwUpdateHint -Context <ctx>                               hint text or nothing (V-21, V-22)
@@ -12,7 +12,7 @@
 #   Invoke-SwUpdateLookup                                         what the background command calls (V-15)
 #   Old names: Test-SweeprUpdateNoticeAllowed, Start-SweeprUpdateCheck, Show-SweeprUpdateNotice
 #
-# Assumptions these tests make where the spec leaves the mechanism open (listed as questions for the lead):
+# What these tests assume about the mechanism:
 #   - Start-SwBackgroundProcess gets the start data as parameters (any names): the absolute path of
 #     powershell.exe and the arguments with -EncodedCommand <base64>. The tests search all bound values.
 #   - V-1 "stderr not redirected" is asked through a mockable function Test-SwStdErrRedirected ($true when
@@ -472,7 +472,7 @@ Describe 'Sw update check' {
             [System.IO.File]::ReadAllText((Join-Path $script:CacheFile 'inner.txt')) | Should -Be 'keep'
         }
 
-        It 'Never uses Start-Process (spec 4.1)' {
+        It 'Never uses Start-Process' {
             $null = Invoke-Probe
             Should -Invoke Start-Process -Times 0 -Exactly -Scope It
         }
@@ -668,7 +668,7 @@ Describe 'Sw update check' {
         }
     }
 
-    Context 'Quoting of the background command (V-16, B-01)' {
+    Context 'Quoting of the background command (V-16)' {
         BeforeAll {
             $fixture = @'
 $script:SwFixtureRoot = $PSScriptRoot
@@ -784,7 +784,7 @@ function Invoke-SwUpdateLookup {
             @($normalized | Where-Object { $_ -in $cacheForms }).Count | Should -BeGreaterThan 0
             @(Get-ChildItem -LiteralPath $case.Base -Recurse -Force -Filter 'marker').Count | Should -Be 0
 
-            # Channel: the folded channel (spelling is the module's choice, spec 2.5 compares without case),
+            # Channel: the folded channel (spelling is the module's choice, compared without case),
             # character for character the same value the foreground put into the command.
             $channelArgs = @($result.ArgsHex | Where-Object { (ConvertTo-Hex ([string](-join @(for ($i = 0; $i -lt $_.Length; $i += 4) { [char][Convert]::ToInt32($_.Substring($i, 4), 16) }))).ToLowerInvariant()) -ceq (ConvertTo-Hex 'source') })
             $channelArgs.Count | Should -Be 1
@@ -1002,7 +1002,7 @@ function Invoke-SwUpdateLookup {
         }
     }
 
-    Context 'Transition names (L7-1)' {
+    Context 'Transition names' {
         It 'Keeps <Name> as a function, not an alias' -ForEach @(
             @{ Name = 'Test-SweeprUpdateNoticeAllowed' }
             @{ Name = 'Start-SweeprUpdateCheck' }

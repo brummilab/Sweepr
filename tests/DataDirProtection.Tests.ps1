@@ -1,4 +1,4 @@
-# Sweepr - the active data folder is protected from Sweepr's own cleanup (F-01i)
+# Sweepr - the active data folder is protected from Sweepr's own cleanup
 # A data folder (profile, portable <Root>\data or SWEEPR_DATA_DIR) can sit below a
 # cleanup target, e.g. an override below the temp folder. Config.ConfigPath and
 # Config.CachePath must then count as protected like a literal whitelist directory:

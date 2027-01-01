@@ -1,10 +1,10 @@
-# Sweepr - F-03c: the HTML report of sw check (Design Rev 4 section 20, decisions E24, E25, E28, E30)
+# Sweepr - tests for the HTML report of sw check
 #
 # `sw check --report` hands the result object to Invoke-SweeprCheckReport. This file pins that report.
 # Platform neutral: nothing real is read or changed. The folder of the report is a TestDrive folder, the
 # browser opener is a mock, the child process of the integration test has a private profile and temp folder.
 #
-# Interface fixed by these tests (the implementer builds exactly this in lib\core\report.ps1, plain ASCII,
+# Interface these tests check (lib\core\report.ps1, plain ASCII,
 # loaded by bin\check.ps1 after core\ui.ps1):
 #
 #   ConvertTo-SweeprCheckHtml -Result <object>          pure: returns ONE string, the whole HTML document. It

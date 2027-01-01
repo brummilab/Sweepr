@@ -1335,7 +1335,7 @@ Describe 'Write-SwHistoryText (H-3, H-7, H-13, H-17, S4)' {
 }
 
 # ====================================================================================================
-Describe 'bin/history.ps1: script shape and loading (H-18, 2.1)' {
+Describe 'bin/history.ps1: script shape and loading (H-18)' {
     It 'H-18 loads history.ps1 alone without output, files, base.ps1 or log.ps1, and twice in one scope' {
         $solo = [System.IO.Path]::Combine($TestDrive, 'solo-' + [guid]::NewGuid().ToString('N'))
         $work = [System.IO.Path]::Combine($TestDrive, 'solo-work-' + [guid]::NewGuid().ToString('N'))

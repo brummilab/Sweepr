@@ -4,7 +4,7 @@
 #
 # The rule numbers in the test names (CD-, CA-, S- and so on) number the rules and the safety invariants
 # of the behavior of the developer tool and application cleanup; each rule and invariant has at least one test.
-# The other files of this slice are SwCleanDevLoad, SwCleanDevScan, SwCleanDevOwnerPath, SwCleanDevOwnerRun,
+# The related files are SwCleanDevLoad, SwCleanDevScan, SwCleanDevOwnerPath, SwCleanDevOwnerRun,
 # SwCleanDevProcess, SwCleanDevEditors, SwCleanAppsGroups, SwCleanAppsMedia and SwCleanDevAppsSafety.
 #
 # Interface pinned here (new names, lib\clean\dev.ps1, loaded by dot-sourcing):

@@ -1,8 +1,8 @@
-# Sweepr Windows - tests for the one-liner bootstrap check.ps1 (repository root), Design Rev 4 §18/§21.
+# Sweepr Windows - tests for the one-liner bootstrap check.ps1 (repository root).
 #
 # check.ps1 is run as `iwr -useb .../check.ps1 | iex`, so these tests run its text the same way: as one
 # script in the global scope of a fresh runspace of this process (in-process, so environment changes
-# are visible here). Test seam the implementation must honour:
+# are visible here). What the tests replace, and how:
 #
 #   Downloads   Only through the command name `Invoke-WebRequest` (not module-qualified, not WebClient,
 #               not BITS), one call per file, e.g. `Invoke-WebRequest -Uri <url> -OutFile <file>

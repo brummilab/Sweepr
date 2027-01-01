@@ -1,6 +1,6 @@
-# Sweepr - F-03a: read-only cleanup potential as data (Get-SweeprCleanPreview)
+# Sweepr - read-only cleanup potential as data (Get-SweeprCleanPreview)
 #
-# Fixes the interface that `sw check` builds on, before it exists:
+# Checks the interface that `sw check` builds on:
 #   lib/clean/preview.ps1  Get-SweeprCleanPreview [-System] [-SkipExternalTools] [-GameMedia] [-GpuShaders]
 #
 # Result (one object, nothing else on the pipeline, nothing on the console):
@@ -27,7 +27,7 @@ BeforeAll {
     foreach ($module in @('core\base', 'core\log', 'core\ui', 'core\file_ops', 'clean\user', 'clean\caches', 'clean\dev', 'clean\apps', 'clean\system')) {
         . (Join-Path $script:LibDir "$module.ps1")
     }
-    # Missing until F-03a is implemented: the tests then fail on the missing function, not on loading.
+    # Without the file the tests fail on the missing function, not on loading.
     $previewScript = Join-Path $script:LibDir 'clean\preview.ps1'
     if (Test-Path -LiteralPath $previewScript) { . $previewScript }
 

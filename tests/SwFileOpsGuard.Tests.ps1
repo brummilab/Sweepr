@@ -118,7 +118,7 @@ BeforeDiscovery {
     )
 
 
-    # E36: the new names with their parameters (Mandatory ones are named, Position 0 where given).
+    # The new names with their parameters (Mandatory ones are named, Position 0 where given).
     $script:Interface = @(
         @{ Name = 'Test-SwSafePath'; Parameters = @('Path', 'WhitelistState'); Mandatory = @('Path'); Position0 = 'Path' }
         @{ Name = 'Get-SwPathSnapshot'; Parameters = @('Path', 'AllowLeafLink'); Mandatory = @(); Position0 = 'Path' }
@@ -2357,7 +2357,7 @@ Describe 'Interface of the guard functions' {
         $ErrorActionPreference = 'Stop'
     }
 
-    It 'E36 offers <Name> as a function with exactly the documented parameters' -ForEach $script:Interface {
+    It 'offers <Name> as a function with exactly the documented parameters' -ForEach $script:Interface {
         $command = Get-Command -Name $Name -CommandType Function -ErrorAction Stop
         $common = [System.Management.Automation.Cmdlet]::CommonParameters + [System.Management.Automation.Cmdlet]::OptionalCommonParameters
         $declared = @($command.Parameters.Keys | Where-Object { $_ -notin $common } | Sort-Object)
@@ -2373,7 +2373,7 @@ Describe 'Interface of the guard functions' {
         }
     }
 
-    It 'E36 gives the switch parameters of the guard functions the type switch' {
+    It 'gives the switch parameters of the guard functions the type switch' {
         (Get-Command Get-SwPathSnapshot).Parameters['AllowLeafLink'].ParameterType | Should -Be ([System.Management.Automation.SwitchParameter])
         (Get-Command Get-SwTreeItems).Parameters['SkipUnreadable'].ParameterType | Should -Be ([System.Management.Automation.SwitchParameter])
     }

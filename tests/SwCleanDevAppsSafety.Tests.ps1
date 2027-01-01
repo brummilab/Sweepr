@@ -5,7 +5,7 @@
 #
 # The rule numbers in the test names (CD-, CA-, S- and so on) number the rules and the safety invariants
 # of the behavior of the developer tool and application cleanup; each rule and invariant has at least one test.
-# The other files of this slice are SwCleanDevGroups, SwCleanDevLoad, SwCleanDevScan, SwCleanDevOwnerPath,
+# The related files are SwCleanDevGroups, SwCleanDevLoad, SwCleanDevScan, SwCleanDevOwnerPath,
 # SwCleanDevOwnerRun, SwCleanDevProcess, SwCleanDevEditors, SwCleanAppsGroups and SwCleanAppsMedia.
 #
 # Interface pinned here: the two files themselves (as text and as syntax trees), Invoke-SwDevCleanup,
@@ -803,7 +803,7 @@ Describe 'S-1 S-3 S-4 S-5 S-13 the forbidden list over <Name>' -ForEach $script:
         foreach ($function in $Functions) { (Get-DefinedFunctions $script:Ast) | Should -Contain $function -Because "$Name must define $function" }
     }
 
-    It 'CD-1 parses without errors and defines the functions of the slice' {
+    It 'CD-1 parses without errors and defines the functions it needs' {
         Assert-Defined $Functions
     }
 

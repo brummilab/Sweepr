@@ -1,10 +1,10 @@
 # Sweepr - tests for lib\core\ui.ps1
 #
-# Written from the spec only. Covers the load contract (2.1), rules V-1 to V-27 and the transition names
-# (L7-1: the five old names stay as forwarding functions, not aliases).
+# Covers the load contract, rules V-1 to V-27 and the transition names
+# (the five old names stay as forwarding functions, not aliases).
 #
-# Interface pinned here (spec 2.2):
-#   Get-SwConsoleSize                         hashtable Width, Height (V-1 to V-3; L7-6: width 0 = unreadable)
+# Interface pinned here:
+#   Get-SwConsoleSize                         hashtable Width, Height (V-1 to V-3; width 0 = unreadable)
 #   Measure-SwDisplayWidth -Text <s>          cells (V-4 to V-7)
 #   Format-SwSizeRow -Name -Size [-Suffix] [-NameWidth] [-KeepEnd]   one string (V-8 to V-16)
 #   Show-SwResultFrame -Heading [-Details]    frame on the host (V-17 to V-22)
@@ -19,7 +19,7 @@
 BeforeAll {
     $script:RepoRoot = Split-Path -Parent $PSScriptRoot
     $script:UiFile = Join-Path $script:RepoRoot 'lib\core\ui.ps1'
-    # Loaded alone on purpose: ui.ps1 loads base.ps1 and log.ps1 itself (2.1).
+    # Loaded alone on purpose: ui.ps1 loads base.ps1 and log.ps1 itself.
     . $script:UiFile
 
     $script:Palette = Get-SweeprDefaultColors
@@ -73,7 +73,7 @@ BeforeAll {
 }
 
 Describe 'Sw ui module loading' {
-    It 'Loads alone in a fresh session, twice, without output (2.1)' {
+    It 'Loads alone in a fresh session, twice, without output' {
         $file = "'" + $script:UiFile.Replace("'", "''") + "'"
         $script = @"
 . $file
@@ -100,7 +100,7 @@ Describe 'Get-SwConsoleSize' {
         $size.Height | Should -BeGreaterThan 0
     }
 
-    It 'Falls back to 80 x 24 in a host without a console window and never throws (V-2, L7-6)' {
+    It 'Falls back to 80 x 24 in a host without a console window and never throws (V-2)' {
         $ps = [PowerShell]::Create()
         try {
             $null = $ps.AddScript(". '$($script:UiFile.Replace("'", "''"))'; Get-SwConsoleSize")
@@ -220,7 +220,7 @@ Describe 'Format-SwSizeRow' {
         Mock Get-SwConsoleSize { @{ Width = $script:ConsoleWidth; Height = 24 } }
     }
 
-    Context 'Spec examples (V-14)' {
+    Context 'Examples (V-14)' {
         It 'Pads an ASCII name at width 60' {
             Format-SwSizeRow -Name 'Clash Party' -Size '443.4MB' |
                 Should -BeExactly ('Clash Party' + (' ' * 31) + ' ' + '   443.4MB')
@@ -497,7 +497,7 @@ Describe 'Show-SwLogo' {
     }
 }
 
-Describe 'Sw ui transition names (L7-1)' {
+Describe 'Sw ui transition names' {
     It 'Keeps <Name> as a function, not an alias' -ForEach @(
         @{ Name = 'Get-TerminalSize' }
         @{ Name = 'Get-TerminalTextWidth' }

@@ -1,5 +1,5 @@
 # Sweepr Windows - sw features: allowlist catalog, protection lock, read-only inventory, command text
-# (F-02a, design Rev 3 sections 13, 14, 15, 17). Every Windows cmdlet is mocked; nothing here changes a system.
+# Every Windows cmdlet is mocked; nothing here changes a system.
 
 BeforeAll {
     $script:WindowsDir = Split-Path -Parent $PSScriptRoot
@@ -207,10 +207,10 @@ Describe "Feature catalog" {
         $names | Should -Contain 'MicrosoftWindowsPowerShellV2'
     }
 
-    It "Leaves out the items deferred by decision E13" {
+    It "Leaves out Teams, Copilot, OneDrive, Recall, widgets and capabilities" {
         $all = @($script:Catalog | ForEach-Object { @(Get-Field $_ 'Match') })
         foreach ($name in $all) {
-            ([string]$name) | Should -Not -Match 'Teams|Copilot|OneDrive|Recall|Widget|Capability' -Because "$name is out of scope for v1"
+            ([string]$name) | Should -Not -Match 'Teams|Copilot|OneDrive|Recall|Widget|Capability' -Because "$name is not offered"
         }
     }
 

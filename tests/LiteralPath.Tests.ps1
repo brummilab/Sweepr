@@ -1,4 +1,4 @@
-# Sweepr - own data paths are literal paths (F-01h)
+# Sweepr - own data paths are literal paths
 # With the portable/override modes the data folder can have any name, also with
 # [ and ]. Those characters are wildcards for -Path, so every access to Sweepr's
 # own folders and files has to use -LiteralPath.
@@ -219,14 +219,14 @@ Describe 'purge_paths.txt in a data folder with brackets' {
         [IO.File]::GetLastWriteTime($script:ConfigFile) | Should -Be $time
     }
 
-    It 'Passes the purge_paths.txt path quoted to the editor (F-01k)' {
+    It 'Passes the purge_paths.txt path quoted to the editor' {
         Edit-SwPurgePaths
         $quoted = '"{0}"' -f $script:ConfigFile
         Should -Invoke Start-Process -Times 1 -Exactly -ParameterFilter { (@($ArgumentList) -join ' ') -ceq $quoted }
         Should -Invoke Start-Process -Times 1 -Exactly -ParameterFilter { ([string]$FilePath).EndsWith('notepad.exe', [StringComparison]::OrdinalIgnoreCase) }
     }
 
-    It 'Passes a purge_paths.txt path with spaces and parentheses quoted to the editor (F-01k)' {
+    It 'Passes a purge_paths.txt path with spaces and parentheses quoted to the editor' {
         $dir = Join-Path $script:Case 'Max Muster (old) [x]/config'
         $file = Join-Path $dir 'purge_paths.txt'
         New-Item -ItemType Directory -Path $dir -Force | Out-Null
@@ -259,7 +259,7 @@ Describe 'Own data paths use -LiteralPath in the source' {
     }
 }
 
-Describe 'clean whitelist in a data folder with brackets (F-01j)' {
+Describe 'clean whitelist in a data folder with brackets' {
     BeforeAll {
         # Dot-sourcing the command script defines Edit-SwWhitelist and runs nothing.
         . (Join-Path $script:ProjectRoot 'bin\clean.ps1')
@@ -320,7 +320,7 @@ Describe 'clean whitelist in a data folder with brackets (F-01j)' {
         Should -Invoke Start-Process -Times 1 -Exactly -ParameterFilter { (@($ArgumentList) -join ' ') -ceq $quoted }
     }
 
-    It 'Passes a whitelist path with spaces and parentheses quoted to the editor (F-01k)' {
+    It 'Passes a whitelist path with spaces and parentheses quoted to the editor' {
         $dir = Join-Path $script:Case 'Max Muster (old) [x]/config'
         $file = Join-Path $dir 'whitelist.txt'
         $script:Config = @{ WhitelistFile = $file }

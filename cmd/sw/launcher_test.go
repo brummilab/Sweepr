@@ -3,15 +3,15 @@ package main
 // Tests for the native launcher (behaviour rules V-1 to V-15).
 //
 // Two layers:
-//   - psLiteral / psCommandText (test seams decided in L7) are checked as pure
+//   - psLiteral / psCommandText (called directly by the tests) are checked as pure
 //     functions on every platform.
 //   - The built launcher is run as a black box. %SystemRoot% points at a
 //     temporary folder that holds a fake powershell.exe (a tiny Go program built
 //     by the tests), which records its arguments, working folder and selected
 //     environment variables and exits with a chosen code.
 //
-// Tests that need a real PowerShell run only when SWEEPR_TEST_PWSH names one
-// (L7-9); otherwise they are skipped, not failed.
+// Tests that need a real PowerShell run only when SWEEPR_TEST_PWSH names one;
+// otherwise they are skipped, not failed.
 
 import (
 	"bytes"
@@ -84,7 +84,7 @@ const launcherCommandTail = "; exit $LASTEXITCODE"
 
 // ---------------------------------------------------------------------------
 // Test-side decoder: an independent reading of a single-quoted literal as the
-// spec describes it (V-6, V-7). A quote character inside the literal must be
+// rules describe it (V-6, V-7). A quote character inside the literal must be
 // doubled with itself; an unpaired U+0027 closes it; any other unpaired quote
 // character would close it in PowerShell and is reported as an error.
 
@@ -160,7 +160,7 @@ func launcherEqualArgs(a, b []string) bool {
 // ---------------------------------------------------------------------------
 // psLiteral (V-6 to V-8)
 
-func TestPsLiteralSpecExamples(t *testing.T) {
+func TestPsLiteralExamples(t *testing.T) {
 	cases := []struct{ in, want string }{
 		{"it's", "'it''s'"},
 		{"Rock\u2019n", "'Rock\u2019\u2019n'"},
@@ -257,9 +257,9 @@ func TestPsLiteralRoundTripsGeneratedValues(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// psCommandText (section 2.2, V-9, V-10)
+// psCommandText (V-9, V-10)
 
-func TestPsCommandTextSpecExample(t *testing.T) {
+func TestPsCommandTextExample(t *testing.T) {
 	got := psCommandText(`C:\Program Files\Sweepr\sweepr.ps1`,
 		[]string{"clean", "--dry-run", "it's", "$env:USERPROFILE", "a b"})
 	want := `& 'C:\Program Files\Sweepr\sweepr.ps1' 'clean' '--dry-run' 'it''s' '$env:USERPROFILE' 'a b'; exit $LASTEXITCODE`
@@ -352,7 +352,7 @@ func TestPsCommandTextRoundTripsGeneratedArguments(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// Real PowerShell, literal level (optional, SWEEPR_TEST_PWSH, L7-9)
+// Real PowerShell, literal level (optional, SWEEPR_TEST_PWSH)
 
 // Prints every argument as UTF-16 code units, the PowerShell major version,
 // then exits 7.
@@ -367,7 +367,7 @@ func launcherRealPwsh(t *testing.T) string {
 	t.Helper()
 	p := os.Getenv("SWEEPR_TEST_PWSH")
 	if p == "" {
-		t.Skip("SWEEPR_TEST_PWSH not set; real PowerShell tests are optional (L7-9)")
+		t.Skip("SWEEPR_TEST_PWSH not set; real PowerShell tests are optional")
 	}
 	return p
 }
@@ -847,8 +847,8 @@ func launcherSameFile(t *testing.T, a, b string) bool {
 	return os.SameFile(ia, ib)
 }
 
-// launcherCheckCommand checks the recorded PowerShell arguments against
-// section 2.2 and returns the script path from the -Command text.
+// launcherCheckCommand checks the recorded PowerShell arguments and
+// returns the script path from the -Command text.
 func launcherCheckCommand(t *testing.T, rec launcherRecord, wantArgs []string) string {
 	t.Helper()
 	a := rec.Args

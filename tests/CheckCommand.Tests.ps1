@@ -1,14 +1,14 @@
-# Sweepr - F-03b: the sw check command (Design Rev 4 sections 19 and 21, decisions E23-E30)
+# Sweepr - tests for the sw check command
 #
 # `sw check` looks at the PC once and reports; it never changes anything. This file pins the
-# command without the HTML report (F-03c): --report only calls a hook.
+# command without the HTML report (see CheckReport.Tests.ps1): --report only calls a hook.
 #
 # Platform neutral: the command functions are lifted out of bin\check.ps1 by AST extraction, so its
 # top level never runs. The four data sources (Get-SweeprCleanPreview, Get-SweeprPurgePreview,
 # Get-SwHealth, Get-SweeprFeatureInventory) are mocks, every changing cmdlet is a mock that
 # throws, the profile is a fake one (C:\Users\Alice), nothing real is read or changed.
 #
-# Interface fixed by these tests (the implementer builds exactly this in bin\check.ps1, sweepr.ps1):
+# Interface these tests check (bin\check.ps1, sweepr.ps1):
 #
 #   bin\check.ps1 param block ([CmdletBinding()], plain ASCII):
 #       [switch]$Json, [switch]$Report, [Alias('no-open')] [switch]$NoOpen, [Alias('dry-run')] [switch]$DryRun,
@@ -26,11 +26,11 @@
 #     Get-CheckVersion              the Sweepr version string (mocked; the lifted code has no script path)
 #     Invoke-CheckCommand [-Json] [-Report] [-NoOpen] [-DryRun] [-ShowHelp]   the whole command
 #
-#   Report hook (F-03c builds it, in lib; this command only calls it):
+#   Report hook (in lib\core\report.ps1; this command only calls it):
 #       Invoke-SweeprCheckReport -Result <object> [-NoOpen]    returns the path of the report (or nothing)
 #     Called once, only with --report, after all four areas ran, with the result object below.
 #     -NoOpen is passed as $true exactly when --no-open was given (the hook opens the browser, not the
-#     command). If the function does not exist (F-03c not there yet) the command does not crash: it says
+#     command). If the function does not exist, the command does not crash: it says
 #     exactly "The report is not available in this version." and ends with exit code 1. (A hook that exists
 #     but throws gives another message and exit code 1 as well.)
 #
@@ -142,7 +142,7 @@ BeforeAll {
             Set-Item -Path "function:script:$name" -Value { param() }
         }
     }
-    # The report hook belongs to F-03c. A stub (global, so that it can be removed again) lets the tests mock it;
+    # The report hook has its own tests. A stub (global, so that it can be removed again) lets the tests mock it;
     # Initialize-CheckEnvironment defines it, Restore-CheckEnvironment removes it.
     function script:Remove-HookStub {
         # Not Remove-Item: that cmdlet is a throwing mock inside the tests.
@@ -429,7 +429,7 @@ BeforeAll {
         }
         Remove-HookStub
         if (-not $SkipHook) {
-            function global:Invoke-SweeprCheckReport { param($Result, [switch]$NoOpen) throw 'stub of the F-03c hook' }
+            function global:Invoke-SweeprCheckReport { param($Result, [switch]$NoOpen) throw 'stub of the report hook' }
             Mock Invoke-SweeprCheckReport {
                 $script:Order.Add('Report')
                 $script:Seen.Add("Report dry=$(Test-DryRunMode) oplog=$($env:SWEEPR_NO_OPLOG)")

@@ -1,6 +1,6 @@
-# Sweepr - F-03a: project artifacts as data (Get-SweeprPurgePreview)
+# Sweepr - project artifacts as data (Get-SweeprPurgePreview)
 #
-# Fixes the interface that `sw check` builds on. The discovery of `sw purge` lives in
+# Checks the interface that `sw check` builds on. The discovery of `sw purge` lives in
 #   lib/clean/projects.ps1  Get-SwPurgePreview, and the old name Get-SweeprPurgePreview forwards to it:
 #                           Get-SweeprPurgePreview -SearchPaths <string[]>
 #                             [-MaxDepth <int> = 4] [-MaxSecondsPerRoot <int> = 15] [-MaxTotalSeconds <int>]
@@ -31,7 +31,7 @@ BeforeAll {
     foreach ($module in @('core\base', 'core\log', 'core\ui', 'core\file_ops')) {
         . (Join-Path $script:LibDir "$module.ps1")
     }
-    # Missing until F-03a is implemented: the tests then fail on the missing function, not on loading.
+    # Without the file the tests fail on the missing function, not on loading.
     $projectsScript = Join-Path $script:LibDir 'clean\projects.ps1'
     if (Test-Path -LiteralPath $projectsScript) { . $projectsScript }
 

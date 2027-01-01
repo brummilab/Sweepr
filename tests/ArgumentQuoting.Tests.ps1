@@ -1,4 +1,4 @@
-# B-01: values that lib code embeds as '...' literals into PowerShell source for a
+# Values that lib code embeds as '...' literals into PowerShell source for a
 # child process (-EncodedCommand) must arrive as exactly one unchanged value.
 # PowerShell reads U+2018, U+2019, U+201A and U+201B as single quotes too, so a
 # path or argument holding one must not end the literal or run a command.

@@ -493,7 +493,7 @@ Describe 'System File Checker results' {
     }
 }
 
-Describe 'Review regressions: health summary' {
+Describe 'Regressions: health summary' {
     BeforeEach { Initialize-Optimize }
     AfterEach { Stop-Optimize }
 
