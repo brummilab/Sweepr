@@ -611,9 +611,8 @@ function Get-SwSetupStepSeconds {
 function Get-SwSetupUndoProblem {
     # Why the way back cannot start, or $null. Before its first step every part of the previous version must
     # still be there; afterwards there is no other direction left.
-    param([string]$Root)
+    param([string]$Root, [psobject]$Journal)
 
-    $journal = Read-SwSetupJournal -Root $Root
     if ($journal.Problem) { throw $journal.Problem }
     if ($journal.State -eq 'Undo') { return $null }
     if ($journal.State -ne 'Swap') { return Get-SwSetupBrokenMessage -Root $Root -Reason 'its journal is not valid' }
@@ -669,12 +668,12 @@ function Undo-SwSetupSwap {
         $old = [System.IO.Path]::Combine($work, 'old')
         $back = [System.IO.Path]::Combine($work, 'back')
         $copy = [System.IO.Path]::Combine($work, 'copy')
-        $result.Message = Get-SwSetupUndoProblem -Root $Root
+        $journal = Read-SwSetupJournal -Root $Root
+        $result.Message = Get-SwSetupUndoProblem -Root $Root -Journal $journal
         if ($result.Message) {
             $result.Refused = $true
             return $result
         }
-        $journal = Read-SwSetupJournal -Root $Root
 
         # Read before the first step: is the router of the new version in place?
         $last = $journal.Units[-1]
