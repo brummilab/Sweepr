@@ -1,9 +1,9 @@
-# Sweepr - syntax tree tests for the setup modules lib\setup\recovery.ps1, folder.ps1 and integration.ps1: where they
-# may delete, write, change the registry or read the environment, and that they start no program, use no network and
-# end no process.
+# Sweepr - syntax tree tests for the setup modules lib\setup\recovery.ps1, folder.ps1, integration.ps1 and
+# removal.ps1: where they may delete, write, change the registry or read the environment, that they start no program,
+# use no network and end no process, and that no file name is compared by culture.
 #
-# The checker works with positive lists. Every command of the three files must be a function of these files or be on
-# the command list; aliases are therefore refused too. Each kind of call that changes something is allowed only in the
+# The checker works with positive lists. Every command of these files must be a function of the setup modules or be
+# on the command list; aliases are therefore refused too. Each kind of call that changes something is allowed only in the
 # functions named for it. The mutant tests hold the checker to account: a copy of a file with extra lines must be
 # found. The copies are only parsed, never run.
 #
@@ -11,7 +11,7 @@
 #   - No test needs real Windows; the files are only parsed.
 
 BeforeDiscovery {
-    $script:Files = @(@{ File = 'recovery.ps1' }, @{ File = 'folder.ps1' }, @{ File = 'integration.ps1' })
+    $script:Files = @(@{ File = 'recovery.ps1' }, @{ File = 'folder.ps1' }, @{ File = 'integration.ps1' }, @{ File = 'removal.ps1' })
 
     $script:Mutants = @(
         @{ Label = 'Remove-Item'; Extra = 'Remove-Item -LiteralPath C:\Example\a' }
@@ -70,6 +70,8 @@ BeforeAll {
         'Read-SwRegistryKey', 'Resolve-SwSafePath', 'Get-SwInstalledVersion', 'Test-SwPortable', 'Write-SwDebug',
         'Get-SwUninstallSessionType', 'Get-SwUninstallMachineVariable', 'Get-SwUninstallSystemFolder'
     )
+    # What removal.ps1 needs besides: the log, the console and the size of the cache for the preview.
+    $script:RemovalCommands = @('Write-SwOperation', 'Read-Host', 'Test-SwInteractiveOutput', 'Format-SwByteSize')
     # Method names that change nothing; folder.ps1 and integration.ps1 call no other ones outside the named functions.
     $script:Reading = @(
         'ToString', 'Trim', 'TrimStart', 'TrimEnd', 'ToUpper', 'ToLower', 'ToUpperInvariant', 'ToLowerInvariant', 'Equals', 'StartsWith', 'EndsWith',
@@ -101,6 +103,16 @@ BeforeAll {
         }
         ''
     }
+    # True for & $Variable where the variable is a [scriptblock] parameter of the function around the call.
+    function script:Test-ScriptBlockCall($Command) {
+        $first = $Command.CommandElements[0]
+        if ($first -isnot [System.Management.Automation.Language.VariableExpressionAst]) { return $false }
+        $parent = $Command.Parent
+        while ($null -ne $parent -and $parent -isnot [System.Management.Automation.Language.FunctionDefinitionAst]) { $parent = $parent.Parent }
+        if ($null -eq $parent -or $null -eq $parent.Body.ParamBlock) { return $false }
+        @($parent.Body.ParamBlock.Parameters | Where-Object {
+                $_.Name.VariablePath.UserPath -ieq $first.VariablePath.UserPath -and $_.StaticType -eq [scriptblock] }).Count -eq 1
+    }
     function script:Find-Nodes($Ast, [type]$Type) {
         @($Ast.FindAll({ param($n) $n -is $Type }.GetNewClosure(), $true))
     }
@@ -109,7 +121,14 @@ BeforeAll {
     function script:Get-Violations([string]$Path, [string]$Name) {
         $ast = Get-FileAst $Path
         $found = [System.Collections.Generic.List[string]]::new()
-        $defined = @(foreach ($file in 'recovery.ps1', 'folder.ps1', 'integration.ps1') {
+        $modules = @('recovery.ps1', 'folder.ps1', 'integration.ps1')
+        $commands = $script:Commands
+        # removal.ps1 stands on the swap too.
+        if ($Name -eq 'removal.ps1') {
+            $modules += 'swap.ps1', 'removal.ps1'
+            $commands += $script:RemovalCommands
+        }
+        $defined = @(foreach ($file in $modules) {
                 $other = [System.IO.Path]::Combine($script:SetupFolder, $file)
                 if ([System.IO.File]::Exists($other)) {
                     Find-Nodes (Get-FileAst $other) ([System.Management.Automation.Language.FunctionDefinitionAst]) | ForEach-Object { [string]$_.Name }
@@ -124,8 +143,12 @@ BeforeAll {
                 if ($where -ne '' -or $Name -eq 'recovery.ps1') { $found.Add("line ${line}: dot-sourcing") }
                 continue
             }
-            if ($null -eq $called) { $found.Add("line ${line}: a call with a name that is not a literal"); continue }
-            if (($script:Commands -notcontains $called) -and ($defined -notcontains $called)) { $found.Add("line ${line}: the command $called is not on the list"); continue }
+            if ($null -eq $called) {
+                # removal.ps1 repeats a deletion: & may run a script block that the function takes as such.
+                if ($Name -eq 'removal.ps1' -and (Test-ScriptBlockCall $command)) { continue }
+                $found.Add("line ${line}: a call with a name that is not a literal"); continue
+            }
+            if (($commands -notcontains $called) -and ($defined -notcontains $called)) { $found.Add("line ${line}: the command $called is not on the list"); continue }
             $elements = @($command.CommandElements | Select-Object -Skip 1)
             $parameters = @($elements | Where-Object { $_ -is [System.Management.Automation.Language.CommandParameterAst] } | ForEach-Object { [string]$_.ParameterName })
             if ($called -ieq 'ForEach-Object') {
@@ -190,6 +213,10 @@ BeforeAll {
                 if ($where -in 'New-SwSetupShortcut', 'Write-SwSetupShortcutFile' -and $method -eq 'CreateDirectory') { continue }
                 if ($where -eq 'Set-SwSetupUserPath' -and $method -in 'OpenSubKey', 'OpenBaseKey') { continue }
             }
+            # removal.ps1 takes the write protection from a file of its own before it tries to open it.
+            if ($Name -eq 'removal.ps1' -and $where -eq 'Test-SwSetupRemovable' -and $method -eq 'SetAttributes') { continue }
+            # The time a repeated deletion may take.
+            if ($Name -eq 'removal.ps1' -and $method -eq 'StartNew' -and $type -match 'Diagnostics\.Stopwatch\z') { continue }
             if ($method -ieq 'new') { continue }
             if ($method -ieq 'Open') {
                 if (@($arguments | Where-Object { $_ -match 'Write|Create|Append|Truncate' }).Count -gt 0) { $found.Add("line ${line}: Open for writing in a reading function") }
@@ -265,7 +292,7 @@ Describe 'Setup modules: syntax tree' {
     }
 
     It 'S-5 finds <Label> added to a copy of each module' -ForEach $script:Mutants {
-        foreach ($file in 'recovery.ps1', 'folder.ps1', 'integration.ps1') {
+        foreach ($file in 'recovery.ps1', 'folder.ps1', 'integration.ps1', 'removal.ps1') {
             $path = [System.IO.Path]::Combine($script:SetupFolder, $file)
             [System.IO.File]::Exists($path) | Should -BeTrue
             $copy = Join-Path $TestDrive ([guid]::NewGuid().ToString('N') + '.ps1')
@@ -286,7 +313,7 @@ function Get-SwSetupContent {
     $null -eq ('Example.Type' -as [type])
 }
 '@
-        foreach ($file in 'recovery.ps1', 'folder.ps1', 'integration.ps1') {
+        foreach ($file in 'recovery.ps1', 'folder.ps1', 'integration.ps1', 'removal.ps1') {
             $path = [System.IO.Path]::Combine($script:SetupFolder, $file)
             [System.IO.File]::Exists($path) | Should -BeTrue
             $copy = Join-Path $TestDrive ([guid]::NewGuid().ToString('N') + '.ps1')
