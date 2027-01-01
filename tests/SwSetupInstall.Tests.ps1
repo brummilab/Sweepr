@@ -983,6 +983,20 @@ Describe 'Setup installer: setup of a Git clone' {
         }
     }
 
+    It 'S-4 replaces a starter that is a link and leaves the file it leads to' -Skip:([System.Environment]::OSVersion.Platform -eq [System.PlatformID]::Win32NT) {
+        # Windows lets only administrators create a link to a file.
+        $elsewhere = Join-Path $script:Case.Work 'elsewhere.cmd'
+        [System.IO.File]::WriteAllText($elsewhere, 'not a starter')
+        $starters = @('sw.cmd', 'sweepr.cmd' | ForEach-Object { Join-Path $script:Case.Source $_ })
+        foreach ($starter in $starters) { $null = New-Item -ItemType SymbolicLink -Path $starter -Target $elsewhere -ErrorAction Stop }
+        Invoke-Setup @{ InstallDir = $script:Case.Source; NoPrompt = $true } | Should -Be 0
+        [System.IO.File]::ReadAllText($elsewhere) | Should -BeExactly 'not a starter'
+        foreach ($starter in $starters) {
+            ([int]([System.IO.File]::GetAttributes($starter) -band [System.IO.FileAttributes]::ReparsePoint)) | Should -Be 0
+            [System.IO.File]::ReadAllText($starter) | Should -Match 'sweepr\.ps1'
+        }
+    }
+
     It 'LC-4 does not write a starter that already has its content' {
         Invoke-Setup @{ InstallDir = $script:Case.Source; NoPrompt = $true } | Should -Be 0
         $then = [datetime]::new(2000, 1, 1, 0, 0, 0, [System.DateTimeKind]::Utc)
