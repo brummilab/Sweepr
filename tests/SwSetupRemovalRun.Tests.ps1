@@ -63,7 +63,10 @@ BeforeAll {
     }
     function Read-Host {
         param($Prompt)
-        $script:Asked.Add([pscustomobject]@{ Prompt = [string]$Prompt; Output = (Get-Output); Snapshot = (Get-Snapshot) })
+        # A test can take the right to list a folder: there is no snapshot then.
+        $snapshot = $null
+        try { $snapshot = Get-Snapshot } catch { $null = $_ }
+        $script:Asked.Add([pscustomobject]@{ Prompt = [string]$Prompt; Output = (Get-Output); Snapshot = $snapshot })
         # What another program does while the question is open.
         if ($null -ne $script:OnAsk) { & $script:OnAsk }
         if ($script:Answers.Count -eq 0) { return '' }
@@ -997,6 +1000,88 @@ Describe 'Removing the integration of a Git clone (LD-2)' {
         Get-Output | Should -Match ([regex]::Escape($script:MsgCloneRemoved))
         Get-Output | Should -Match ([regex]::Escape("The Git clone was not touched: $($script:Root)"))
         Get-Output | Should -Not -Match ([regex]::Escape($script:MsgRemoved))
+    }
+
+    It 'Does not say that the cache was removed when it stays: <Case> (LD-8)' -ForEach @(
+        @{ Case = 'it is linked' }
+        @{ Case = 'it holds a Git clone' }
+        @{ Case = 'a Git clone turns up while it is emptied' }
+        @{ Case = 'it cannot be deleted whole because a folder in it cannot be listed' }
+        @{ Case = 'Windows names another profile' }
+    ) {
+        New-Clone
+        $closed = $null
+        if ($Case -eq 'it is linked') {
+            $target = Join-Parts $script:Case 'elsewhere'
+            [System.IO.Directory]::Move($script:Cache, $target)
+            New-Link $script:Cache $target
+        }
+        elseif ($Case -eq 'it holds a Git clone') { Write-Text (Join-Parts $script:Cache 'dotfiles' '.git' 'HEAD') 'ref: refs/heads/main' }
+        elseif ($Case -eq 'a Git clone turns up while it is emptied') {
+            foreach ($name in 'one', 'two') { Write-Text (Join-Parts $script:Cache $name 'a.bin') "cached $name" }
+            $script:Added = $false
+            $script:After = {
+                param($Path)
+                if ($script:Added) { return }
+                foreach ($name in 'one', 'two') {
+                    if ($Path -ne (Join-Parts $script:Cache $name 'a.bin')) { continue }
+                    $other = 'one'
+                    if ($name -eq 'one') { $other = 'two' }
+                    Write-Text (Join-Parts $script:Cache $other '.git' 'HEAD') 'ref: refs/heads/main'
+                    $script:Added = $true
+                }
+            }
+        }
+        elseif ($Case -eq 'Windows names another profile') { $script:Config.CachePath = Join-Parts $script:Case 'Users' 'Other' '.cache' 'sweepr' }
+        else {
+            $closed = Join-Parts $script:Cache 'closed'
+            Write-Text (Join-Parts $closed 'a.bin') 'cached'
+        }
+        try {
+            if ($closed) {
+                if ($script:IsWindowsHost) {
+                    $identity = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
+                    $rule = New-Object System.Security.AccessControl.FileSystemAccessRule($identity, 'ListDirectory', 'Deny')
+                    $acl = Get-Acl -LiteralPath $closed
+                    $acl.AddAccessRule($rule)
+                    Set-Acl -LiteralPath $closed -AclObject $acl
+                }
+                else { & chmod 000 $closed }
+                $denied = $false
+                try { $null = [System.IO.Directory]::GetFileSystemEntries($closed) } catch { $denied = $true }
+                if (-not $denied) { Set-ItResult -Skipped -Because 'this account can list every folder'; return }
+            }
+            Invoke-Remove -Answer 'y', 'y' | Should -Be 0
+        }
+        finally {
+            if ($closed) {
+                if ($script:IsWindowsHost) {
+                    $acl = Get-Acl -LiteralPath $closed
+                    $null = $acl.RemoveAccessRule($rule)
+                    Set-Acl -LiteralPath $closed -AclObject $acl
+                }
+                else { & chmod 755 $closed }
+            }
+        }
+        @(Get-Lines '^\W*Kept: .*sweepr.*\.cache|^\W*Kept: .*\.cache.*sweepr').Count | Should -BeGreaterThan 0
+        $said = @(Get-Lines '(was|were) removed')
+        $said.Count | Should -Be 1
+        $said[0] | Should -Match 'PATH entry'
+        $said[0] | Should -Match 'shortcut'
+        $said[0] | Should -Not -Match 'cache'
+        Get-Output | Should -Match ([regex]::Escape("The Git clone was not touched: $($script:Root)"))
+    }
+
+    It 'Does not say that the cache was removed while SWEEPR_DATA_DIR leaves it out (LD-6)' {
+        New-Clone
+        $data = Join-Parts $script:Case 'daten'
+        Write-Text (Join-Parts $data 'cache' 'sizes.json') 'mine'
+        $env:SWEEPR_DATA_DIR = $data
+        $script:Config = @{ ConfigPath = (Join-Parts $data 'config'); CachePath = (Join-Parts $data 'cache'); WhitelistFile = (Join-Parts $data 'config' 'whitelist.txt') }
+        Invoke-Remove -Answer 'y' | Should -Be 0
+        $said = @(Get-Lines '(was|were) removed')
+        $said.Count | Should -Be 1
+        $said[0] | Should -Not -Match 'cache'
     }
 
     It 'Leaves a clone that also has a valid file list (LD-2)' {

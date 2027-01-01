@@ -71,7 +71,10 @@ BeforeAll {
     }
     function Read-Host {
         param($Prompt)
-        $script:Asked.Add([pscustomobject]@{ Prompt = [string]$Prompt; Output = (Get-Output); Snapshot = (Get-Snapshot) })
+        # A test can take the right to list a folder: there is no snapshot then.
+        $snapshot = $null
+        try { $snapshot = Get-Snapshot } catch { $null = $_ }
+        $script:Asked.Add([pscustomobject]@{ Prompt = [string]$Prompt; Output = (Get-Output); Snapshot = $snapshot })
         # What another program does while the question is open.
         if ($null -ne $script:OnAsk) { & $script:OnAsk }
         if ($script:Answers.Count -eq 0) { return '' }
@@ -811,6 +814,48 @@ Describe 'Held and unreadable files (LD-7)' {
         [System.IO.Directory]::Exists($script:Root) | Should -BeFalse
     }
 
+    It 'Waits no longer than SwSetupRetrySeconds for all held core files together (LD-7)' {
+        # What an ordinary removal takes on this machine.
+        $watch = [System.Diagnostics.Stopwatch]::StartNew()
+        (Invoke-Removal).Success | Should -BeTrue
+        $ordinary = $watch.Elapsed.TotalSeconds
+
+        New-Install
+        $held = @(foreach ($name in 'bin/remove.ps1', 'lib/core/base.ps1', 'lib/core/ui.ps1', 'sw.cmd', 'sweepr.cmd', 'install.ps1') { Join-Relative $script:Root $name })
+        $script:Refused = $held
+        $script:SwSetupRetrySeconds = 2
+        try {
+            $watch.Restart()
+            Invoke-Remove -Answer 'y', 'y' | Should -Be 1
+            $taken = $watch.Elapsed.TotalSeconds
+        }
+        finally { $script:SwSetupRetrySeconds = 1 }
+        # Waiting for each file on its own takes twelve seconds.
+        $taken | Should -BeLessThan ($ordinary + 6)
+        foreach ($path in $held) {
+            $script:Order | Should -Contain $path -Because 'every held file is still tried'
+            Get-Output | Should -Match (Get-IncompleteMessage $path 'Install Sweepr again, then run sw remove\.')
+        }
+    }
+
+    It 'Names what it finds while deleting also when <Case> cannot be deleted later (LD-8)' -ForEach @(
+        @{ Case = 'a cache file' }
+        @{ Case = 'a settings file' }
+        @{ Case = 'the PATH entry' }
+        @{ Case = 'a core file' }
+    ) {
+        if ($Case -eq 'a cache file') { $script:Refused = @(Join-Parts $script:Cache 'sizes.json') }
+        elseif ($Case -eq 'a settings file') { $script:Refused = @(Join-Parts $script:Settings 'whitelist.txt') }
+        elseif ($Case -eq 'the PATH entry') { $script:PathFails = $true }
+        else { $script:Refused = @(Join-Relative $script:Root 'lib/core/ui.ps1') }
+        # Changed after the plan: only the deletion finds out.
+        $script:Changed = Join-Parts $script:Root 'bin' 'clean.ps1'
+        $script:OnAsk = { Write-Text $script:Changed 'edited meanwhile' }
+        Invoke-Remove -Answer 'y', 'y' | Should -Be 1
+        Get-Output | Should -Match 'Sweepr was not removed completely: '
+        Get-KeptLines $script:Changed 'changed after installation' | Should -HaveCount 1
+    }
+
     It 'Names what it keeps also when <Case> cannot be deleted (LD-8)' -ForEach @(
         @{ Case = 'a program file'; Name = 'bin/clean.ps1' }
         @{ Case = 'a cache file'; Name = '' }
@@ -1021,7 +1066,7 @@ Describe 'Rests in the work folder (LD-8)' {
         $script:Work = Join-Parts $script:Root '.sweepr-update'
     }
 
-    It 'Does not report success while <Entry> cannot be deleted (LD-8)' -ForEach @(
+    It 'Stops before the first program file while <Entry> cannot be deleted, and the next run clears all (LD-7)' -ForEach @(
         @{ Entry = 'new/lib/x.ps1' }
         @{ Entry = 'copy/sweepr.ps1' }
         @{ Entry = 'swap.tmp' }
@@ -1029,14 +1074,38 @@ Describe 'Rests in the work folder (LD-8)' {
     ) {
         $path = Join-Relative $script:Work $Entry
         Write-Text $path "left $Entry"
+        Add-Own
         $script:Held["left $Entry"] = $true
+        # Program files, cache, settings, shortcut and PATH entry are all still as they are.
+        $before = Get-Snapshot
         Invoke-Remove -Answer 'y', 'y' | Should -Be 1
         $top = Join-Parts $script:Work $Entry.Split('/')[0]
-        Get-Output | Should -Match ('Sweepr was not removed completely: ' + [regex]::Escape($top) + '[^\n]*: [^\n]+\. Install Sweepr again, then run sw remove\.')
-        Get-Output | Should -Not -Match 'Sweepr was removed'
+        Get-Output | Should -Match ('Sweepr was not removed completely: ' + [regex]::Escape($top) + '[^\n]*: [^\n]+\. Run the command again\.')
+        Get-Output | Should -Not -Match 'Install Sweepr again|Sweepr was removed'
+        Get-KeptLines (Join-Parts $script:Root 'notizen.txt') 'not from Sweepr' | Should -HaveCount 1
         @($script:Log | Where-Object { $_.Action -ceq 'FAILED' }).Count | Should -BeGreaterThan 0
+        @($script:Log | Where-Object { $_.Action -ceq 'REMOVED' }) | Should -BeNullOrEmpty
         $script:Held.Clear()
-        [System.IO.File]::ReadAllText($path) | Should -BeExactly "left $Entry"
+        Get-Snapshot | Should -Be $before
+
+        Invoke-Remove -Answer 'y', 'y' | Should -Be 0
+        Get-Output | Should -Match 'Sweepr was removed\.'
+        [System.IO.File]::Exists($path) | Should -BeFalse
+        [System.IO.File]::Exists((Join-Parts $script:Root 'sweepr.ps1')) | Should -BeFalse
+        [System.IO.File]::Exists($script:Shortcut) | Should -BeFalse
+    }
+
+    It 'Clears what an update staged before it deletes the first program file (LD-7)' {
+        $staged = @((Join-Relative $script:Work 'new/lib/x.ps1'), (Join-Relative $script:Work 'copy/sweepr.ps1'))
+        foreach ($path in $staged) { Write-Text $path 'staged' }
+        $files = @(Get-Files $script:Root | Where-Object { $_ -notlike '.sweepr-update/*' } | ForEach-Object { Join-Relative $script:Root $_ })
+        (Invoke-Removal).Success | Should -BeTrue
+        $first = @($files | ForEach-Object { $script:Order.IndexOf($_) } | Where-Object { $_ -ge 0 } | Sort-Object)[0]
+        foreach ($path in $staged) {
+            $at = $script:Order.IndexOf($path)
+            $at | Should -BeGreaterThan -1 -Because "$path is removed"
+            $at | Should -BeLessThan $first -Because "$path goes before the program"
+        }
     }
 
     It 'Keeps <Entry>, which is not from Sweepr, and names it (LD-8)' -ForEach @(
@@ -1113,11 +1182,13 @@ Describe 'The preview only reads (LD-3)' {
 }
 
 Describe 'A removal stopped with Ctrl+C (LD-8)' {
-    It 'Logs what was deleted when it is stopped during the <When> (LD-8)' -ForEach @(
+    It 'Logs what was deleted and names what stays when it is stopped during the <When> (LD-8)' -ForEach @(
         @{ When = 'cache' }
         @{ When = 'settings' }
     ) {
         New-Install
+        Write-Text (Join-Parts $script:Root 'notizen.txt') 'my notes'
+        Write-Text (Join-Parts $script:Root 'bin' 'clean.ps1') 'edited'
         $signal = Join-Parts $script:Case 'paused'
         $pause = $script:Cache
         if ($When -eq 'settings') { $pause = $script:Settings }
@@ -1185,6 +1256,9 @@ Describe 'A removal stopped with Ctrl+C (LD-8)' {
             foreach ($folder in $script:Cache, $script:Settings) {
                 @($lines | Where-Object { $_.StartsWith("REMOVED|$folder|", [System.StringComparison]::OrdinalIgnoreCase) }).Count | Should -Be 1 -Because ($lines -join '; ')
             }
+        }
+        foreach ($kept in "$(Join-Parts $script:Root 'notizen.txt') (not from Sweepr)", "$(Join-Parts $script:Root 'bin' 'clean.ps1') (changed after installation)") {
+            @($lines | Where-Object { $_ -eq "output: Kept: $kept" }).Count | Should -Be 1 -Because ($lines -join '; ')
         }
         $lock = Open-SwSetupLock -Root $script:Root
         try { $lock | Should -Not -BeNullOrEmpty }
@@ -1269,6 +1343,119 @@ Describe 'A data folder with a Git clone or the program folder (LD-6)' {
         $result.Success | Should -BeTrue -Because $result.Message
         @(Get-Entries $data | Where-Object { $_ -notlike 'dotfiles/*' }) | Should -Be $before
         @($result.Kept | Where-Object { $_.Reason -ceq $script:GitReason }).Count | Should -Be 1
+    }
+}
+
+Describe 'A data folder that cannot be read whole (LD-6)' {
+    BeforeEach {
+        New-Install
+        # A clone in a folder that the listing can be refused for. Bare: not a clone yet.
+        function script:Add-Closed([string]$Data, [switch]$Bare) {
+            $folder = Join-Parts $Data 'dotfiles'
+            if (-not $Bare) { Add-GitEntry $folder }
+            Write-Text (Join-Parts $folder 'work.txt') 'my work'
+            return $folder
+        }
+        # A run that deletes what it had to keep leaves no folder to give the right back for.
+        function script:Restore-Listing([string]$Folder) {
+            if ([System.IO.Directory]::Exists($Folder)) { Set-Listing $Folder $true }
+        }
+        function script:Test-Denied([string]$Folder) {
+            try { $null = [System.IO.Directory]::GetFileSystemEntries($Folder) } catch { return $true }
+            return $false
+        }
+    }
+
+    It 'Keeps <Folder>/sweepr whole while a folder in it cannot be listed <When> (LD-6)' -ForEach @(
+        foreach ($folderName in '.cache', '.config') {
+            foreach ($time in 'all along', 'only when the plan is made', 'up to the look before deleting', 'only after the plan') {
+                @{ Folder = $folderName; When = $time }
+            }
+        }
+    ) {
+        $data = Join-Parts $script:Known.Profile $Folder 'sweepr'
+        # For the plan to see no clone in the last case, it turns up with the refusal.
+        $script:Closed = Add-Closed $data -Bare:($When -eq 'only after the plan')
+        $script:Data = $data + [System.IO.Path]::DirectorySeparatorChar
+        $script:Before = Get-Entries $data
+        try {
+            Set-Listing $script:Closed $false
+            if (-not (Test-Denied $script:Closed)) { Set-ItResult -Skipped -Because 'this account can list every folder'; return }
+            if ($When -eq 'only after the plan') { Set-Listing $script:Closed $true }
+            # The questions come between the plan and the removal.
+            if ($When -eq 'only when the plan is made') { $script:OnAsk = { Restore-Listing $script:Closed } }
+            if ($When -eq 'only after the plan') {
+                $script:OnAsk = {
+                    if (Test-Denied $script:Closed) { return }
+                    Add-GitEntry $script:Closed
+                    $script:Before = Get-Entries ([System.IO.Path]::GetDirectoryName($script:Closed))
+                    Set-Listing $script:Closed $false
+                }
+            }
+            # Listable again as soon as something of the folder is deleted.
+            $script:After = { param($Path) if ($Path.StartsWith($script:Data, [System.StringComparison]::OrdinalIgnoreCase)) { Restore-Listing $script:Closed } }
+            $code = Invoke-Remove -Answer 'y', 'y'
+        }
+        finally { Restore-Listing $script:Closed }
+        $code | Should -Be 0
+        Get-Entries $data | Should -Be $script:Before
+        Get-KeptLines $data 'cannot be read' | Should -HaveCount 1
+        Get-Output | Should -Match 'Sweepr was removed\.'
+        [System.IO.Directory]::Exists($script:Root) | Should -BeFalse
+    }
+
+    It 'Says in the preview that <Folder>/sweepr stays while a folder in it cannot be listed (LD-6)' -ForEach @(
+        @{ Folder = '.cache' }
+        @{ Folder = '.config' }
+    ) {
+        $data = Join-Parts $script:Known.Profile $Folder 'sweepr'
+        $closed = Add-Closed $data
+        $before = Get-Snapshot
+        Set-Listing $closed $false
+        try {
+            if (-not (Test-Denied $closed)) { Set-ItResult -Skipped -Because 'this account can list every folder'; return }
+            Invoke-Remove -DryRun | Should -Be 0
+        }
+        finally { Set-Listing $closed $true }
+        Get-KeptLines $data 'cannot be read' 'Would keep' | Should -HaveCount 1
+        @(Get-Lines ('^\W*Would (remove|ask first): ' + [regex]::Escape($data))) | Should -BeNullOrEmpty
+        Get-Snapshot | Should -Be $before
+    }
+
+    It 'Leaves a clone when <Entry> turns up <Where> a cache folder that was not listed yet (LD-6)' -ForEach @(
+        @{ Entry = 'a .git folder'; Where = 'at the top of'; Below = '' }
+        @{ Entry = 'a .git file'; Where = 'at the top of'; Below = '' }
+        @{ Entry = 'a .git folder'; Where = 'deeper inside'; Below = 'src' }
+    ) {
+        # Two folders alike: whichever is emptied first, the other one has not been listed then.
+        foreach ($name in 'one', 'two') {
+            foreach ($file in 'a.bin', 'b.bin') { Write-Text (Join-Parts $script:Cache $name $Below $file) "cached $name $file" }
+        }
+        $script:Entry = $Entry
+        $script:Below = $Below
+        $script:Clone = $null
+        $script:CloneEntries = $null
+        $script:After = {
+            param($Path)
+            if ($null -ne $script:Clone) { return }
+            foreach ($name in 'one', 'two') {
+                if (-not $Path.StartsWith((Join-Parts $script:Cache $name) + [System.IO.Path]::DirectorySeparatorChar, [System.StringComparison]::OrdinalIgnoreCase)) { continue }
+                $other = 'one'
+                if ($name -eq 'one') { $other = 'two' }
+                $script:Clone = Join-Parts $script:Cache $other $script:Below
+                Add-GitEntry $script:Clone $script:Entry
+                Write-Text (Join-Parts $script:Clone 'work.txt') 'my work'
+                $script:CloneEntries = @(Get-Entries $script:Clone)
+            }
+        }
+        Invoke-Remove -Answer 'y', 'y' | Should -Be 0
+        $script:Clone | Should -Not -BeNullOrEmpty
+        Get-Entries $script:Clone | Should -Be $script:CloneEntries
+        @(Get-Lines ('^\W*Kept: ' + [regex]::Escape($script:Cache) + '[^\n]* \(' + [regex]::Escape($script:GitReason) + '\)\s*$')).Count | Should -Be 1
+        # The rest of the removal goes on.
+        Get-Output | Should -Match 'Sweepr was removed\.'
+        [System.IO.Directory]::Exists($script:Root) | Should -BeFalse
+        [System.IO.File]::Exists((Join-Parts $script:Settings 'whitelist.txt')) | Should -BeFalse
     }
 }
 
