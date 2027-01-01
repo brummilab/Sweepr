@@ -19,6 +19,11 @@ BeforeDiscovery {
         @{ Address = 'HTTPS://GITHUB.COM/brummilab/sweepr/releases/download/V1.0.0-windows/SHA256SUMS.txt' }
         @{ Address = 'https://github.com:443/brummilab/sweepr/releases/download/V1.0.0-windows/SHA256SUMS.txt' }
         @{ Address = 'https://API.GitHub.com/repos/brummilab/sweepr/releases' }
+        # The repository is registered as brummilab/Sweepr; GitHub does not tell the spellings apart.
+        @{ Address = 'https://github.com/brummilab/Sweepr/releases/download/V1.0.0-windows/SHA256SUMS.txt' }
+        @{ Address = 'https://github.com/BrummiLab/SWEEPR/releases/download/V1.0.0-windows/SHA256SUMS.txt' }
+        @{ Address = 'https://api.github.com/repos/brummilab/Sweepr/releases' }
+        @{ Address = 'https://api.github.com/repos/BRUMMILAB/SWEEPR/releases?per_page=100' }
     )
 
     $script:RefusedStarts = @(
@@ -55,6 +60,13 @@ BeforeDiscovery {
         @{ Address = 'https://github.com/brummilab/sweepr/archive/refs/heads/main.zip' }
         @{ Address = 'https://github.com/Evil/Sweepr/releases/download/V1.0.0-windows/x' }
         @{ Address = 'https://github.com/BRUMMILAB/SWEEPR/RELEASES/DOWNLOAD/V1.0.0-windows/x' }
+        @{ Address = 'https://github.com/brummilab/sweepr/RELEASES/DOWNLOAD/V1.0.0-windows/x' }
+        @{ Address = 'https://github.com/brummilab/sweepr/Releases/download/V1.0.0-windows/x' }
+        @{ Address = 'https://github.com/brummilab/sweepr/releases/Download/V1.0.0-windows/x' }
+        @{ Address = 'https://github.com/brummilab/Sweepr-evil/releases/download/V1.0.0-windows/x' }
+        @{ Address = 'https://api.github.com/Repos/brummilab/sweepr/releases' }
+        @{ Address = 'https://api.github.com/repos/brummilab/sweepr/Releases' }
+        @{ Address = 'https://api.github.com/repos/brummilab/sweepr-evil/releases' }
         @{ Address = 'https://github.com/repos/brummilab/sweepr/releases' }
         @{ Address = 'https://api.github.com/repos/brummilab/sweepr/releases/latest' }
         @{ Address = 'https://api.github.com/repos/brummilab/sweepr/releasesx' }
@@ -69,6 +81,10 @@ BeforeDiscovery {
         @{ Previous = $file; Address = 'https://Release-Assets.GitHubUserContent.com/a'; Expected = $true }
         @{ Previous = $file; Address = 'https://github.com/brummilab/sweepr/releases/download/V1.0.0-windows/other'; Expected = $true }
         @{ Previous = $assets; Address = 'https://release-assets.githubusercontent.com/other?sig=y'; Expected = $true }
+        @{ Previous = $file; Address = 'https://github.com/brummilab/Sweepr/releases/download/V1.0.0-windows/SHA256SUMS.txt'; Expected = $true }
+        @{ Previous = 'https://github.com/brummilab/Sweepr/releases/download/V1.0.0-windows/SHA256SUMS.txt'; Address = $assets; Expected = $true }
+        @{ Previous = $file; Address = 'https://github.com/brummilab/Sweepr/RELEASES/DOWNLOAD/V1.0.0-windows/x'; Expected = $false }
+        @{ Previous = $file; Address = 'https://github.com/brummilab/Sweepr-evil/releases/download/V1.0.0-windows/x'; Expected = $false }
         @{ Previous = $assets; Address = $file; Expected = $false }
         @{ Previous = $assets; Address = 'https://objects.githubusercontent.com/a'; Expected = $false }
         @{ Previous = $assets; Address = 'http://release-assets.githubusercontent.com/a'; Expected = $false }
@@ -144,7 +160,7 @@ Describe 'Test-SwReleaseAddress' {
 
 Describe 'Get-SwReleaseContent' {
     BeforeEach {
-        $script:Net = @{}
+        $script:Net = New-Object 'System.Collections.Generic.Dictionary[string,object]' ([System.StringComparer]::Ordinal)
         $script:Asked = New-Object System.Collections.Generic.List[string]
         $script:Limits = New-Object System.Collections.Generic.List[long]
         Mock Invoke-SwReleaseRequest {
@@ -198,6 +214,8 @@ Describe 'Get-SwReleaseContent' {
             @{ Location = 'https://github.com@evil.test/'; Shown = 'https://evil\.test/?' }
             @{ Location = 'https://github.com:8443/brummilab/sweepr/releases/download/x'; Shown = 'https://github\.com\S*' }
             @{ Location = 'https://raw.githubusercontent.com/brummilab/sweepr/main/x'; Shown = 'https://raw\.githubusercontent\.com/?' }
+            @{ Location = 'https://github.com/brummilab/sweepr/RELEASES/DOWNLOAD/V1.0.0-windows/x'; Shown = 'https://github\.com\S*' }
+            @{ Location = 'https://github.com/brummilab/Sweepr-evil/releases/download/V1.0.0-windows/x'; Shown = 'https://github\.com\S*' }
             @{ Location = 'https://github.com/brummilab/sweepr/releases/download/%2e%2e/x'; Shown = 'https://github\.com\S*' }
             @{ Location = 'https://github.com/brummilab/sweepr/releases/download/..%2fx'; Shown = 'https://github\.com\S*' }
             @{ Location = '//evil.test/brummilab/sweepr/releases/download/x'; Shown = 'https://evil\.test/?' }
@@ -207,6 +225,16 @@ Describe 'Get-SwReleaseContent' {
             Set-Answer $script:File -Status 302 -Location $Location
             Get-ErrorText $script:File | Should -Match (Get-Refusal $Shown)
             $script:Asked.Count | Should -Be 1
+        }
+
+        It 'LE-4 follows a redirect to the registered spelling of the repository and from there on' {
+            $official = 'https://github.com/brummilab/Sweepr/releases/download/V1.0.0-windows/SHA256SUMS.txt'
+            Set-Answer $script:File -Status 302 -Location $official
+            Set-Answer $official -Status 302 -Location $script:Assets
+            Set-Answer $script:Assets -Bytes ([byte[]](4, 5))
+            $result = Get-SwReleaseContent -Address $script:File -MaximumBytes 1000
+            $result -join ',' | Should -BeExactly '4,5'
+            $script:Asked -join ' ' | Should -BeExactly ((Get-Key $script:File) + ' ' + (Get-Key $official) + ' ' + (Get-Key $script:Assets))
         }
 
         It 'LE-4 refuses a redirect from the download host to another host' {
@@ -268,6 +296,37 @@ Describe 'Get-SwReleaseContent' {
             $text = Get-ErrorText $script:File
             $text | Should -Match '^Download refused: '
             $text | Should -Not -Match 'secret|user|sig='
+        }
+    }
+
+    Context 'result' {
+        It 'LE-1 returns the body as one byte array of <Count> bytes' -ForEach @(
+            @{ Count = 0 }, @{ Count = 1 }, @{ Count = 300 }
+        ) {
+            $body = New-Object byte[] $Count
+            if ($Count -gt 0) { $body[$Count - 1] = 200 }
+            Set-Answer $script:File -Bytes $body
+            $result = Get-SwReleaseContent -Address $script:File -MaximumBytes 1000
+            , $result | Should -BeOfType [byte[]]
+            $result.Length | Should -Be $Count
+            [System.Convert]::ToBase64String($result) | Should -BeExactly ([System.Convert]::ToBase64String($body))
+        }
+
+        It 'LE-1 returns the bytes of the last address after a redirect' {
+            Set-Answer $script:File -Status 302 -Location $script:Assets -Bytes ([byte[]](1, 1, 1))
+            Set-Answer $script:Assets -Bytes ([byte[]](7, 8))
+            $result = Get-SwReleaseContent -Address $script:File -MaximumBytes 1000
+            , $result | Should -BeOfType [byte[]]
+            $result -join ',' | Should -BeExactly '7,8'
+        }
+
+        It 'LE-1 returns nothing with -OutFile' {
+            Set-Answer $script:File -Status 302 -Location $script:Assets
+            Set-Answer $script:Assets
+            $out = [System.IO.Path]::Combine($TestDrive, 'out-' + [guid]::NewGuid().ToString('N'))
+            $result = @(Get-SwReleaseContent -Address $script:File -MaximumBytes 1000 -OutFile $out)
+            $result.Count | Should -Be 0
+            [System.IO.File]::Exists($out) | Should -BeTrue
         }
     }
 
