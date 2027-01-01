@@ -47,6 +47,19 @@ function Get-SwSetupScript {
     }
 }
 
+function Get-SwSetupStarterBytes {
+    # What sw.cmd and sweepr.cmd hold. The launchers name PowerShell by its full path, so that no search path
+    # decides what runs. cmd reads a batch file line by line: (goto) leaves it before PowerShell starts,
+    # because an update or a removal replaces the file while the command runs.
+    $system = Get-SwSetupKnownFolder -Name System
+    if (-not $system) { throw 'Windows does not name its system folder' }
+    $shell = [System.IO.Path]::Combine($system, 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+    $launcher = '@echo off', 'setlocal DisableDelayedExpansion',
+    ('(goto) 2>nul & "' + $shell + '" -ExecutionPolicy Bypass -NoLogo -NoProfile -File "%~dp0sweepr.ps1" %*')
+    # The comma keeps the byte array in one piece.
+    return , [System.Text.Encoding]::ASCII.GetBytes(($launcher -join "`r`n") + "`r`n")
+}
+
 function New-SwSetupStage {
     # Fills new\ with the program of the folder Source, the chosen tools, the launchers and the file list.
     param([string]$Source, [string]$Root, [string[]]$Tools)
@@ -71,15 +84,7 @@ function New-SwSetupStage {
         $list[$name] = Copy-SwSetupFile -Source $file -Destination ([System.IO.Path]::Combine($new, $name))
     }
 
-    # The launchers name PowerShell by its full path, so that no search path decides what runs. cmd reads a
-    # batch file line by line: (goto) leaves it before PowerShell starts, because an update or a removal
-    # replaces the file while the command runs.
-    $system = Get-SwSetupKnownFolder -Name System
-    if (-not $system) { throw 'Windows does not name its system folder' }
-    $shell = [System.IO.Path]::Combine($system, 'WindowsPowerShell', 'v1.0', 'powershell.exe')
-    $launcher = '@echo off', 'setlocal DisableDelayedExpansion',
-    ('(goto) 2>nul & "' + $shell + '" -ExecutionPolicy Bypass -NoLogo -NoProfile -File "%~dp0sweepr.ps1" %*')
-    $bytes = [System.Text.Encoding]::ASCII.GetBytes(($launcher -join "`r`n") + "`r`n")
+    $bytes = Get-SwSetupStarterBytes
     foreach ($name in 'sw.cmd', 'sweepr.cmd') {
         $file = [System.IO.Path]::Combine($new, $name)
         Write-SwSetupNewFile -Path $file -Bytes $bytes

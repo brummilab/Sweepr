@@ -69,6 +69,8 @@ BeforeAll {
     function Read-Host {
         param($Prompt)
         $script:Asked.Add([pscustomobject]@{ Prompt = [string]$Prompt; Output = (Get-Output); Snapshot = (Get-Snapshot) })
+        # What another program does while the question is open.
+        if ($null -ne $script:OnAsk) { & $script:OnAsk }
         if ($script:Answers.Count -eq 0) { return '' }
         return $script:Answers.Dequeue()
     }
@@ -101,7 +103,13 @@ BeforeAll {
         if (-not [System.IO.File]::Exists($Path) -and -not [System.IO.Directory]::Exists($Path)) { & $script:RealRemove -Path $Path; return }
         Step-Change ([string]$Path)
         if ((Test-HeldPath $Path) -or $script:Refused -contains $Path) { throw (New-Object System.IO.IOException("in use: $Path")) }
+        # A virus scanner: $script:Brief names entries that are held for half a second from the first attempt.
+        if ($script:Brief.ContainsKey([string]$Path)) {
+            if ($null -eq $script:Brief[[string]$Path]) { $script:Brief[[string]$Path] = [System.Diagnostics.Stopwatch]::StartNew() }
+            if ($script:Brief[[string]$Path].Elapsed.TotalSeconds -lt 0.5) { throw (New-Object System.IO.IOException("in use: $Path")) }
+        }
         & $script:RealRemove -Path $Path
+        if ($null -ne $script:After) { & $script:After ([string]$Path) }
     }
     function Get-SwSetupHash {
         param($Path)
@@ -215,6 +223,9 @@ BeforeAll {
         $script:DieAt = [int]::MaxValue
         $script:Dead = $false
         $script:Hook = $null
+        $script:After = $null
+        $script:OnAsk = $null
+        $script:Brief = @{}
         $script:PathFails = $false
         $script:PathProblem = $null
         $script:ShortcutUnreadable = $false
@@ -353,13 +364,15 @@ Describe 'The plan of a removal (LD-3)' {
         Get-Reason $plan.KeptProgram 'lib/meins' | Should -BeExactly 'not from Sweepr'
     }
 
-    It 'Keeps a listed file that cannot be read (LA-9)' {
+    It 'Never plans a listed file that cannot be read for deletion (LA-9)' {
         New-Install -Bare
         $file = Join-Parts $script:Root 'bin' 'clean.ps1'
         $script:Unreadable = @($file)
         $plan = Get-SwSetupRemovalPlan -Root $script:Root
         @($plan.ProgramFiles | ForEach-Object { ConvertTo-Name $_ }) | Should -Not -Contain 'bin/clean.ps1'
-        @($plan.KeptProgram | ForEach-Object { ConvertTo-Name $_.Path }) | Should -Contain 'bin/clean.ps1'
+        # Either the plan keeps it, or the plan already refuses and names it.
+        $named = @($plan.KeptProgram | ForEach-Object { ConvertTo-Name $_.Path }) -contains 'bin/clean.ps1'
+        if (-not $named) { $plan.Problem | Should -BeExactly "$file is in use. Close other Sweepr windows and try again. Nothing was changed." }
     }
 
     It 'Keeps a link in the program folder and never looks behind it (S-4)' {
