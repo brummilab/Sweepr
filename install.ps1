@@ -1083,6 +1083,7 @@ function Get-SweeprInstallNestedFiles {
         "tests\SwUninstallInventoryReport.Tests.ps1"
         "tests\SwUninstallInventorySession.Tests.ps1"
         "tests\SwUninstallInventorySize.Tests.ps1"
+        "tests\SwUninstallInventorySplit.Tests.ps1"
         "tests\SwUninstallInventoryStore.Tests.ps1"
         "tests\SwUninstallInventoryText.Tests.ps1"
         "tests\SwUninstallInventoryWindows.Tests.ps1"
