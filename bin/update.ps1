@@ -47,19 +47,10 @@ function Invoke-SwUpdateRecovery {
     # Ends an update that was interrupted and says what happened. True when no journal is left.
     param([string]$Root)
 
-    $journal = Read-SwSetupJournal -Root $Root
-    if ($journal.State -eq 'None') { return $true }
-    $repair = Repair-SwSetup -Root $Root
-    $message = $repair.Message
-    # The update goes on also when the router was replaced, so it does not ask to run the command again: it
-    # names the version that is active. '-' stands for a new installation, which leaves no version.
-    if ($repair.State -eq 'Undone' -and $repair.RouterReplaced -and $journal.From) {
-        $message = $null
-        if (-not [string]::Equals($journal.From, '-', [System.StringComparison]::Ordinal)) {
-            $message = "An interrupted update was undone. Sweepr $($journal.From) is active."
-        }
-    }
-    if ($message) { Write-SwWarning ($message -replace '\p{Cc}', ' ') }
+    if ((Read-SwSetupJournal -Root $Root).State -eq 'None') { return $true }
+    # The update goes on also when the router was replaced.
+    $repair = Repair-SwSetup -Root $Root -Continues
+    if ($repair.Message) { Write-SwWarning ($repair.Message -replace '\p{Cc}', ' ') }
     foreach ($path in $repair.Kept) {
         # The kept folder is the first one below the program folder.
         $cut = $path.IndexOf([System.IO.Path]::DirectorySeparatorChar, $Root.TrimEnd([char[]]@('\', '/')).Length + 1)

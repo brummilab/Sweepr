@@ -236,21 +236,11 @@ function Write-SwSetupKeptLines {
 
 function Invoke-SwSetupInstallRecovery {
     # Ends an interrupted update before an installation, says what happened and returns the state. The
-    # installer goes on also when the router was replaced, because this script is not that router: it names
-    # the version that is active again instead of asking to run the command again.
+    # installer goes on also when the router was replaced, because this script is not that router.
     param([string]$Root)
 
-    $from = (Read-SwSetupJournal -Root $Root).From
-    $repair = Repair-SwSetup -Root $Root
-    $message = $repair.Message
-    if ([string]::Equals($repair.State, 'Undone', [System.StringComparison]::Ordinal) -and $repair.RouterReplaced -and $from) {
-        $message = $null
-        # '-' stands for a new installation: no version is active after it was undone.
-        if (-not [string]::Equals($from, '-', [System.StringComparison]::Ordinal)) {
-            $message = "An interrupted update was undone. Sweepr $from is active."
-        }
-    }
-    if ($message) { Write-SwSetupLine $message }
+    $repair = Repair-SwSetup -Root $Root -Continues
+    if ($repair.Message) { Write-SwSetupLine $repair.Message }
     Write-SwSetupKeptLines -Root $Root -Kept $repair.Kept
     return $repair.State
 }
