@@ -107,7 +107,10 @@ function Get-SwUninstallMsiCode {
         if ($Program.WindowsInstaller -and $Program.KeyName -match ('^' + $guid + '$')) { return $Program.KeyName.ToUpperInvariant() }
         return $null
     }
-    $command = [System.Environment]::ExpandEnvironmentVariables($Program.UninstallString).Trim()
+    # A machine entry is read as written: a variable of the process must not pick the product to remove.
+    $command = $Program.UninstallString
+    if ([string]$Program.RegistryKey -notlike 'HKEY_LOCAL_MACHINE\*') { $command = [System.Environment]::ExpandEnvironmentVariables($command) }
+    $command = $command.Trim()
     if ($command -notmatch '^(?:"(?:[^"]*[\\/])?msiexec(?:\.exe)?"|(?:[^\s"]*[\\/])?msiexec(?:\.exe)?)(?=\s|/|$)(.*)$') { return $null }
     # Anything beyond these switches (REMOVE=, a patch, a log) means something else than removing the product.
     $switch = '[/-](?:quiet|passive|q|qn|qb!?|qr|qf|norestart|promptrestart|forcerestart)|REBOOT=(?:ReallySuppress|Suppress)'
@@ -131,8 +134,9 @@ function Get-SwUninstallLaunch {
         return (New-SwUninstallLaunch -FilePath $msiexec -Arguments ('/x ' + $code + ' /passive /norestart REBOOT=ReallySuppress') -Kind 'msi')
     }
 
-    $quiet = Split-SwUninstallCommand -Command $Program.QuietUninstallString
-    $registered = Split-SwUninstallCommand -Command $Program.UninstallString
+    $machine = [string]$Program.RegistryKey -like 'HKEY_LOCAL_MACHINE\*'
+    $quiet = Split-SwUninstallCommand -Command $Program.QuietUninstallString -Machine:$machine
+    $registered = Split-SwUninstallCommand -Command $Program.UninstallString -Machine:$machine
     # The quiet command of this one version is known to remove nothing.
     if ($quiet -and $registered -and $Program.Name -ceq 'Proton Pass' -and $Program.Publisher -ceq 'Proton AG' -and $Program.Version -ceq '1.37.0' -and
         [System.IO.Path]::GetFileName($quiet.FilePath) -eq 'Update.exe' -and $quiet.Arguments -ceq '--uninstall -s' -and

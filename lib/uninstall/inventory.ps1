@@ -182,6 +182,31 @@ function Get-SwUninstallValidFolder {
     return $text
 }
 
+function Expand-SwUninstallMachineText {
+    # A text of a machine entry with only the Windows folders written out, with the values of Windows.
+    # Other variables stay: a process without administrator rights can set them.
+    param([string]$Text)
+
+    foreach ($name in 'SystemRoot', 'windir', 'SystemDrive', 'ProgramFiles', 'ProgramFiles(x86)', 'ProgramW6432',
+        'CommonProgramFiles', 'CommonProgramFiles(x86)', 'ProgramData') {
+        $marker = '%' + $name + '%'
+        if ($Text.IndexOf($marker, [System.StringComparison]::OrdinalIgnoreCase) -lt 0) { continue }
+        $value = Get-SwUninstallMachineVariable -Name $name
+        if ($value) { $Text = [regex]::Replace($Text, [regex]::Escape($marker), $value.Replace('$', '$$'), 'IgnoreCase, CultureInvariant') }
+    }
+    return $Text
+}
+
+function Get-SwUninstallReadings {
+    # Both ways to write out a text of the machine, for claims: more of them is the safe side.
+    param([string]$Text)
+
+    $process = [System.Environment]::ExpandEnvironmentVariables($Text)
+    $process
+    $fixed = Expand-SwUninstallMachineText -Text $Text
+    if (-not [string]::Equals($fixed, $process, [System.StringComparison]::Ordinal)) { $fixed }
+}
+
 function Get-SwUninstallValueText {
     # A registered path value with variables expanded and surrounding quotes removed, or ''.
     param([string]$Value)
@@ -200,11 +225,16 @@ function ConvertTo-SwUninstallInstallFolder {
 }
 
 function Get-SwUninstallIconFile {
-    # The file that DisplayIcon names, without the icon index and the quotes, or $null.
-    param([string]$Value)
+    # The file that DisplayIcon names, without the icon index and the quotes, or $null. Machine is for an
+    # entry under HKEY_LOCAL_MACHINE; a variable that is left over there names nothing.
+    param([string]$Value, [switch]$Machine)
 
     if ([string]::IsNullOrEmpty($Value)) { return $null }
-    $text = [System.Environment]::ExpandEnvironmentVariables($Value).Trim()
+    if ($Machine) {
+        $text = (Expand-SwUninstallMachineText -Text $Value).Trim()
+        if ($text -match '%[^%]+%') { return $null }
+    }
+    else { $text = [System.Environment]::ExpandEnvironmentVariables($Value).Trim() }
     if ($text -match '^(.*),\s*-?\d+$') { $text = $Matches[1].Trim() }
     if ($text.Length -ge 2 -and $text.StartsWith('"') -and $text.EndsWith('"')) { $text = $text.Substring(1, $text.Length - 2) }
     if ($text.Length -eq 0) { return $null }
@@ -598,6 +628,33 @@ function Get-SwUninstallSystemFolder {
     return [string][System.Environment]::SystemDirectory
 }
 
+function Get-SwUninstallMachineVariable {
+    <#
+    .SYNOPSIS
+        The folder that a Windows variable stands for, as Windows itself names it, or $null. The process
+        environment is not asked: a user can override these variables there.
+    #>
+    param([string]$Name)
+
+    $value = $null
+    switch ($Name) {
+        { $_ -in 'SystemRoot', 'windir' } { $value = Get-SwUninstallParent -Path (Get-SwUninstallSystemFolder) }
+        'SystemDrive' {
+            $segments = @(Get-SwUninstallSegments -Path (Get-SwUninstallSystemFolder))
+            if ($segments.Count -gt 0 -and $segments[0] -match '^[A-Za-z]:$') { $value = $segments[0] }
+        }
+        'ProgramFiles' { $value = [System.Environment]::GetFolderPath('ProgramFiles') }
+        'ProgramFiles(x86)' { $value = [System.Environment]::GetFolderPath('ProgramFilesX86') }
+        # A 32 bit process is not told where the 64 bit programs lie.
+        'ProgramW6432' { if ([System.Environment]::Is64BitProcess) { $value = [System.Environment]::GetFolderPath('ProgramFiles') } }
+        'CommonProgramFiles' { $value = [System.Environment]::GetFolderPath('CommonProgramFiles') }
+        'CommonProgramFiles(x86)' { $value = [System.Environment]::GetFolderPath('CommonProgramFilesX86') }
+        'ProgramData' { $value = [System.Environment]::GetFolderPath('CommonApplicationData') }
+    }
+    if ([string]::IsNullOrEmpty($value)) { return $null }
+    return $value
+}
+
 function Test-SwUninstallFixedDrive {
     <#
     .SYNOPSIS
@@ -623,12 +680,17 @@ function Split-SwUninstallCommand {
     .SYNOPSIS
         Program and arguments of a registered command, or $null when it names no program that may be
         started without doubt.
+    .DESCRIPTION
+        Machine is for the command of an entry under HKEY_LOCAL_MACHINE: a process without administrator
+        rights can set variables, so there only the Windows folders are written out, with the values of
+        Windows.
     #>
-    param([string]$Command)
+    param([string]$Command, [switch]$Machine)
 
     if ([string]::IsNullOrWhiteSpace($Command)) { return $null }
     try {
-        $text = [System.Environment]::ExpandEnvironmentVariables($Command).Trim()
+        if ($Machine) { $text = (Expand-SwUninstallMachineText -Text $Command).Trim() }
+        else { $text = [System.Environment]::ExpandEnvironmentVariables($Command).Trim() }
         $onHost = [System.IO.Path]::DirectorySeparatorChar -eq '/'
         if ($text.StartsWith('"')) {
             $end = $text.IndexOf('"', 1)
@@ -654,6 +716,9 @@ function Split-SwUninstallCommand {
             $rest = $Matches[2]
         }
         if ($program.Length -eq 0) { return $null }
+        # A variable that is left over would name another program, or another argument, than the one meant.
+        if ($Machine -and ($program -match '%[^%]+%' -or
+                -not [string]::Equals([System.Environment]::ExpandEnvironmentVariables($rest), $rest, [System.StringComparison]::Ordinal))) { return $null }
 
         if ($program -notmatch '[\\/:]') {
             # A bare name is taken from the system or the Windows folder only, never from PATH.
@@ -902,11 +967,12 @@ function Test-SwUninstallOwnsFolder {
     foreach ($member in @($Members)) {
         $values = $member.Entry.Values
         $files = [System.Collections.Generic.List[string]]::new()
+        $machine = $member.Entry.KeyPath -like 'HKEY_LOCAL_MACHINE\*'
         foreach ($name in 'UninstallString', 'QuietUninstallString') {
-            $command = Split-SwUninstallCommand -Command (Get-SwUninstallText -Values $values -Name $name)
+            $command = Split-SwUninstallCommand -Command (Get-SwUninstallText -Values $values -Name $name) -Machine:$machine
             if ($null -ne $command) { $files.Add($command.FilePath) }
         }
-        $icon = Get-SwUninstallIconFile -Value (Get-SwUninstallText -Values $values -Name 'DisplayIcon')
+        $icon = Get-SwUninstallIconFile -Value (Get-SwUninstallText -Values $values -Name 'DisplayIcon') -Machine:$machine
         if ($null -ne $icon -and [System.IO.File]::Exists($icon)) { $files.Add($icon) }
         foreach ($file in $files) {
             $leaf = $file.Substring((Get-SwUninstallParent -Path $file).Length).TrimStart([char[]]@('\', '/'))
@@ -923,7 +989,8 @@ function Test-SwUninstallHostsSweepr {
 
     foreach ($member in @($Members)) {
         $folders = @($member.Folder)
-        $icon = Get-SwUninstallIconFile -Value (Get-SwUninstallText -Values $member.Entry.Values -Name 'DisplayIcon')
+        $icon = Get-SwUninstallIconFile -Value (Get-SwUninstallText -Values $member.Entry.Values -Name 'DisplayIcon') `
+            -Machine:($member.Entry.KeyPath -like 'HKEY_LOCAL_MACHINE\*')
         if ($null -ne $icon) { $folders += Get-SwUninstallValidFolder -Path (Get-SwUninstallParent -Path $icon) }
         foreach ($folder in $folders) {
             if ([string]::IsNullOrEmpty($folder)) { continue }
@@ -1308,14 +1375,18 @@ function Get-SwUninstallOwnership {
     }
     foreach ($entry in $entries) {
         $values = $entry.Values
+        $machine = $entry.KeyPath -like 'HKEY_LOCAL_MACHINE\*'
         $texts = @(foreach ($name in 'UninstallString', 'QuietUninstallString', 'DisplayIcon') {
                 $text = Get-SwUninstallText -Values $values -Name $name
-                if ($null -ne $text) { [System.Environment]::ExpandEnvironmentVariables($text) }
+                if ($null -eq $text) { continue }
+                if ($machine) { Get-SwUninstallReadings -Text $text }
+                else { [System.Environment]::ExpandEnvironmentVariables($text) }
             })
         $location = Get-SwUninstallText -Values $values -Name 'InstallLocation'
         if (Test-SwUninstallStrayLocation -Value $location) { $complete = $false }
-        $folder = ConvertTo-SwUninstallInstallFolder -Value $location
-        $claim = New-SwUninstallClaim -KeyPath $entry.KeyPath -Texts $texts -Folders @($folder) -Complete ([ref]$complete)
+        $folders = @(ConvertTo-SwUninstallInstallFolder -Value $location)
+        if ($machine) { $folders += ConvertTo-SwUninstallInstallFolder -Value (Expand-SwUninstallMachineText -Text $location) }
+        $claim = New-SwUninstallClaim -KeyPath $entry.KeyPath -Texts $texts -Folders $folders -Complete ([ref]$complete)
         $claims.Add($claim)
         $name = Get-SwUninstallText -Values $values -Name 'DisplayName'
         if ($claim.Folders.Count -eq 0 -and $null -ne $name -and
@@ -1335,8 +1406,8 @@ function Get-SwUninstallOwnership {
     try {
         foreach ($service in @(Get-SwUninstallServicePaths)) {
             if ($null -eq $service) { continue }
-            $image = [System.Environment]::ExpandEnvironmentVariables([string]$service.ImagePath)
-            $claims.Add((New-SwUninstallClaim -KeyPath ('service:' + $service.Name) -Texts @($image) -Folders @() -Complete ([ref]$complete)))
+            $images = @(Get-SwUninstallReadings -Text ([string]$service.ImagePath))
+            $claims.Add((New-SwUninstallClaim -KeyPath ('service:' + $service.Name) -Texts $images -Folders @() -Complete ([ref]$complete)))
         }
     }
     catch {
