@@ -185,16 +185,11 @@ function Get-SwSetupKindRefusal {
 }
 
 function Set-SwSetupStarters {
-    # Writes sw.cmd and sweepr.cmd into a Git clone, with the content New-SwSetupStage gives an installation
-    # (the reasons for that content are explained there). A starter that has it is not touched.
+    # Writes sw.cmd and sweepr.cmd into a Git clone, with the content an installation has. A starter that
+    # has it is not touched.
     param([string]$Root)
 
-    $system = Get-SwSetupKnownFolder -Name System
-    if (-not $system) { throw 'Windows does not name its system folder' }
-    $shell = [System.IO.Path]::Combine($system, 'WindowsPowerShell', 'v1.0', 'powershell.exe')
-    $lines = '@echo off', 'setlocal DisableDelayedExpansion',
-    ('(goto) 2>nul & "' + $shell + '" -ExecutionPolicy Bypass -NoLogo -NoProfile -File "%~dp0sweepr.ps1" %*')
-    $bytes = [System.Text.Encoding]::ASCII.GetBytes(($lines -join "`r`n") + "`r`n")
+    $bytes = Get-SwSetupStarterBytes
     $wanted = [System.Convert]::ToBase64String($bytes)
 
     foreach ($name in 'sw.cmd', 'sweepr.cmd') {
