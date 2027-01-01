@@ -352,9 +352,9 @@ Describe 'Uninstall inventory: claims on folders (UB-20)' {
             (Get-SwUninstallOwnership).Complete | Should -BeFalse
         }
 
-        It 'UB-20 stays complete when a folder that does not exist cannot be resolved' {
+        It 'UB-20 stays complete for a folder that does not exist' {
+            # The resolver gives a missing path back as it is; $null means that an existing one cannot be resolved.
             $gone = Join-Path $TestDrive 'not-there'
-            $script:Final[$gone] = $null
             Add-Entry 'App' @{ DisplayName = 'App'; InstallLocation = $gone }
             $ownership = Get-SwUninstallOwnership
             $ownership.Complete | Should -BeTrue

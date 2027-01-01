@@ -325,10 +325,8 @@ Describe 'Uninstall inventory: folder report' {
             Assert-Check (Get-PairReport $script:Other) 'another installation inside or above'
         }
 
-        It 'UB-21 (6) ignores another installation that does not exist and cannot be resolved' {
-            $gone = Join-Path (New-Work) 'gone'
-            $script:FinalPaths[$gone] = $null
-            Assert-Left (Get-PairReport $gone)
+        It 'UB-21 (6) ignores another installation that does not exist and lies elsewhere' {
+            Assert-Left (Get-PairReport (Join-Path (New-Work) 'gone'))
         }
     }
 
