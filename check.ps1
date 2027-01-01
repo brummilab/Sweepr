@@ -31,7 +31,7 @@
     if ($env:SWEEPR_CHECK_RUNNER) { $runner = $env:SWEEPR_CHECK_RUNNER }
 
     # Removes one entry without following links: a junction or symlink is
-    # deleted as a link, never its target (pattern from quick-install.ps1).
+    # deleted as a link, never its target.
     function Remove-CheckEntry([System.IO.FileSystemInfo]$Item) {
         if ($Item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
             if ($Item.Attributes -band [System.IO.FileAttributes]::Directory) { [System.IO.Directory]::Delete($Item.FullName, $false) }
