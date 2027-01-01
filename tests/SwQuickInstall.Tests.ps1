@@ -183,6 +183,8 @@ function Start-SwReleaseProcess {
     function script:Get-Asked($Case) { @([regex]::Matches((Get-Log $Case), '(?m)^ask \d+ (\S+)$') | ForEach-Object { $_.Groups[1].Value }) }
     function script:Get-Lines($Case) { @([regex]::Matches((Get-Log $Case), '(?m)^line (.+)$') | ForEach-Object { $_.Groups[1].Value }) }
     function script:Get-Left($Case) { @(Get-ChildItem -LiteralPath $Case.Temp -Recurse -Force) }
+    # The end of the installer's command line; backslashes before the closing quote are doubled.
+    function script:Get-Tail([string]$Folder) { 'install.ps1" "-InstallDir" "' + ($Folder -replace '(\\+)\z', '$1$1') + '"' }
     function script:Said([string]$Message) { '(?m)(^|[^\w''])' + [regex]::Escape($Message) + '[ \t]*$' }
 
     function script:Invoke-Host([string]$Arguments, [hashtable]$Environment = @{}, [string]$Folder) {
@@ -393,24 +395,43 @@ Describe 'the one-liner' {
             @(Get-Left $case).Count | Should -Be 0
         }
 
-        # Text is what the user types after -InstallDir, Folder what the installer is told, from the
-        # PowerShell location "here" of the case folder.
-        It 'LF-5 LA-3 passes -InstallDir <Label> as a full path' -ForEach @(
-            @{ Label = 'given in full'; Text = '{0}/tools/sw'; Folder = '{0}/tools/sw' }
-            @{ Label = 'with a closing separator'; Text = '{0}/tools/sw/'; Folder = '{0}/tools/sw' }
-            @{ Label = 'with dots in it'; Text = '{0}/tools/x/../sw'; Folder = '{0}/tools/sw' }
-            @{ Label = 'relative to the location'; Text = 'sw'; Folder = '{0}/here/sw' }
-            @{ Label = 'with space, ampersand and apostrophe'; Text = "{0}/My & Tom's"; Folder = "{0}/My & Tom's" }
+        # Text is what the user types after -InstallDir. The installer refuses names that end with a
+        # dot or a space, which Windows drops when a path is normalized.
+        It 'LF-5 passes -InstallDir <Label> to the installer character for character' -ForEach @(
+            @{ Label = 'given in full'; Text = '{0}/tools/sw' }
+            @{ Label = 'with a closing separator'; Text = '{0}/tools/sw/' }
+            @{ Label = 'with dots in it'; Text = '{0}/tools/x/../sw' }
+            @{ Label = 'given in full and ending with a dot'; Text = '{0}/tools/x.' }
+            @{ Label = 'given in full and ending with a space'; Text = '{0}/tools/x ' }
+            @{ Label = 'with space, ampersand and apostrophe'; Text = "{0}/My & Tom's" }
+        ) {
+            $case = New-Case
+            $typed = $Text.Replace('{0}', $case.Base).Replace('/', [string][System.IO.Path]::DirectorySeparatorChar)
+            $run = Invoke-Quick $case -How 'block' -Arguments ('-InstallDir ' + (Quote $typed))
+            $run.Code | Should -Be 0 -Because $run.Text
+            @(Get-Lines $case)[0].EndsWith((Get-Tail $typed), [System.StringComparison]::Ordinal) |
+                Should -BeTrue -Because (Get-Log $case)
+        }
+
+        # The PowerShell location is the folder "here" of the case; the process is somewhere else.
+        It 'LF-5 LA-3 puts the PowerShell location before a relative -InstallDir <Label> and changes nothing else' -ForEach @(
+            @{ Label = 'of one name'; Text = 'sw' }
+            @{ Label = 'ending with a dot'; Text = 'x.' }
+            @{ Label = 'ending with a space'; Text = 'x ' }
+            @{ Label = 'that leads out of the location'; Text = '../x' }
         ) {
             $case = New-Case
             $separator = [string][System.IO.Path]::DirectorySeparatorChar
-            $typed = $Text.Replace('{0}', $case.Base).Replace('/', $separator)
+            $typed = $Text.Replace('/', $separator)
             $run = Invoke-Quick $case -How 'block' -Arguments ('-InstallDir ' + (Quote $typed))
             $run.Code | Should -Be 0 -Because $run.Text
-            # Full, as this edition of PowerShell spells it.
-            $expected = [System.IO.Path]::GetFullPath($Folder.Replace('{0}', $case.Base).Replace('/', $separator))
-            @(Get-Lines $case)[0].EndsWith('install.ps1" "-InstallDir" "' + $expected + '"', [System.StringComparison]::Ordinal) |
-                Should -BeTrue -Because (Get-Log $case)
+            $line = @(Get-Lines $case)[0]
+            # As given to Set-Location, or written out where TEMP holds a short name.
+            $here = P $case.Base 'here'
+            $found = @($here, [System.IO.Path]::GetFullPath($here) | Where-Object {
+                    $line.EndsWith((Get-Tail ($_ + $separator + $typed)), [System.StringComparison]::Ordinal)
+                })
+            $found.Count | Should -BeGreaterThan 0 -Because (Get-Log $case)
         }
 
         It '2.1 takes -InstallDir when run as a file' {
