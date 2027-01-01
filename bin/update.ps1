@@ -1,10 +1,10 @@
 # Sweepr - Update Command
-# Updates a source-channel installation from the main branch.
+# Brings an installed copy to the latest release: chooses it, downloads and checks it and lets the
+# installer of the new version exchange the files. Everything is loaded before that installer starts,
+# because the files below the program folder change while it runs.
 
 #Requires -Version 5.1
-# [CmdletBinding()] makes a stray word an error instead of a silent entry in $args. No alias "debug":
-# it would collide with the common parameter -Debug; the router maps --debug to DebugMode itself.
-[CmdletBinding()]
+[CmdletBinding(PositionalBinding = $false)]
 param(
     [Alias('d')]
     [switch]$DebugMode,
@@ -13,349 +13,140 @@ param(
     [switch]$ShowHelp
 )
 
-$ErrorActionPreference = "Stop"
+. ([System.IO.Path]::Combine($PSScriptRoot, '..', 'lib', 'setup', 'folder.ps1'))
+. ([System.IO.Path]::Combine($PSScriptRoot, '..', 'lib', 'setup', 'release.ps1'))
 
-$scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
-$windowsDir = Split-Path -Parent $scriptDir
-$installScript = Join-Path $windowsDir "install.ps1"
-$gitDir = Join-Path $windowsDir ".git"
-
-function Show-UpdateHelp {
-    $esc = [char]27
-    Write-Host ""
-    Write-Host "$esc[1;35msw update$esc[0m - Update the Windows source channel"
-    Write-Host ""
-    Write-Host "$esc[33mUsage:$esc[0m sw update"
-    Write-Host ""
-    Write-Host "$esc[33mBehavior:$esc[0m"
-    Write-Host "  - Pulls the latest commit from origin/main"
-    Write-Host "  - Re-runs the local installer in-place, without the component menu"
-    Write-Host "  - analyze/status: if the source matches the release tag, the verified release file"
-    Write-Host "    is downloaded; otherwise they are built with Go (if available)"
-    Write-Host ""
-    Write-Host "$esc[33mNotes:$esc[0m"
-    Write-Host "  - Works only for git-based source installs"
-    Write-Host "  - Portable copy (sweepr.portable next to sweepr.ps1): not updated in place;"
-    Write-Host "    download sweepr-<version>-x64-portable.zip from the Releases page and replace"
-    Write-Host "    the program files, keeping the data folder"
-    Write-Host "  - winget or Scoop copies: prints that package manager's own command instead"
-    Write-Host "  - Legacy copied installs should be reinstalled with quick-install"
-    Write-Host "  - Use --debug to include full git output on failures"
-    Write-Host ""
+function Write-SwUpdateHelp {
+    Write-Host 'Usage: sw update [OPTIONS]'
+    Write-Host ''
+    Write-Host 'Download the latest release from GitHub, check it and install it over this one.'
+    Write-Host ''
+    Write-Host 'Options:'
+    Write-Host '  -d, --debug    Show addresses, sizes and checksums'
+    Write-Host '  -h, --help     Show this help'
 }
 
-$script:SweeprGitProxyArguments = $null
+function Get-SwUpdateRefusal {
+    # Why a folder of this kind is not updated from here, or $null for an installation.
+    param([string]$Kind, [string]$Root)
 
-# Git ignores the Windows system proxy that PowerShell downloads use, so on a
-# machine that reaches GitHub only through that proxy, clone and pull fail
-# while every other download works. Pass the system proxy to git for this
-# run, unless the user already gave git a proxy of their own.
-function Get-SweeprSystemProxy {
-    param([Uri]$Target)
-
-    try {
-        $proxy = [System.Net.WebRequest]::GetSystemWebProxy().GetProxy($Target)
-    }
-    catch {
-        return $null
-    }
-    if (-not $proxy -or $proxy.AbsoluteUri -eq $Target.AbsoluteUri) {
-        return $null
-    }
-    return $proxy.AbsoluteUri.TrimEnd('/')
-}
-
-function Get-GitProxyArguments {
-    if ($null -ne $script:SweeprGitProxyArguments) {
-        return $script:SweeprGitProxyArguments
-    }
-    $script:SweeprGitProxyArguments = @()
-
-    foreach ($name in @("HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY")) {
-        if ([Environment]::GetEnvironmentVariable($name) -or [Environment]::GetEnvironmentVariable($name.ToLowerInvariant())) {
-            return $script:SweeprGitProxyArguments
-        }
-    }
-    foreach ($key in @("http.proxy", "https.proxy")) {
-        try {
-            $configured = & git config --get $key 2>$null
-        }
-        catch {
-            $configured = $null
-        }
-        if ($configured) {
-            return $script:SweeprGitProxyArguments
-        }
-    }
-
-    $proxy = Get-SweeprSystemProxy -Target ([Uri]"https://github.com/")
-    if ($proxy) {
-        $script:SweeprGitProxyArguments = @("-c", "http.proxy=$proxy")
-    }
-    return $script:SweeprGitProxyArguments
-}
-
-function Invoke-GitCommand {
-    param(
-        [string]$WorkingDirectory,
-        [Parameter(Mandatory)]
-        [string[]]$Arguments
-    )
-
-    $previousErrorActionPreference = $ErrorActionPreference
-    $ErrorActionPreference = "Continue"
-    $previousNativeErrorPreference = $null
-    $hasNativeErrorPreference = $false
-
-    if (Get-Variable -Name PSNativeCommandUseErrorActionPreference -ErrorAction SilentlyContinue) {
-        $previousNativeErrorPreference = $PSNativeCommandUseErrorActionPreference
-        $PSNativeCommandUseErrorActionPreference = $false
-        $hasNativeErrorPreference = $true
-    }
-
-    try {
-        $gitArguments = @()
-        if ($WorkingDirectory) {
-            $gitArguments += @("-C", $WorkingDirectory)
-        }
-        $gitArguments += @(Get-GitProxyArguments)
-        $gitArguments += $Arguments
-
-        $output = & git @gitArguments 2>&1
-        $exitCode = $LASTEXITCODE
-
-        return [pscustomobject]@{
-            ExitCode = $exitCode
-            Text = ((@($output) | ForEach-Object { "$_" }) -join [Environment]::NewLine).Trim()
-        }
-    }
-    finally {
-        $ErrorActionPreference = $previousErrorActionPreference
-        if ($hasNativeErrorPreference) {
-            $PSNativeCommandUseErrorActionPreference = $previousNativeErrorPreference
-        }
+    $shown = $Root -replace '\p{Cc}', ' '
+    $managed = 'This copy of Sweepr is managed by a package manager. Run: '
+    switch ($Kind) {
+        'Installed' { return $null }
+        'Portable' { return 'This is a portable copy of Sweepr. Download sweepr-<version>-x64-portable.zip from https://github.com/brummilab/sweepr/releases, replace the program files and keep the folder data.' }
+        'winget' { return $managed + 'winget upgrade brummilab.Sweepr' }
+        'Scoop' { return $managed + 'scoop update sweepr' }
+        'Clone' { return "$shown is a Git clone. Update it with git pull, then run install.ps1 there. To use releases instead, rename the folder and install again. Nothing was changed." }
+        'Damaged' { return "$shown contains Sweepr files without a valid file list (sweepr-files.txt). If you unpacked the ZIP there, run install.ps1 with another -InstallDir. Otherwise rename the folder, install again and copy your own files back. Nothing was changed." }
+        default { return "$shown contains no Sweepr installation. Nothing was changed." }
     }
 }
 
-function Mask-GitText {
-    param([string]$Text)
+function Invoke-SwUpdateRecovery {
+    # Ends an update that was interrupted and says what happened. True when no journal is left.
+    param([string]$Root)
 
-    if (-not $Text) {
-        return ""
+    if ((Read-SwSetupJournal -Root $Root).State -eq 'None') { return $true }
+    $repair = Repair-SwSetup -Root $Root
+    if ($repair.Message) { Write-SwWarning ($repair.Message -replace '\p{Cc}', ' ') }
+    foreach ($path in $repair.Kept) {
+        # The kept folder is the first one below the program folder.
+        $cut = $path.IndexOf([System.IO.Path]::DirectorySeparatorChar, $Root.TrimEnd([char[]]@('\', '/')).Length + 1)
+        Write-SwInfo (('Kept in ' + $path.Substring(0, $cut) + ': ' + $path.Substring($cut + 1)) -replace '\p{Cc}', ' ')
     }
-
-    return ($Text -replace '(https?://)([^/@\s]+)@', '$1***@')
-}
-
-function Write-IndentedText {
-    param([string]$Text)
-
-    if (-not $Text) {
-        return
-    }
-
-    foreach ($line in ($Text -split "`r?`n")) {
-        Write-Host "    $line"
-    }
-}
-
-function Write-GitFailure {
-    param(
-        [string]$Message,
-        [Parameter(Mandatory)]
-        $Result
-    )
-
-    Write-Host "$Message (git exit $($Result.ExitCode))." -ForegroundColor Red
-    $text = Mask-GitText -Text $Result.Text
-    if (-not $text) {
-        return
-    }
-
-    if ($DebugMode) {
-        Write-Host "Git output:" -ForegroundColor Yellow
-        Write-IndentedText -Text $text
-    }
-    else {
-        $firstLine = ($text -split "`r?`n" | Select-Object -First 1)
-        Write-Host "    $firstLine"
-        Write-Host "    Re-run with 'sw update --debug' for full git output." -ForegroundColor Yellow
-    }
-}
-
-# Raw user PATH (%VAR% stays text); same reader as install.ps1.
-function Get-SweeprUserPathRaw {
-    # The registry exists on Windows only (tests and tooling also run this on other systems).
-    if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) {
-        return [PSCustomObject]@{ Value = ""; Kind = "ExpandString" }
-    }
-    $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey("Environment")
-    if (-not $key) {
-        return [PSCustomObject]@{ Value = ""; Kind = "ExpandString" }
-    }
-    try {
-        $value = $key.GetValue("Path", "", [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
-        $kind = "ExpandString"
-        if ($null -ne $key.GetValue("Path", $null)) {
-            $kind = [string]$key.GetValueKind("Path")
-        }
-        return [PSCustomObject]@{ Value = [string]$value; Kind = $kind }
-    }
-    finally {
-        $key.Close()
-    }
-}
-
-# Entries match as folders: %VAR% expanded, trailing backslash dropped, case ignored.
-function Test-SweeprPathEntryMatch {
-    param([string]$Entry, [string]$Directory)
-
-    $left = [Environment]::ExpandEnvironmentVariables($Entry.Trim()).TrimEnd('\')
-    $right = [Environment]::ExpandEnvironmentVariables($Directory.Trim()).TrimEnd('\')
-    if (-not $left -or -not $right) { return $false }
-    return [string]::Equals($left, $right, [StringComparison]::OrdinalIgnoreCase)
-}
-
-function Test-InstallDirOnUserPath {
-    param([string]$Path)
-
-    $raw = Get-SweeprUserPathRaw
-    if (-not $raw.Value) {
-        return $false
-    }
-
-    foreach ($entry in ($raw.Value -split ";")) {
-        if (Test-SweeprPathEntryMatch -Entry $entry -Directory $Path) { return $true }
+    if ((Read-SwSetupJournal -Root $Root).State -eq 'None') { return $true }
+    if ($repair.State -eq 'Pending') {
+        $rest = [string](Get-SwSetupRest -Root $Root) -replace '\p{Cc}', ' '
+        Write-SwError "A previous update could not be finished: $rest cannot be moved or deleted. Close programs that use it, or move it elsewhere yourself, then try again. Nothing was changed."
     }
     return $false
 }
 
-if ($ShowHelp) {
-    Show-UpdateHelp
-    return
-}
+function Invoke-SwUpdateMain {
+    # Returns the exit code; everything that is said goes to the console.
+    param([string]$Root, [switch]$DebugMode, [switch]$ShowHelp)
 
-# The upgrade command for a copy installed by winget or Scoop,
-# recognized by the folder each one installs into; $null otherwise.
-function Get-PackageManagerUpgradeCommand {
-    param([string]$InstallDir)
+    $ErrorActionPreference = 'Stop'
+    $created = New-Object System.Collections.Generic.List[string]
+    try {
+        if ($ShowHelp) {
+            Write-SwUpdateHelp
+            return 0
+        }
+        if ($DebugMode) { Enable-SwDebugMode }
+        if (Test-SwSetupDryRunVariable) {
+            Write-SwInfo 'SWEEPR_DRY_RUN is set: nothing was downloaded, installed or changed.'
+            return 0
+        }
+        $problem = Get-SwSetupSessionProblem
+        if ($problem) {
+            Write-SwError $problem
+            return 1
+        }
 
-    $path = $InstallDir.TrimEnd('\') + '\'
-    if ($path -like "*\Microsoft\WinGet\Packages\brummilab.Sweepr_*") {
-        return "winget upgrade brummilab.Sweepr"
+        # Judged by the path as it is: Scoop reaches its folder through a link, which the check of the
+        # folder would refuse with a message that does not help.
+        $kind = Get-SwSetupFolderKind -Path $Root
+        if (@('Portable', 'winget', 'Scoop', 'Clone') -contains $kind) {
+            Write-SwWarning (Get-SwUpdateRefusal -Kind $kind -Root $Root)
+            return 1
+        }
+        # The installer would refuse the same folder, but only after the download.
+        $target = Resolve-SwSetupTarget -Path $Root
+        if ($target.Problem) {
+            Write-SwError $target.Problem
+            return 1
+        }
+        $folder = $target.Path
+        if (-not (Invoke-SwUpdateRecovery -Root $folder)) { return 1 }
+        # Only after the repair: a half exchanged installation does not look like one.
+        $refusal = Get-SwUpdateRefusal -Kind (Get-SwSetupFolderKind -Path $folder) -Root $folder
+        if ($refusal) {
+            Write-SwWarning $refusal
+            return 1
+        }
+
+        $list = Get-SwReleaseContent -Address 'https://api.github.com/repos/brummilab/sweepr/releases?per_page=100' -MaximumBytes 5MB
+        $release = Select-SwRelease -Json ([System.Text.Encoding]::UTF8.GetString($list))
+        if ($null -eq $release) {
+            Write-SwWarning 'There is no Sweepr release yet. Nothing was installed. See https://github.com/brummilab/sweepr/releases'
+            return 1
+        }
+        $installed = Get-SwSetupVersion -Root $folder
+        $order = Compare-SwSetupVersion -Left $installed -Right $release.Version
+        if ($order -eq 0) {
+            Write-SwSuccess "Sweepr $installed is up to date."
+            return 0
+        }
+        if ($order -eq 1) {
+            Write-SwInfo "Sweepr $installed is newer than the latest release ($($release.Version)). Nothing was changed."
+            return 0
+        }
+
+        Write-SwInfo "Updating Sweepr from $installed to $($release.Version)..."
+        $files = Get-SwReleasePackage -Release $release -Created $created
+        $code = Start-SwReleaseInstaller -Folder $files -Arguments '-InstallDir', $folder, '-NoPrompt'
+        # The installer has said what happened.
+        if ($code -eq 0) { return 0 }
+        return 1
     }
-    if ($path -like "*\scoop\apps\sweepr\*") {
-        return "scoop update sweepr"
+    catch {
+        $reason = $_.Exception.GetBaseException().Message -replace '\p{Cc}', ' '
+        # The messages of the release functions say themselves that nothing was changed.
+        if ($reason.EndsWith('Nothing was changed.', [System.StringComparison]::Ordinal)) {
+            Write-SwError $reason
+            # Should GitHub move its downloads to another host, this version cannot follow.
+            if ($reason.StartsWith('Download refused: ', [System.StringComparison]::Ordinal)) {
+                Write-SwInfo 'If this happens again, install the new version with: irm https://raw.githubusercontent.com/brummilab/Sweepr/main/quick-install.ps1 | iex'
+            }
+        }
+        else { Write-SwError "Sweepr was not updated: $reason" }
+        return 1
     }
-    return $null
+    finally { Remove-SwReleaseWork -Created $created }
 }
 
-# A portable copy is replaced by hand: the marker file is checked before the
-# installer, package manager and .git checks so none of them can apply to it.
-if (Test-Path -LiteralPath (Join-Path $windowsDir "sweepr.portable") -PathType Leaf) {
-    Write-Host "This is a portable copy of Sweepr, so 'sw update' cannot update it in place." -ForegroundColor Yellow
-    Write-Host "Download sweepr-<version>-x64-portable.zip from https://github.com/brummilab/sweepr/releases" -ForegroundColor Yellow
-    Write-Host "and replace the program files with it. Keep the folder 'data' (your settings and operation log) when replacing." -ForegroundColor Yellow
-    exit 1
+if ($MyInvocation.InvocationName -ne '.') {
+    exit (Invoke-SwUpdateMain -Root (Split-Path -Parent $PSScriptRoot) -DebugMode:$DebugMode -ShowHelp:$ShowHelp)
 }
-
-if ($DebugMode) {
-    $env:SWEEPR_DEBUG = "1"
-}
-
-if (-not (Test-Path $installScript)) {
-    Write-Host "Installer not found at: $installScript" -ForegroundColor Red
-    exit 1
-}
-
-if (-not (Test-Path $gitDir)) {
-    # Package-manager installs update through that manager, never through git.
-    $upgradeCommand = Get-PackageManagerUpgradeCommand -InstallDir $windowsDir
-    if ($upgradeCommand) {
-        Write-Host "This copy of Sweepr is managed by a package manager." -ForegroundColor Yellow
-        Write-Host "Update it with: $upgradeCommand" -ForegroundColor Yellow
-        exit 1
-    }
-    Write-Host "This copy is not a git-based source install, so 'sw update' cannot update it in place." -ForegroundColor Red
-    Write-Host "To replace it, remove or rename $windowsDir, then run:" -ForegroundColor Yellow
-    Write-Host "  irm https://raw.githubusercontent.com/brummilab/sweepr/main/quick-install.ps1 | iex" -ForegroundColor Yellow
-    Write-Host "A release ZIP also works: run its install.ps1 with a new -InstallDir and -AddToPath." -ForegroundColor Yellow
-    exit 1
-}
-
-if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
-    Write-Host "Git is not installed. Install Git to use 'sw update'." -ForegroundColor Red
-    exit 1
-}
-
-$dirtyStatus = Invoke-GitCommand -WorkingDirectory $windowsDir -Arguments @("status", "--porcelain", "--untracked-files=no")
-if ($dirtyStatus.ExitCode -ne 0) {
-    Write-GitFailure -Message "Failed to inspect git status" -Result $dirtyStatus
-    exit 1
-}
-
-if ($dirtyStatus.Text) {
-    Write-Host "Local tracked changes detected in the installation directory." -ForegroundColor Red
-    Write-Host "Commit or discard them before running 'sw update'." -ForegroundColor Yellow
-    exit 1
-}
-
-$remoteResult = Invoke-GitCommand -WorkingDirectory $windowsDir -Arguments @("remote", "get-url", "origin")
-$remote = $remoteResult.Text
-if ($remoteResult.ExitCode -ne 0 -or -not $remote) {
-    if ($remoteResult.ExitCode -ne 0) {
-        Write-GitFailure -Message "Failed to inspect git remote 'origin'" -Result $remoteResult
-    }
-    else {
-        Write-Host "Git remote 'origin' is not configured for this install." -ForegroundColor Red
-    }
-    exit 1
-}
-
-$branchResult = Invoke-GitCommand -WorkingDirectory $windowsDir -Arguments @("branch", "--show-current")
-$branch = $branchResult.Text
-if ($branchResult.ExitCode -ne 0 -or -not $branch) {
-    $branch = "main"
-}
-
-$beforeResult = Invoke-GitCommand -WorkingDirectory $windowsDir -Arguments @("rev-parse", "--short", "HEAD")
-$before = $beforeResult.Text
-if ($beforeResult.ExitCode -ne 0 -or -not $before) {
-    Write-Host "Failed to read current revision." -ForegroundColor Red
-    exit 1
-}
-
-Write-Host "Updating source from $(Mask-GitText -Text $remote) ($branch)..." -ForegroundColor Cyan
-
-$pullResult = Invoke-GitCommand -WorkingDirectory $windowsDir -Arguments @("pull", "--ff-only", "--tags", "origin", $branch)
-if ($pullResult.ExitCode -ne 0) {
-    Write-GitFailure -Message "Failed to update source" -Result $pullResult
-    exit 1
-}
-
-$afterResult = Invoke-GitCommand -WorkingDirectory $windowsDir -Arguments @("rev-parse", "--short", "HEAD")
-$after = $afterResult.Text
-if ($afterResult.ExitCode -ne 0 -or -not $after) {
-    Write-Host "Updated source, but failed to read the new revision." -ForegroundColor Red
-    exit 1
-}
-
-if ($after -eq $before) {
-    Write-Host "Already up to date at $after." -ForegroundColor Green
-}
-else {
-    Write-Host "Updated source: $before -> $after" -ForegroundColor Green
-}
-
-$installParams = @{
-    InstallDir = $windowsDir
-    # An update must never open the component menu.
-    NoPrompt   = $true
-}
-
-if (Test-InstallDirOnUserPath -Path $windowsDir) {
-    $installParams.AddToPath = $true
-}
-
-Write-Host "Refreshing local installation..." -ForegroundColor Cyan
-& $installScript @installParams
