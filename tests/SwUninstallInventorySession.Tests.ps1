@@ -275,6 +275,108 @@ Describe 'Uninstall inventory: session' {
         }
     }
 
+    Context 'install folder of a machine entry (UB-1a)' {
+        BeforeEach {
+            $script:SavedValues = @{}
+            foreach ($name in 'windir', 'ProgramFiles', 'LOCALAPPDATA', 'SWTEST_DIR') { $script:SavedValues[$name] = [System.Environment]::GetEnvironmentVariable($name) }
+            $work = New-Work
+            $script:MachineBase = Join-Path $work 'machine'
+            $script:ForeignBase = Join-Path $work 'foreign'
+            $script:MachineApp = Join-Path $script:MachineBase 'App'
+            $script:ForeignApp = Join-Path $script:ForeignBase 'App'
+            foreach ($folder in $script:MachineApp, $script:ForeignApp) {
+                [void](New-File (Join-Path $folder 'unins.exe'))
+                [void](New-File (Join-Path $folder 'log.txt'))
+            }
+            $script:Machine = @{}
+            $script:Separator = [string][System.IO.Path]::DirectorySeparatorChar
+            Mock Get-SwUninstallMachineVariable { $script:Machine[$Name] }
+            Mock Get-SwUninstallTokenInfo { [pscustomobject]@{ ElevationType = 3; IsAdministrator = $false } }
+            Mock Get-SwUninstallHostPaths { $script:HostPaths }
+            Mock Test-SwUninstallFolderName { 'Candidate' }
+            function script:Get-App { @((Get-Inventory).Programs)[0] }
+        }
+        AfterEach {
+            foreach ($name in $script:SavedValues.Keys) {
+                $value = $script:SavedValues[$name]
+                if ($null -eq $value) { $value = [NullString]::Value }
+                [System.Environment]::SetEnvironmentVariable($name, $value)
+            }
+        }
+
+        It 'UB-1a takes the install folder of a machine entry with %<_>% from the machine value' -ForEach @('windir', 'ProgramFiles') {
+            [System.Environment]::SetEnvironmentVariable($_, $script:ForeignBase)
+            $script:Machine[$_] = $script:MachineBase
+            Add-App 'App' @{ InstallLocation = '%' + $_ + '%' + $script:Separator + 'App' }
+            (Get-App).InstallLocation | Should -BeExactly $script:MachineApp
+        }
+
+        It 'UB-1a gives a machine entry no install folder over %<_>%' -ForEach @('LOCALAPPDATA', 'SWTEST_DIR') {
+            [System.Environment]::SetEnvironmentVariable($_, $script:ForeignBase)
+            Add-App 'App' @{ InstallLocation = '%' + $_ + '%' + $script:Separator + 'App'; UninstallString = '"' + (Join-Path $script:ForeignApp 'unins.exe') + '"' }
+            $program = Get-App
+            $program.InstallLocation | Should -BeNullOrEmpty
+            $program.OwnsFolder | Should -BeFalse
+        }
+
+        It 'UB-1a gives a machine entry no install folder when the machine value is missing' {
+            $env:windir = $script:ForeignBase
+            Add-App 'App' @{ InstallLocation = '%windir%' + $script:Separator + 'App' }
+            (Get-App).InstallLocation | Should -BeNullOrEmpty
+        }
+
+        It 'UB-1a takes the install folder of a user entry from the process environment' {
+            $env:LOCALAPPDATA = $script:ForeignBase
+            Add-App 'App' @{ InstallLocation = '%LOCALAPPDATA%' + $script:Separator + 'App' } -Hive 'CurrentUser'
+            (Get-App).InstallLocation | Should -BeExactly $script:ForeignApp
+        }
+
+        It 'UB-1a UA-23 proves the machine folder although the user redirects its variable' {
+            $env:ProgramFiles = $script:ForeignBase
+            $script:Machine['ProgramFiles'] = $script:MachineBase
+            $folder = '%ProgramFiles%' + $script:Separator + 'App'
+            Add-App 'App' @{ InstallLocation = $folder; UninstallString = '"' + $folder + $script:Separator + 'unins.exe"' }
+            $program = Get-App
+            $program.InstallLocation | Should -BeExactly $script:MachineApp
+            $program.OwnsFolder | Should -BeTrue
+        }
+
+        It 'UB-1a UA-21 offers a machine entry whose install folder reaches the host folder only over the process environment' {
+            $env:windir = $script:ForeignBase
+            $script:Machine['windir'] = $script:MachineBase
+            $script:HostPaths = @((Join-Path $script:ForeignApp 'pwsh.exe'))
+            Add-App 'App' @{ InstallLocation = '%windir%' + $script:Separator + 'App' }
+            $inventory = Get-Inventory
+            Get-Names $inventory | Should -Be @('App')
+            $inventory.ProtectedCount | Should -Be 0
+        }
+
+        It 'UB-1a UA-21 does not offer a machine entry whose install folder from the machine value holds a host path' {
+            $env:windir = $script:ForeignBase
+            $script:Machine['windir'] = $script:MachineBase
+            $script:HostPaths = @((Join-Path $script:MachineApp 'pwsh.exe'))
+            Add-App 'App' @{ InstallLocation = '%windir%' + $script:Separator + 'App' }
+            $inventory = Get-Inventory
+            @($inventory.Programs).Count | Should -Be 0
+            $inventory.ProtectedCount | Should -Be 1
+        }
+
+        It 'UB-1a the folder report judges the machine folder of a machine entry, not the redirected one' {
+            $env:ProgramFiles = $script:ForeignBase
+            $script:Machine['ProgramFiles'] = $script:MachineBase
+            Add-App 'App' @{ InstallLocation = '%ProgramFiles%' + $script:Separator + 'App' }
+            $program = Get-App
+            Mock Get-SwUninstallEntryState { 'Gone' }
+            Mock Get-SwUninstallOwnership { [pscustomobject]@{ Complete = $true; HasUnknownLocation = $false; Entries = @() } }
+            Mock Get-SwUninstallProcessTable { [pscustomobject]@{ ProcessId = 1; ParentProcessId = 0; CreationDate = [datetime]::Now; Name = 'idle.exe'; ExecutablePath = 'C:\Windows\idle.exe' } }
+            Mock Test-SwUninstallFixedDrive { $true }
+            $outcome = [pscustomobject]@{ Program = $program; Result = [pscustomobject]@{ Result = 'Removed'; RestartNeeded = $false; StopReason = $null } }
+            $rows = @(Get-SwUninstallFolderReport -Outcomes @($outcome))
+            $rows.Count | Should -Be 1
+            $rows[0].Path | Should -BeExactly $script:MachineApp
+        }
+    }
+
     Context 'host paths (UA-21)' {
         It 'UA-21 contains the program folder of Sweepr and the program files of the own process and its parents' {
             $now = [datetime]::Now

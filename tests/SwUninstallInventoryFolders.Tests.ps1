@@ -374,10 +374,37 @@ Describe 'Uninstall inventory: claims on folders (UB-20)' {
             $ownership.Complete | Should -BeTrue
         }
 
-        It 'UB-20 is incomplete when the existing folder of <_> cannot be resolved' -ForEach @('an install location', 'a command', 'a service image', 'a package') {
+        It 'UB-20 is incomplete when the existing folder of <_> cannot be resolved' -ForEach @('an install location', 'a command', 'a service image') {
             [void](Add-Source $_ $script:Alias)
             $script:Final[$script:Alias] = $null
             (Get-SwUninstallOwnership).Complete | Should -BeFalse
+        }
+
+        It 'UB-20 keeps the typed folder of a package that cannot be resolved and stays complete' {
+            $key = Add-Source 'a package' $script:Alias
+            $script:Final[$script:Alias] = $null
+            $ownership = Get-SwUninstallOwnership
+            $ownership.Complete | Should -BeTrue
+            @(@(Get-Entry $ownership $key)[0].Folders) | Should -Be @($script:Alias)
+        }
+
+        It 'UB-20 stays incomplete when a registry entry names the unresolvable folder of a package too' {
+            [void](Add-Source 'a package' $script:Alias)
+            [void](Add-Source 'an install location' $script:Alias)
+            $script:Final[$script:Alias] = $null
+            (Get-SwUninstallOwnership).Complete | Should -BeFalse
+        }
+
+        It 'UB-19 UB-20 stays complete when <_> names a blocked folder of another profile that cannot be resolved' -ForEach @('an install location', 'a command', 'a service image') {
+            $foreign = Join-Path (Join-Path (Join-Path (Split-Path -Parent $script:Alias) 'Users') 'Someone') 'App'
+            [void](New-File (Join-Path $foreign 'unins.exe'))
+            $script:Foreign = $foreign
+            Mock Test-SwUninstallFolderName { if ($Path -eq $script:Foreign) { 'Blocked' } else { 'Candidate' } }
+            $script:Final[$foreign] = $null
+            $key = Add-Source $_ $foreign
+            $ownership = Get-SwUninstallOwnership
+            $ownership.Complete | Should -BeTrue
+            @(@(Get-Entry $ownership $key)[0].Folders) | Should -Not -Contain $foreign
         }
 
         It 'UB-20 stays complete for a folder that does not exist' {

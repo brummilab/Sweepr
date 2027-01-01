@@ -390,7 +390,8 @@ Describe 'Uninstall inventory: registry' {
             $old = $env:SWEEPR_TEST_ROOT
             try {
                 $env:SWEEPR_TEST_ROOT = 'D:\Apps'
-                Add-Entry HKLM 'App' (Get-Values @{ InstallLocation = '"%SWEEPR_TEST_ROOT%/Contoso/"' })
+                # A user entry: entries of the machine take only their fixed values.
+                Add-Entry HKCU 'App' (Get-Values @{ InstallLocation = '"%SWEEPR_TEST_ROOT%/Contoso/"' })
                 @((Get-Inventory).Programs)[0].InstallLocation | Should -BeExactly 'D:\Apps\Contoso'
             }
             finally { $env:SWEEPR_TEST_ROOT = $old }

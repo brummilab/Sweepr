@@ -1,5 +1,6 @@
 # Sweepr - tests for Split-SwUninstallCommand in lib\uninstall\inventory.ps1: the variables of machine entries
-# (-Machine and Get-SwUninstallMachineVariable) and an unquoted command with two possible programs.
+# (-Machine and Get-SwUninstallMachineVariable) and an unquoted command with two possible programs. The product code of a
+# machine entry in lib\uninstall\removal.ps1 follows the same rule and is tested here too.
 #
 # Seams used with Mock: Get-SwUninstallMachineVariable, Get-SwUninstallSystemFolder, Test-SwUninstallFixedDrive.
 #
@@ -162,5 +163,46 @@ Describe 'Uninstall inventory: machine values (UB-1a)' {
     It 'UB-1a has no machine value for <_>' -ForEach @('LOCALAPPDATA', 'USERPROFILE', 'APPDATA', 'TEMP', 'SWTEST_DIR') {
         Set-TestVariable $_ $script:Foreign
         Get-SwUninstallMachineVariable -Name $_ | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Uninstall removal: product code of a machine entry (UB-3, UB-1a)' {
+    BeforeAll { . ([System.IO.Path]::Combine($script:RepoRoot, 'lib', 'uninstall', 'removal.ps1')) }
+    BeforeEach {
+        $script:System = Join-Path $TestDrive 'msi-system'
+        [void](New-TestFile (Join-Path $script:System 'msiexec.exe'))
+        $script:Code = '{11111111-2222-3333-4444-555555555ABC}'
+        Mock Get-SwUninstallMachineVariable { }
+        Mock Get-SwUninstallSystemFolder { $script:System }
+        Mock Test-SwUninstallFixedDrive { $true }
+        function script:New-MsiProgram([string]$Hive, [string]$Command) {
+            [pscustomobject]@{ Name = 'Contoso Msi'; Version = '1.0'; Publisher = 'Contoso'; Source = 'Registry'; KeyName = 'Contoso Msi'
+                RegistryKey = $Hive + '\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Contoso Msi'
+                UninstallString = $Command; QuietUninstallString = $null; WindowsInstaller = $true }
+        }
+    }
+    AfterEach { Restore-TestVariables }
+
+    It 'UB-3 UB-1a never takes the product code of a machine entry from the process environment: <Command>' -ForEach @(
+        @{ Command = 'MsiExec.exe /X%SWTEST_CODE%'; Variable = 'SWTEST_CODE'; Format = '{0}' }
+        @{ Command = 'MsiExec.exe %SWTEST_ARGS%'; Variable = 'SWTEST_ARGS'; Format = '/X{0}' }
+        @{ Command = 'MsiExec.exe /X%windir%'; Variable = 'windir'; Format = '{0}' }
+    ) {
+        Set-TestVariable $Variable ($Format -f $script:Code)
+        $program = New-MsiProgram 'HKEY_LOCAL_MACHINE' $Command
+        Get-SwUninstallMsiCode -Program $program | Should -BeNullOrEmpty
+        $launch = Get-SwUninstallLaunch -Program $program
+        # No launch at all is fine; one that removes the product the variable names is not.
+        if ($null -ne $launch) {
+            $launch.Kind | Should -Not -Be 'msi'
+            $launch.Arguments | Should -Not -BeLike ('*' + $script:Code + '*')
+        }
+    }
+
+    It 'UB-3 takes the product code of a user entry from the process environment as before' {
+        Set-TestVariable 'SWTEST_CODE' $script:Code
+        $program = New-MsiProgram 'HKEY_CURRENT_USER' 'MsiExec.exe /X%SWTEST_CODE%'
+        Get-SwUninstallMsiCode -Program $program | Should -BeExactly $script:Code
+        (Get-SwUninstallLaunch -Program $program).Kind | Should -BeExactly 'msi'
     }
 }

@@ -426,3 +426,43 @@ Describe 'Uninstall inventory on Windows: machine values (UB-1a)' -Skip:(-not $s
         }
     }
 }
+
+Describe 'Uninstall inventory on Windows: machine values in a child process (UB-1a)' -Skip:(-not $script:OnWindows) {
+    It 'UB-1a gives a PowerShell with redirected ProgramData, windir and ProgramFiles the values of Windows' {
+        $system = [System.Environment]::SystemDirectory
+        $windows = Split-Path -Parent $system
+        $folder = { param($Name) [System.Environment]::GetFolderPath([System.Environment+SpecialFolder]$Name) }
+        $expected = [ordered]@{
+            'SystemRoot' = $windows; 'windir' = $windows; 'SystemDrive' = $system.Substring(0, 2)
+            'ProgramFiles' = (& $folder 'ProgramFiles'); 'ProgramW6432' = (& $folder 'ProgramFiles'); 'ProgramFiles(x86)' = (& $folder 'ProgramFilesX86')
+            'CommonProgramFiles' = (& $folder 'CommonProgramFiles'); 'CommonProgramFiles(x86)' = (& $folder 'CommonProgramFilesX86')
+            'ProgramData' = (& $folder 'CommonApplicationData')
+        }
+        $names = "'" + (@($expected.Keys) -join "', '") + "'"
+        $code = '. ''' + $script:InventoryScript.Replace("'", "''") + '''; ' +
+        '[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; "seen=$env:windir|$env:ProgramData"; ' +
+        'foreach ($name in ' + $names + ') { "$name=" + (Get-SwUninstallMachineVariable -Name $name) }'
+        $info = New-Object System.Diagnostics.ProcessStartInfo
+        $info.FileName = (Get-Process -Id $PID).Path
+        $info.Arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ' + [System.Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($code))
+        $info.UseShellExecute = $false
+        $info.CreateNoWindow = $true
+        $info.RedirectStandardOutput = $true
+        $info.StandardOutputEncoding = [System.Text.Encoding]::UTF8
+        # SystemRoot stays as it is; Windows PowerShell 5.1 does not start without it.
+        foreach ($name in 'ProgramData', 'windir', 'ProgramFiles') { $info.EnvironmentVariables[$name] = 'C:\Contoso\foreign' }
+        $process = [System.Diagnostics.Process]::Start($info)
+        try {
+            $output = $process.StandardOutput.ReadToEndAsync()
+            $process.WaitForExit(120000) | Should -BeTrue
+            $lines = @($output.Result -split "`r?`n")
+        }
+        finally { $process.Dispose() }
+        $lines | Should -Contain 'seen=C:\Contoso\foreign|C:\Contoso\foreign'
+        foreach ($name in $expected.Keys) {
+            $line = @($lines | Where-Object { $_.StartsWith($name + '=') })
+            $line.Count | Should -Be 1 -Because $name
+            $line[0].Substring($name.Length + 1).TrimEnd('\') | Should -Be $expected[$name].TrimEnd('\') -Because $name
+        }
+    }
+}
