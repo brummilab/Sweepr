@@ -62,6 +62,14 @@ function Test-SwSetupName {
     return ($Name -cnotmatch '[^\x00-\x7F]' -and $Name.ToLowerInvariant() -cmatch $Pattern)
 }
 
+function Test-SwSetupOwnName {
+    # Files that are from Sweepr whatever they hold, because Sweepr may load or build them again later. This
+    # decides what is deleted, so it is said in one place.
+    param([string]$Name)
+
+    return Test-SwSetupName -Name $Name -Pattern '\A(sweepr-files\.txt|bin/(analyze\.exe|status\.exe|\.sweepr-(analyze|status)-[0-9a-f]{32}\.(download|exe)))\z'
+}
+
 function Test-SwSetupListPath {
     # True for a path that a file list may name. A name that was once accepted stays accepted, because
     # later versions must still recognize the files of earlier ones.
@@ -106,7 +114,6 @@ function Add-SwSetupContent {
     # Sorts what one folder holds into the result. True when something in it came from Sweepr.
     param([string]$Path, [string]$Prefix, [System.Collections.IDictionary]$FileList, [hashtable]$Result)
 
-    $ownName = '\A(sweepr-files\.txt|bin/(analyze\.exe|status\.exe|\.sweepr-(analyze|status)-[0-9a-f]{32}\.(download|exe)))\z'
     try { $entries = [System.IO.Directory]::GetFileSystemEntries($Path) }
     catch {
         $Result.Complete = $false
@@ -135,7 +142,7 @@ function Add-SwSetupContent {
             }
             else {
                 $null = $Result.Seen.Add($name)
-                if (Test-SwSetupName -Name $name -Pattern $ownName) {
+                if (Test-SwSetupOwnName -Name $name) {
                     $Result.Own.Add($name)
                     $found = $true
                 }
