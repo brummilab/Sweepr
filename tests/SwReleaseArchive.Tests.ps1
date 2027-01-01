@@ -23,7 +23,7 @@ BeforeDiscovery {
         @{ Name = 'COM1' }, @{ Name = 'com0.log' }, @{ Name = 'LPT9.tar.gz' },
         @{ Name = 'a:b' }, @{ Name = 'lib/x.ps1:stream' }, @{ Name = 'x*' }, @{ Name = 'x?' }, @{ Name = 'x|y' }, @{ Name = 'x<y>' },
         @{ Name = '.git/config' }, @{ Name = 'lib/.hidden' }, @{ Name = '-x' }, @{ Name = '~/x' }, @{ Name = '%TEMP%/x' },
-        @{ Name = "x`ty" }, @{ Name = "x`ny" }, @{ Name = "x$([char]0x00E4)" }, @{ Name = "x$([char]0x202E)cod.exe" }
+        @{ Name = "x`ty" }, @{ Name = "x`ny" }, @{ Name = "x`n" }, @{ Name = "lib/a.ps1`n" }, @{ Name = "lib/a.ps1`r`n" }, @{ Name = "lib`n/x" }, @{ Name = "x$([char]0x00E4)" }, @{ Name = "x$([char]0x202E)cod.exe" }
     )
 
     $script:Required = @(
@@ -92,6 +92,29 @@ BeforeAll {
                 return , $Bytes
             }
             $position += 46 + $nameLength + [System.BitConverter]::ToUInt16($Bytes, $position + 30) + [System.BitConverter]::ToUInt16($Bytes, $position + 32)
+        }
+        throw "no entry $Name"
+    }
+    # Gives one entry a negative unpacked size, in a ZIP64 field of the central directory.
+    function script:Set-NegativeSize([byte[]]$Bytes, [string]$Name, [long]$Size) {
+        $end = $Bytes.Length - 22
+        $position = [System.BitConverter]::ToUInt32($Bytes, $end + 16)
+        while ($Bytes[$position] -eq 0x50 -and $Bytes[$position + 2] -eq 1 -and $Bytes[$position + 3] -eq 2) {
+            $nameLength = [System.BitConverter]::ToUInt16($Bytes, $position + 28)
+            $extraLength = [System.BitConverter]::ToUInt16($Bytes, $position + 30)
+            $commentLength = [System.BitConverter]::ToUInt16($Bytes, $position + 32)
+            if ([System.Text.Encoding]::UTF8.GetString($Bytes, $position + 46, $nameLength) -ceq $Name) {
+                $field = [byte[]](@(1, 0, 8, 0) + [System.BitConverter]::GetBytes($Size))
+                $at = $position + 46 + $nameLength
+                $result = [byte[]](@($Bytes[0..($at - 1)]) + @($field) + @($Bytes[($at + $extraLength)..($Bytes.Length - 1)]))
+                [System.Array]::Copy([byte[]](255, 255, 255, 255), 0, $result, $position + 24, 4)
+                [System.Array]::Copy([System.BitConverter]::GetBytes([uint16]$field.Length), 0, $result, $position + 30, 2)
+                $newEnd = $result.Length - 22
+                $directory = [System.BitConverter]::ToUInt32($result, $newEnd + 12) + $field.Length - $extraLength
+                [System.Array]::Copy([System.BitConverter]::GetBytes([uint32]$directory), 0, $result, $newEnd + 12, 4)
+                return , $result
+            }
+            $position += 46 + $nameLength + $extraLength + $commentLength
         }
         throw "no entry $Name"
     }
@@ -220,7 +243,79 @@ Describe 'Get-SwReleaseArchiveProblem' {
         }
     }
 
+    Context 'negative sizes' {
+        It 'LE-7 S-11 refuses an entry with the size <Size>' -ForEach @(
+            @{ Size = [long]-1 }, @{ Size = [long]-16 }, @{ Size = [long]::MinValue }, @{ Size = [long](-400MB) }
+        ) {
+            $bytes = New-ZipBytes (@(Get-GoodEntries) + (New-Entry 'lib/neg' 'abc' -Stored))
+            $archive = Open-Zip (Set-NegativeSize $bytes 'lib/neg' $Size)
+            $readable = $true
+            try { $null = $archive.Entries.Count }
+            catch { $readable = $false }
+            if (-not $readable) { Set-ItResult -Skipped -Because '.NET refuses to read such an archive' ; return }
+            $archive.Entries[$archive.Entries.Count - 1].Length | Should -Be $Size
+            Get-SwReleaseArchiveProblem -Archive $archive -Version '1.2.3' | Should -Not -BeNullOrEmpty
+        }
+    }
+
+    Context 'names in the culture of the user' {
+        # PowerShell keeps the culture of the first use of a pattern, so each culture has its own process.
+        It 'LE-7 judges names without regard to the culture <Culture>' -ForEach @(
+            @{ Culture = 'en-US' }, @{ Culture = 'tr-TR' }
+        ) {
+            $child = @'
+param($ReleaseFile, $Culture)
+[System.Threading.Thread]::CurrentThread.CurrentCulture = [System.Globalization.CultureInfo]::GetCultureInfo($Culture)
+Add-Type -AssemblyName System.IO.Compression
+. $ReleaseFile
+function Test-Name([string]$Extra) {
+    $memory = New-Object System.IO.MemoryStream
+    $archive = New-Object System.IO.Compression.ZipArchive($memory, [System.IO.Compression.ZipArchiveMode]::Create, $true)
+    foreach ($name in 'install.ps1', 'sweepr.ps1', 'VERSION', 'LICENSE', 'bin/analyze.exe', 'bin/status.exe', 'lib/setup/recovery.ps1', 'lib/setup/swap.ps1', $Extra) {
+        $stream = $archive.CreateEntry($name).Open()
+        if ($name -ceq 'VERSION') { $stream.Write([System.Text.Encoding]::ASCII.GetBytes('1.2.3'), 0, 5) }
+        $stream.Dispose()
+    }
+    $archive.Dispose()
+    $memory.Position = 0
+    $archive = New-Object System.IO.Compression.ZipArchive($memory, [System.IO.Compression.ZipArchiveMode]::Read)
+    if (Get-SwReleaseArchiveProblem -Archive $archive -Version '1.2.3') { 'refused' } else { 'accepted' }
+    $archive.Dispose()
+}
+# KELVIN SIGN, I WITH DOT ABOVE, DOTLESS I and LONG S: letters that a comparison without case can take for ASCII.
+foreach ($code in 0x212A, 0x0130, 0x0131, 0x017F) {
+    $letter = [string][char]$code
+    '{0:x4} {1} {2} {3}' -f $code, (Test-Name "lib/$letter.ps1"), (Test-Name "$letter/x"), (Test-Name "lib/x$letter")
+}
+'ascii {0} {1} {2}' -f (Test-Name 'lib/INDEX.ps1'), (Test-Name 'bin/UNINSTALL.ps1'), (Test-Name 'lib/k.ps1')
+'@
+            $script = [System.IO.Path]::Combine($TestDrive, "culture-$Culture.ps1")
+            [System.IO.File]::WriteAllText($script, $child)
+            $exe = [System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
+            $release = [System.IO.Path]::Combine($script:RepoRoot, 'lib', 'setup', 'release.ps1')
+            $output = @(& $exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $script $release $Culture)
+            $expected = @(
+                '212a refused refused refused'
+                '0130 refused refused refused'
+                '0131 refused refused refused'
+                '017f refused refused refused'
+                'ascii accepted accepted accepted'
+            )
+            $output -join "`n" | Should -BeExactly ($expected -join "`n")
+        }
+    }
+
     Context 'content' {
+        It 'LE-7 reads the whole of a long VERSION, not its start' {
+            $entries = @(Get-GoodEntries | Where-Object { $_.Name -ne 'VERSION' }) + (New-Entry 'VERSION' ('1.2.3' + (' ' * 200) + '9'))
+            Get-Problem $entries | Should -Not -BeNullOrEmpty
+        }
+
+        It 'LE-7 accepts a VERSION that is padded to 100 bytes' {
+            $entries = @(Get-GoodEntries | Where-Object { $_.Name -ne 'VERSION' }) + (New-Entry 'VERSION' ('1.2.3' + (' ' * 95)))
+            Get-Problem $entries | Should -BeNullOrEmpty
+        }
+
         It 'LE-7 refuses an archive without <Name>' -ForEach $script:Required {
             $entries = @(Get-GoodEntries | Where-Object { $_.Name -cne $Name })
             Get-Problem $entries | Should -Not -BeNullOrEmpty
