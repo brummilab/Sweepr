@@ -236,6 +236,82 @@ Describe 'The way back from every point of the swap (LB-7)' {
         [Math]::Abs(($stamp - [datetime]::UtcNow).TotalMinutes) | Should -BeLessThan 5
     }
 
+    It 'Keeps a copy of <Name> that was changed by hand after <Done> units, with <Journal> (LB-7, S-1)' -ForEach @(
+        @{ Name = 'sweepr.ps1'; Done = 10; Journal = 'swap.txt' }
+        @{ Name = 'sweepr.ps1'; Done = 10; Journal = 'undo.txt' }
+        @{ Name = 'sw.cmd'; Done = 8; Journal = 'swap.txt' }
+        @{ Name = 'sw.cmd'; Done = 10; Journal = 'undo.txt' }
+        @{ Name = 'sweepr.cmd'; Done = 9; Journal = 'swap.txt' }
+    ) {
+        $root = New-MidSwap -Done $Done -JournalName $Journal
+        Write-Text (Join-Parts $root $Name) 'my change'
+        $result = Invoke-Undo $root
+        $result.Success | Should -BeTrue -Because $result.Message
+        Get-Program $root | Should -Be (Get-Expected $script:OldFiles)
+        @(Get-Kept $root | ForEach-Object { $_.Path + '=' + $_.Content }) | Should -Be @("$Name=my change")
+        Get-KeptNames $root $result.Kept | Should -Be @($Name)
+        Assert-NoRest $root
+    }
+
+    It 'Has the copy of a changed <Name> before it replaces the file, and finishes after a stop there (LB-7)' -ForEach @(
+        @{ Name = 'sweepr.ps1' }
+        @{ Name = 'sw.cmd' }
+        @{ Name = 'sweepr.cmd' }
+    ) {
+        $root = New-MidSwap -Done 10
+        $script:Target = Join-Parts $root $Name
+        Write-Text $script:Target 'my change'
+        $script:RealOver = (Get-Command -Name Move-SwSetupFileOver -CommandType Function).ScriptBlock
+        Mock Move-SwSetupFileOver {
+            if ($Destination -eq $script:Target) { throw (New-Object System.IO.IOException('the process has ended')) }
+            & $script:RealOver -Source $Source -Destination $Destination -Seconds $Seconds
+        }
+        (Invoke-Undo $root).Success | Should -BeFalse
+        Read-Text $script:Target | Should -BeExactly 'my change'
+        @(Get-Kept $root | Where-Object { $_.Path -eq $Name -and $_.Content -eq 'my change' }).Count | Should -Be 1
+
+        $script:Target = ''
+        $result = Invoke-Undo $root
+        $result.Success | Should -BeTrue -Because $result.Message
+        Get-Program $root | Should -Be (Get-Expected $script:OldFiles)
+        @(Get-Kept $root | Where-Object { $_.Path -eq $Name -and $_.Content -eq 'my change' }).Count | Should -BeGreaterThan 0
+        Assert-NoRest $root
+    }
+
+    # The file is held without any sharing: it cannot be copied. Linux would still rename over it.
+    It 'Stops and overwrites nothing while a changed <Name> cannot be copied (LB-7, S-18)' -ForEach @(
+        @{ Name = 'sweepr.ps1'; Old = 'old router' }
+        @{ Name = 'sw.cmd'; Old = 'old launcher' }
+    ) {
+        $root = New-MidSwap -Done 10
+        $file = Join-Parts $root $Name
+        Write-Text $file 'my change'
+        $stream = [System.IO.File]::Open($file, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::None)
+        try { $result = Repair-SwSetup -Root $root }
+        finally { $stream.Dispose() }
+        $result.State | Should -BeExactly 'Stuck'
+        Read-Text $file | Should -BeExactly 'my change'
+        Read-Text (Join-Parts $root '.sweepr-update' 'copy' $Name) | Should -BeExactly $Old
+        [System.IO.File]::Exists((Join-Parts $root '.sweepr-update' 'undo.txt')) | Should -BeTrue
+
+        (Repair-SwSetup -Root $root).State | Should -BeExactly 'Undone'
+        Get-Program $root | Should -Be (Get-Expected $script:OldFiles)
+        @(Get-Kept $root | Where-Object { $_.Path -eq $Name -and $_.Content -eq 'my change' }).Count | Should -BeGreaterThan 0
+    }
+
+    It 'Puts back a <Name> that was deleted after it was replaced (LB-7)' -ForEach @(
+        @{ Name = 'sweepr.ps1' }
+        @{ Name = 'sw.cmd' }
+    ) {
+        $root = New-MidSwap -Done 10
+        [System.IO.File]::Delete((Join-Parts $root $Name))
+        $result = Invoke-Undo $root
+        $result.Success | Should -BeTrue -Because $result.Message
+        @($result.Kept) | Should -BeNullOrEmpty
+        Get-Program $root | Should -Be (Get-Expected $script:OldFiles)
+        Assert-NoRest $root
+    }
+
     It 'Never writes into a kept folder that already holds the name (S-1)' {
         $root = New-MidSwap -Done 10
         Write-Text (Join-Parts $root 'lib' 'neu.txt') 'my file'

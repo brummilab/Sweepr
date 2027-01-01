@@ -466,6 +466,66 @@ Describe 'Every interruption of the swap and of its recovery (LB-10, LB-11, S-1,
     }
 }
 
+Describe 'A file changed by hand after a stop (LB-7, S-1)' {
+    # Ends the update after every change n, changes one file of the program by hand, then ends the
+    # recovery after every change of its own and runs it to the end.
+    It 'Keeps the change of <Name> wherever the update and the recovery stopped' -ForEach @(
+        @{ Name = 'sweepr.ps1' }
+        @{ Name = 'sw.cmd' }
+        @{ Name = 'lib/core/ui.ps1' }
+    ) {
+        $start = New-Start -Unchanged
+        $old = Get-ProgramSignature $start
+        $new = Get-Reference $start $script:V2
+        $mine = "$Name=EDITED by hand"
+        $failures = New-Object System.Collections.Generic.List[string]
+        $seen = @{}
+        $edits = 0
+        $n = 0
+        while ($n -le 200) {
+            Restore-State $start
+            $sim = New-Sim -DieAt $n
+            [void](Invoke-In $sim { Invoke-Install $script:V2 })
+            $stopped = Save-State
+            if ($null -ne $stopped -and $stopped.Files.ContainsKey($Name)) {
+                $stopped.Files[$Name] = 'EDITED by hand'
+                if (-not $seen.ContainsKey((Get-Signature $stopped))) {
+                    $seen[(Get-Signature $stopped)] = $true
+                    $edits++
+                    Restore-State $stopped
+                    $script:Snapshots = [ordered]@{}
+                    $second = New-Sim -DieAt 200
+                    $second.Hook = { param($Sim) Add-Snapshot }
+                    [void](Invoke-In $second { Repair-SwSetup -Root $script:Root })
+                    Add-Snapshot
+                    $m = -1
+                    foreach ($halfway in @($script:Snapshots.Values)) {
+                        $m++
+                        Restore-State $halfway
+                        $found = @(Complete-Recovery)
+                        $end = Save-State
+                        $entries = @((Get-ProgramSignature $end).Split('|'))
+                        $allowed = @($old, $new)
+                        # Where the change stayed in place, the rest has to be one version.
+                        if ($entries -ccontains $mine) {
+                            $entries = @($entries | Where-Object { -not $_.StartsWith("$Name=") })
+                            $allowed = @($allowed | ForEach-Object { @($_.Split('|') | Where-Object { -not $_.StartsWith("$Name=") }) -join '|' })
+                        }
+                        if ($allowed -cnotcontains ($entries -join '|')) { $found += "not one complete version: $($entries -join '|')" }
+                        $there = @($end.Files.Keys | Where-Object { ($_ -ceq $Name -or $_ -cmatch ('^kept-[\d-]+/' + [regex]::Escape($Name) + '$')) -and $end.Files[$_] -ceq 'EDITED by hand' })
+                        if ($there.Count -eq 0) { $found += 'the change is gone' }
+                        foreach ($problem in $found) { $failures.Add("n=$n, recovery ended at its state ${m}: $problem") }
+                    }
+                }
+            }
+            if (-not $sim.Dead -or $failures.Count -gt 20) { break }
+            $n++
+        }
+        $failures.Count | Should -Be 0 -Because (Format-Failures $failures)
+        $edits | Should -BeGreaterThan 5
+    }
+}
+
 Describe 'A rest of an earlier update (LB-3)' {
     BeforeAll {
         $script:First = New-Start
