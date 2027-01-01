@@ -64,6 +64,8 @@ BeforeAll {
     function Read-Host {
         param($Prompt)
         $script:Asked.Add([pscustomobject]@{ Prompt = [string]$Prompt; Output = (Get-Output); Snapshot = (Get-Snapshot) })
+        # What another program does while the question is open.
+        if ($null -ne $script:OnAsk) { & $script:OnAsk }
         if ($script:Answers.Count -eq 0) { return '' }
         return $script:Answers.Dequeue()
     }
@@ -96,7 +98,13 @@ BeforeAll {
         if (-not [System.IO.File]::Exists($Path) -and -not [System.IO.Directory]::Exists($Path)) { & $script:RealRemove -Path $Path; return }
         Step-Change ([string]$Path)
         if ((Test-HeldPath $Path) -or $script:Refused -contains $Path) { throw (New-Object System.IO.IOException("in use: $Path")) }
+        # A virus scanner: $script:Brief names entries that are held for half a second from the first attempt.
+        if ($script:Brief.ContainsKey([string]$Path)) {
+            if ($null -eq $script:Brief[[string]$Path]) { $script:Brief[[string]$Path] = [System.Diagnostics.Stopwatch]::StartNew() }
+            if ($script:Brief[[string]$Path].Elapsed.TotalSeconds -lt 0.5) { throw (New-Object System.IO.IOException("in use: $Path")) }
+        }
         & $script:RealRemove -Path $Path
+        if ($null -ne $script:After) { & $script:After ([string]$Path) }
     }
     function Get-SwSetupHash {
         param($Path)
@@ -210,6 +218,9 @@ BeforeAll {
         $script:DieAt = [int]::MaxValue
         $script:Dead = $false
         $script:Hook = $null
+        $script:After = $null
+        $script:OnAsk = $null
+        $script:Brief = @{}
         $script:PathFails = $false
         $script:PathProblem = $null
         $script:ShortcutUnreadable = $false
@@ -593,6 +604,26 @@ Describe 'The questions before a removal (LD-5)' {
         Get-Snapshot | Should -Be $before
     }
 
+    It 'Takes y with <Character> as no (LD-5)' -ForEach @(
+        @{ Character = 'a soft hyphen'; Code = 0x00AD }
+        @{ Character = 'a zero width space'; Code = 0x200B }
+        @{ Character = 'a zero width joiner'; Code = 0x200D }
+        @{ Character = 'a byte order mark'; Code = 0xFEFF }
+    ) {
+        $before = Get-Snapshot
+        Invoke-Remove -Answer ('y' + [char]$Code), 'y' | Should -Be 0
+        Get-Output | Should -Match ([regex]::Escape($script:MsgCancelled))
+        $script:Asked.Count | Should -Be 1
+        Get-Snapshot | Should -Be $before
+    }
+
+    It 'Keeps the settings when the second answer is y with a soft hyphen (LD-5)' {
+        $before = Get-Entries $script:Settings
+        Invoke-Remove -Answer 'y', ('y' + [char]0x00AD) | Should -Be 0
+        $script:Asked.Count | Should -Be 2
+        Get-Entries $script:Settings | Should -Be $before
+    }
+
     It 'Takes no answer at all as no (LD-5)' {
         Mock Read-Host { return $null }
         $before = Get-Snapshot
@@ -831,6 +862,101 @@ Describe 'A shortcut behind a linked folder (LD-3)' {
         Test-IsLink $linked | Should -BeTrue
         [System.IO.Directory]::Exists($script:Root) | Should -BeFalse
         $script:PathValue | Should -BeExactly 'C:\other;%JAVA%\bin'
+    }
+}
+
+Describe 'The current folder of the window (LD-7)' {
+    BeforeEach { New-Install }
+
+    It 'Refuses before the questions while the window is in <Folder> below the program folder (LD-7)' -ForEach @(
+        @{ Folder = 'bin' }
+        @{ Folder = 'lib/core' }
+        @{ Folder = 'data' }
+    ) {
+        $current = Join-Relative $script:Root $Folder
+        [void][System.IO.Directory]::CreateDirectory($current)
+        $before = Get-Snapshot
+        Push-Location -LiteralPath $current
+        try { $code = Invoke-Remove -Answer 'y', 'y' } finally { Pop-Location }
+        $code | Should -Be 1
+        Get-Output | Should -Match ([regex]::Escape("This window is in $current. Change to another folder and run the command again. Nothing was changed."))
+        $script:Asked.Count | Should -Be 0
+        $script:Order.Count | Should -Be 0
+        $script:Log.Count | Should -Be 0
+        Get-Snapshot | Should -Be $before
+    }
+
+    It 'Removes while the window is in a folder whose name only starts like the program folder (LD-7)' {
+        $current = Join-Parts ($script:Root + '-notes') 'bin'
+        [void][System.IO.Directory]::CreateDirectory($current)
+        Push-Location -LiteralPath $current
+        try { $code = Invoke-Remove -Answer 'y', 'y' } finally { Pop-Location }
+        $code | Should -Be 0
+        [System.IO.Directory]::Exists($script:Root) | Should -BeFalse
+    }
+
+    It 'Does not mind the current folder in a Git clone, which stays (LD-7)' {
+        New-Clone
+        Push-Location -LiteralPath (Join-Parts $script:Root 'bin')
+        try { $code = Invoke-Remove -Answer 'y', 'y' } finally { Pop-Location }
+        $code | Should -Be 0
+        Get-Output | Should -Match ([regex]::Escape($script:MsgCloneRemoved))
+    }
+}
+
+Describe 'The preview ends like the run (LD-3)' {
+    BeforeEach { New-Install }
+
+    It 'Ends with the same message and code when <Case> (LD-3)' -ForEach @(
+        @{ Case = 'a program file cannot be read'; Name = 'bin/clean.ps1'; Rest = '' }
+        @{ Case = 'a program file is held'; Name = 'lib/core/ui.ps1'; Rest = '' }
+        @{ Case = 'a changed listed file cannot be read'; Name = 'lib/core/base.ps1'; Rest = '' }
+        @{ Case = 'old holds a file'; Name = ''; Rest = 'old' }
+        @{ Case = 'back holds a file'; Name = ''; Rest = 'back' }
+    ) {
+        if ($Rest) {
+            Write-Text (Join-Parts $script:Root '.sweepr-update' $Rest 'x.txt') 'left'
+            $expected = 'A previous update could not be finished: ' + [regex]::Escape((Join-Parts $script:Root '.sweepr-update' $Rest)) +
+            '[^\n]* cannot be moved or deleted\. Close programs that use it, or move it elsewhere yourself, then try again\. Nothing was changed\.'
+        }
+        else {
+            $path = Join-Relative $script:Root $Name
+            if ($Case -like 'a changed*') { Write-Text $path 'my module' }
+            if ($Case -like '*is held') { $script:Held[[System.IO.File]::ReadAllText($path)] = $true }
+            else { $script:Unreadable = @($path) }
+            $expected = [regex]::Escape("$path is in use. Close other Sweepr windows and try again. Nothing was changed.")
+        }
+        Invoke-Remove -Answer 'y', 'y' | Should -Be 1
+        $line = @(Get-Lines $expected)
+        $line.Count | Should -Be 1
+        Invoke-Remove -DryRun | Should -Be 1
+        @(Get-Lines $expected) | Should -Be $line
+        Get-Output | Should -Not -Match 'Would remove|Would ask'
+        $script:Asked.Count | Should -Be 0
+        $script:Order.Count | Should -Be 0
+    }
+}
+
+Describe 'A Git clone while Windows does not name every folder (LD-3)' {
+    It 'Keeps the shortcut and removes the PATH entry without <Name>: <Kind> (LD-3)' -ForEach @(
+        @{ Kind = 'a Git clone'; Name = 'Profile' }
+        @{ Kind = 'a Git clone'; Name = 'System' }
+        @{ Kind = 'an installation'; Name = 'System' }
+    ) {
+        if ($Kind -eq 'a Git clone') { New-Clone } else { New-Install }
+        $script:Known[$Name] = $null
+        $link = [System.IO.File]::ReadAllText($script:Shortcut)
+        $before = Get-Snapshot
+        Invoke-Remove -DryRun | Should -Be 0
+        @(Get-Lines '^\W*Would keep: .*Sweepr CLI\.lnk \(cannot be read\)').Count | Should -Be 1
+        @(Get-Lines '^\W*Would remove: .*Sweepr CLI\.lnk') | Should -BeNullOrEmpty
+        Get-Snapshot | Should -Be $before
+
+        Invoke-Remove -Answer 'y', 'y' | Should -Be 0
+        @(Get-Lines '^\W*Kept: .*Sweepr CLI\.lnk \(cannot be read\)').Count | Should -Be 1
+        [System.IO.File]::ReadAllText($script:Shortcut) | Should -BeExactly $link
+        $script:PathValue | Should -BeExactly 'C:\other;%JAVA%\bin'
+        if ($Kind -eq 'an installation') { [System.IO.Directory]::Exists($script:Root) | Should -BeFalse }
     }
 }
 
