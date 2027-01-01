@@ -154,7 +154,7 @@ Describe 'Setup integration: shortcut' {
                 $script:Written.Count | Should -Be 0
                 $script:Link = [System.IO.Path]::Combine($link, 'Sweepr CLI.lnk')
                 Set-Existing (Get-OwnArguments $script:Root)
-                Remove-SwSetupShortcut -Folder $script:Root | Should -BeIn @('Failed', 'Unchanged')
+                Remove-SwSetupShortcut -Folder $script:Root | Should -BeExactly 'Failed'
                 [System.IO.File]::Exists([System.IO.Path]::Combine($real, 'Sweepr CLI.lnk')) | Should -BeTrue
             }
             finally {
@@ -179,7 +179,7 @@ Describe 'Setup integration: shortcut' {
         It 'LC-6 does not overwrite or remove a file that cannot be read as a shortcut' {
             [System.IO.File]::WriteAllText($script:Link, 'not a shortcut')
             New-SwSetupShortcut -Folder $script:Root | Should -BeExactly 'Failed'
-            Remove-SwSetupShortcut -Folder $script:Root | Should -BeIn @('Failed', 'Unchanged')
+            Remove-SwSetupShortcut -Folder $script:Root | Should -BeExactly 'Failed'
             $script:Written.Count | Should -Be 0
             [System.IO.File]::ReadAllText($script:Link) | Should -BeExactly 'not a shortcut'
         }
