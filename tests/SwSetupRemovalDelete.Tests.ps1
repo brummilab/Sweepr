@@ -39,6 +39,7 @@ BeforeAll {
     $script:RealRemove = (Get-Command -Name Remove-SwSetupEntry -CommandType Function -ErrorAction Stop).ScriptBlock
     $script:RealHash = (Get-Command -Name Get-SwSetupHash -CommandType Function -ErrorAction Stop).ScriptBlock
     $script:RealFree = (Get-Command -Name Test-SwSetupFileFree -CommandType Function -ErrorAction Stop).ScriptBlock
+    $script:RealList = (Get-Command -Name Read-SwSetupFileList -CommandType Function -ErrorAction Stop).ScriptBlock
 
     # ---------------------------------------------------------------- the seams: Windows of this test
 
@@ -104,6 +105,12 @@ BeforeAll {
         param($Path)
         if ((Test-HeldPath $Path) -or $script:Unreadable -contains $Path) { throw (New-Object System.IO.IOException("cannot be read: $Path")) }
         return (& $script:RealHash -Path $Path)
+    }
+    function Read-SwSetupFileList {
+        param($Path)
+        # A list that cannot be read is no list, as for the real function.
+        if ((Test-HeldPath $Path) -or $script:Unreadable -contains $Path) { return $null }
+        return (& $script:RealList -Path $Path)
     }
     function Test-SwSetupFileFree {
         param($Path)
@@ -512,6 +519,39 @@ Describe 'Held and unreadable files (LD-7)' {
         Get-Snapshot | Should -Be $before
     }
 
+    It 'Refuses when the file list <Case> at the start of the removal (LD-7)' -ForEach @(
+        @{ Case = 'is held' }
+        @{ Case = 'cannot be read' }
+    ) {
+        $plan = Get-SwSetupRemovalPlan -Root $script:Root
+        $path = Join-Parts $script:Root 'sweepr-files.txt'
+        if ($Case -eq 'is held') { $script:Held[[System.IO.File]::ReadAllText($path)] = $true }
+        else { $script:Unreadable = @($path) }
+        $before = Get-Snapshot
+        $result = Invoke-SwSetupRemoval -Plan $plan -RemoveSettings $true
+        $result.Success | Should -BeFalse
+        $result.Changed | Should -BeFalse
+        $result.Message | Should -BeExactly "$path is in use. Close other Sweepr windows and try again. Nothing was changed."
+        $script:Held.Clear()
+        Get-Snapshot | Should -Be $before
+    }
+
+    # Read before the plan, such a folder counts as damaged; either message is accepted here.
+    It 'Removes nothing when the file list <Case> from the first moment (LD-7)' -ForEach @(
+        @{ Case = 'is held' }
+        @{ Case = 'cannot be read' }
+    ) {
+        $path = Join-Parts $script:Root 'sweepr-files.txt'
+        $before = Get-Snapshot
+        if ($Case -eq 'is held') { $script:Held[[System.IO.File]::ReadAllText($path)] = $true }
+        else { $script:Unreadable = @($path) }
+        Invoke-Remove -Answer 'y', 'y' | Should -Be 1
+        Get-Output | Should -Match 'is in use\.|without a valid file list'
+        Get-Output | Should -Not -Match 'Sweepr was removed'
+        $script:Held.Clear()
+        Get-Snapshot | Should -Be $before
+    }
+
     It 'Refuses while a listed file that was changed is held (LD-7)' {
         $path = Join-Parts $script:Root 'lib' 'core' 'ui.ps1'
         Write-Text $path 'my ui'
@@ -539,7 +579,11 @@ Describe 'Held and unreadable files (LD-7)' {
         Get-Output | Should -Match (Get-IncompleteMessage $path 'Install Sweepr again, then run sw remove\.')
         Get-Output | Should -Not -Match 'Run the command again|Sweepr was removed'
         [System.IO.File]::Exists($path) | Should -BeTrue
-        @(Get-Files $script:Root) | Should -Be @(@($Name, 'sweepr-files.txt') | Sort-Object)
+        # Emptied folders are gone too: only the folders above the file that stayed are left.
+        $parts = $Name.Split('/')
+        $expected = @($Name, 'sweepr-files.txt')
+        for ($i = 1; $i -lt $parts.Count; $i++) { $expected += ($parts[0..($i - 1)] -join '/') + '/' }
+        @(Get-Entries $script:Root | ForEach-Object { $_.Split('=')[0] } | Sort-Object) | Should -Be @($expected | Sort-Object)
         Get-SwSetupFolderKind -Path $script:Root | Should -BeExactly 'Installed'
 
         $script:Hook = $null
@@ -555,7 +599,7 @@ Describe 'Held and unreadable files (LD-7)' {
         $script:Hook = { if ($script:Changes -eq 0) { $script:Refused = @($script:Target) } }
         Invoke-Remove -Answer 'y', 'y' | Should -Be 1
         Get-Output | Should -Match (Get-IncompleteMessage $script:Target 'Install Sweepr again, then run sw remove\.')
-        @(Get-Files $script:Root) | Should -Be @('sweepr-files.txt')
+        @(Get-Entries $script:Root | ForEach-Object { $_.Split('=')[0] }) | Should -Be @('sweepr-files.txt')
         Get-SwSetupFolderKind -Path $script:Root | Should -BeExactly 'Empty'
     }
 
@@ -595,12 +639,18 @@ Describe 'Held and unreadable files (LD-7)' {
         $script:PathValue | Should -BeExactly 'C:\other;%JAVA%\bin'
     }
 
-    It 'Keeps a file that cannot be read from the start and deletes the rest of the program (LA-9)' {
-        $path = Join-Parts $script:Root 'bin' 'clean.ps1'
+    It 'Refuses with the path while <Name> cannot be read from the start, though it is free (LD-7)' -ForEach @(
+        @{ Name = 'bin/clean.ps1' }
+        @{ Name = 'lib/core/ui.ps1' }
+        @{ Name = 'sweepr.ps1' }
+    ) {
+        $path = Join-Relative $script:Root $Name
         $script:Unreadable = @($path)
-        $null = Invoke-Remove -Answer 'y', 'y'
-        [System.IO.File]::ReadAllText($path) | Should -BeExactly 'clean command'
-        (@(Get-Lines '^\W*Kept: ') -join "`n").Replace('\', '/') | Should -Match 'bin/clean\.ps1 \('
+        $before = Get-Snapshot
+        Invoke-Remove -Answer 'y', 'y' | Should -Be 1
+        Get-Output | Should -Match ([regex]::Escape("$path is in use. Close other Sweepr windows and try again. Nothing was changed."))
+        Get-Output | Should -Not -Match 'Sweepr was removed|not removed completely'
+        Get-Snapshot | Should -Be $before
     }
 
     It 'Is not removed completely when an emptied folder cannot be removed (LD-7)' {

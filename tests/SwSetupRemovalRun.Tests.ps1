@@ -31,6 +31,7 @@ BeforeAll {
     $script:RealRemove = (Get-Command -Name Remove-SwSetupEntry -CommandType Function -ErrorAction Stop).ScriptBlock
     $script:RealHash = (Get-Command -Name Get-SwSetupHash -CommandType Function -ErrorAction Stop).ScriptBlock
     $script:RealFree = (Get-Command -Name Test-SwSetupFileFree -CommandType Function -ErrorAction Stop).ScriptBlock
+    $script:RealList = (Get-Command -Name Read-SwSetupFileList -CommandType Function -ErrorAction Stop).ScriptBlock
 
     # ---------------------------------------------------------------- the seams: Windows of this test
 
@@ -96,6 +97,12 @@ BeforeAll {
         param($Path)
         if ((Test-HeldPath $Path) -or $script:Unreadable -contains $Path) { throw (New-Object System.IO.IOException("cannot be read: $Path")) }
         return (& $script:RealHash -Path $Path)
+    }
+    function Read-SwSetupFileList {
+        param($Path)
+        # A list that cannot be read is no list, as for the real function.
+        if ((Test-HeldPath $Path) -or $script:Unreadable -contains $Path) { return $null }
+        return (& $script:RealList -Path $Path)
     }
     function Test-SwSetupFileFree {
         param($Path)
