@@ -56,6 +56,14 @@ function Test-SwSetupPathEntry {
     return [string]::Equals($text, $Folder.TrimEnd('\'), [System.StringComparison]::OrdinalIgnoreCase)
 }
 
+function Split-SwSetupPath {
+    # The entries of a PATH value. A semicolon between quotes belongs to its entry; a quote without a
+    # partner is an ordinary character.
+    param([string]$Value)
+
+    return @([regex]::Matches($Value, '(?<![^;])(?:"[^"]*"|[^;])*') | ForEach-Object { $_.Value })
+}
+
 function Edit-SwSetupPath {
     # Adds or removes one folder; every other character of the value stays. The value is read right
     # before it is written, so that a change by another program is kept.
@@ -66,8 +74,7 @@ function Edit-SwSetupPath {
     try {
         $current = Get-SwSetupUserPath
         $value = [string]$current.Value
-        # A semicolon between quotes belongs to its entry; a quote without a partner is an ordinary character.
-        $entries = @([regex]::Matches($value, '(?<![^;])(?:"[^"]*"|[^;])*') | ForEach-Object { $_.Value })
+        $entries = @(Split-SwSetupPath -Value $value)
         $others = @($entries | Where-Object { -not (Test-SwSetupPathEntry -Entry $_ -Folder $Folder) })
         if ($Remove) {
             if ($others.Count -eq $entries.Count) { return 'Unchanged' }
