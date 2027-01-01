@@ -16,13 +16,14 @@ concurrency:
 jobs:
   tests:
     # Sweepr targets Windows PowerShell 5.1; pwsh 7 is what most contributors run.
-    name: Tests (${{ matrix.shell }})
+    name: Tests (${{ matrix.shell }}, ${{ matrix.part }})
     runs-on: windows-latest
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
         shell: [powershell, pwsh]
+        part: ['1/2', '2/2']
     defaults:
       run:
         shell: ${{ matrix.shell }}
@@ -72,11 +73,11 @@ jobs:
           Write-Host "PowerShell $($PSVersionTable.PSVersion)"
           # scripts/test.ps1 owns the pass gate: a missing result, zero passing
           # tests and an entirely skipped suite are failures there.
-          & ./scripts/test.ps1 -NoGo
+          & ./scripts/test.ps1 -NoGo -Part ${{ matrix.part }}
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Run Go tests
-        if: matrix.shell == 'pwsh'
+        if: matrix.shell == 'pwsh' && matrix.part == '1/2'
         run: |
           go test -v ./cmd/...
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

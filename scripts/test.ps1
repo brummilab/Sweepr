@@ -6,7 +6,10 @@ param(
     [switch]$Verbose,
     [switch]$NoPester,
     [switch]$NoGo,
-    [switch]$Coverage
+    [switch]$Coverage,
+    # One share of the Pester files, for example 1/2. All shares together run every file once.
+    [ValidatePattern('^[1-9]/[1-9]$')]
+    [string]$Part
 )
 
 $ErrorActionPreference = "Stop"
@@ -46,6 +49,16 @@ if (-not $NoPester) {
     
     $config = New-PesterConfiguration
     $config.Run.Path = $testsDir
+    if ($Part) {
+        $share, $shares = [int[]]($Part -split '/')
+        if ($share -gt $shares) { throw "There is no part $share of $shares." }
+        $names = [string[]]@(Get-ChildItem -LiteralPath $testsDir -Recurse -File -Filter '*.Tests.ps1' | ForEach-Object { $_.FullName })
+        [Array]::Sort($names, [StringComparer]::Ordinal)
+        $files = @(for ($i = $share - 1; $i -lt $names.Count; $i += $shares) { $names[$i] })
+        Write-Host "  Part ${Part}: $($files.Count) of $($names.Count) test files" -ForegroundColor Gray
+        if ($files.Count -eq 0) { throw "Part $Part holds no test files." }
+        $config.Run.Path = $files
+    }
     $config.Run.Exit = $false
     $config.Run.PassThru = $true
     $config.Output.Verbosity = if ($Verbose) { "Detailed" } else { "Normal" }

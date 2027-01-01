@@ -82,7 +82,7 @@ Parsed command arguments are data: do not strip literal quote characters a secon
 - `Check`: `gofmt -l` must be clean, PowerShell syntax must parse, golangci-lint is pinned and advisory until its existing findings are fixed. CI never commits on its own.
 - Run `actionlint` on workflow changes before pushing; a step's `shell:` cannot read the matrix, which GitHub rejects before any job starts.
 - `Validation`: Pester on both PowerShell versions, Go tests, binary build, security checks.
-- `scripts/test.ps1` requires Pester's explicit passing result with at least one passed test. Missing results, empty or entirely skipped suites and failed Go probes are not success; only an explicit `-NoGo` skips Go. Locked by `tests/TestRunner.Tests.ps1`.
+- `scripts/test.ps1` requires Pester's explicit passing result with at least one passed test. Missing results, empty or entirely skipped suites and failed Go probes are not success; only an explicit `-NoGo` skips Go. `-Part 1/2` runs one share of the Pester files; CI runs all shares side by side. Locked by `tests/TestRunner.Tests.ps1`.
 - Actions are pinned by commit SHA.
 
 Installer copies merge known source files without clearing shared destination directories. Reject unrelated nonempty roots and linked roots or ancestors. Keep the installer itself in copied installations. Whenever adding a shipped file, update `Get-SweeprInstallNestedFiles` and run the install inventory test, including documentation-only changes. Source installation and update fetch release tags so native source-equivalence checks can use them; changed native source still requires Go.

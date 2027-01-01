@@ -176,7 +176,8 @@ Describe 'Starting and waiting' {
             Wait-TestFile (P $script:Sys 'started-here.txt') | Should -BeTrue
         }
 
-        It 'UB-10 throws when the start itself fails' {
+        # Elsewhere the desktop opener takes the start and reports the missing file on its own.
+        It 'UB-10 [W] throws when the start itself fails' -Skip:(-not $script:HostIsWindows) {
             $thrown = $null
             try { $null = Start-SwUninstallNativeProcess -FilePath (P $script:Work 'gone.exe') -Arguments '' -WorkingDirectory $script:Sys }
             catch { $thrown = $_ }

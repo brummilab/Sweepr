@@ -3,15 +3,18 @@ BeforeAll {
     $script:PowerShellExe = (Get-Process -Id $PID).Path
 
     function Invoke-FixtureRunner {
-        param([string]$TestBody, [switch]$OnlyGo, [string]$GoBody, [switch]$TwoGo)
+        param([string]$TestBody, [switch]$OnlyGo, [string]$GoBody, [switch]$TwoGo, [string]$Part, [int]$Copies = 1)
         $root = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
         $scripts = New-Item -ItemType Directory -Path (Join-Path $root 'scripts')
         $tests = New-Item -ItemType Directory -Path (Join-Path $root 'tests')
         $runner = Join-Path $scripts.FullName 'test.ps1'
         Copy-Item -LiteralPath $script:RunnerSource -Destination $runner
         if ($TestBody) {
-            Set-Content -LiteralPath (Join-Path $tests.FullName 'Fixture.Tests.ps1') -Value $TestBody -Encoding UTF8
+            for ($i = 1; $i -le $Copies; $i++) {
+                Set-Content -LiteralPath (Join-Path $tests.FullName "Fixture$i.Tests.ps1") -Value $TestBody -Encoding UTF8
+            }
         }
+        $share = @(if ($Part) { '-Part', $Part })
         $oldPath = $env:PATH
         # A failing child is the fixture result, not a failure of this helper.
         $ErrorActionPreference = 'Continue'
@@ -30,7 +33,7 @@ BeforeAll {
                 $output = & $script:PowerShellExe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $runner -NoPester 2>&1
             }
             else {
-                $output = & $script:PowerShellExe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $runner -NoGo 2>&1
+                $output = & $script:PowerShellExe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $runner -NoGo @share 2>&1
             }
             $code = $LASTEXITCODE
             [pscustomobject]@{ ExitCode = $code; Output = ($output | Out-String) }
@@ -62,6 +65,24 @@ Describe 'Test runner exit status' {
     It 'does not count an entirely skipped Pester suite as passed' {
         $result = Invoke-FixtureRunner -TestBody "Describe 'fixture' { It 'skipped' -Skip { 1 | Should -Be 1 } }"
         $result.ExitCode | Should -Be 1
+        $result.Output | Should -Not -Match 'All Pester tests passed'
+    }
+
+    It 'runs every test file in exactly one part' {
+        $body = "Describe 'fixture' { It 'passes' { Write-Host ('ran:' + (Split-Path -Leaf `$PSCommandPath)); 1 | Should -Be 1 } }"
+        $ran = @(foreach ($part in '1/2', '2/2') {
+                $result = Invoke-FixtureRunner -TestBody $body -Copies 5 -Part $part
+                $result.ExitCode | Should -Be 0
+                [regex]::Matches($result.Output, 'ran:(Fixture\d)') | ForEach-Object { $_.Groups[1].Value }
+            })
+        @($ran | Sort-Object) -join ' ' | Should -BeExactly 'Fixture1 Fixture2 Fixture3 Fixture4 Fixture5'
+    }
+
+    It 'fails for the part <Part> that <Reason>' -TestCases @(
+        @{ Part = '3/2'; Reason = 'does not exist' }, @{ Part = '2/2'; Reason = 'is empty' }, @{ Part = '0/2'; Reason = 'is no part' }
+    ) {
+        $result = Invoke-FixtureRunner -TestBody "Describe 'fixture' { It 'passes' { 1 | Should -Be 1 } }" -Part $Part
+        $result.ExitCode | Should -Not -Be 0
         $result.Output | Should -Not -Match 'All Pester tests passed'
     }
 
