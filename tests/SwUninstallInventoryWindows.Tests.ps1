@@ -428,7 +428,7 @@ Describe 'Uninstall inventory on Windows: machine values (UB-1a)' -Skip:(-not $s
 }
 
 Describe 'Uninstall inventory on Windows: machine values in a child process (UB-1a)' -Skip:(-not $script:OnWindows) {
-    It 'UB-1a gives a PowerShell with redirected ProgramData, windir and ProgramFiles the values of Windows' {
+    It 'UB-1a gives a PowerShell with redirected ProgramData, windir, ProgramFiles and SystemDrive the values of Windows' {
         $system = [System.Environment]::SystemDirectory
         $windows = Split-Path -Parent $system
         $folder = { param($Name) [System.Environment]::GetFolderPath([System.Environment+SpecialFolder]$Name) }
@@ -451,6 +451,7 @@ Describe 'Uninstall inventory on Windows: machine values in a child process (UB-
         $info.StandardOutputEncoding = [System.Text.Encoding]::UTF8
         # SystemRoot stays as it is; Windows PowerShell 5.1 does not start without it.
         foreach ($name in 'ProgramData', 'windir', 'ProgramFiles') { $info.EnvironmentVariables[$name] = 'C:\Contoso\foreign' }
+        $info.EnvironmentVariables['SystemDrive'] = 'X:'
         $process = [System.Diagnostics.Process]::Start($info)
         try {
             $output = $process.StandardOutput.ReadToEndAsync()
