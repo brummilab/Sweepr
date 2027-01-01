@@ -55,11 +55,20 @@ Describe 'Setup integration: shortcut' {
             System            = (Join-Path $script:Work 'system')
         }
         $script:Existing = $null
+        # What the stand-in for writing stores differently, as a code page that lacks a character would.
+        $script:LoseFrom = $null
+        $script:LoseTo = ''
         $script:Written = [System.Collections.Generic.List[object]]::new()
         Mock Get-SwSetupKnownFolder { $script:Known[[string]$Name] }
         Mock Write-SwSetupShortcutFile {
             $script:Written.Add([pscustomobject]@{ Path = $Path; Target = $Target; Arguments = $Arguments; WorkingDirectory = $WorkingDirectory })
             [System.IO.File]::WriteAllText($Path, 'shortcut')
+            $stored = [pscustomobject]@{ Path = $Path; Target = $Target; Arguments = $Arguments }
+            if ($null -ne $script:LoseFrom) {
+                $stored.Target = $stored.Target.Replace($script:LoseFrom, $script:LoseTo)
+                $stored.Arguments = $stored.Arguments.Replace($script:LoseFrom, $script:LoseTo)
+            }
+            $script:Existing = $stored
         }
     }
 
@@ -77,6 +86,74 @@ Describe 'Setup integration: shortcut' {
             ConvertTo-Plain $entry.Target | Should -Be (ConvertTo-Plain ([System.IO.Path]::Combine([string[]]@($script:Known.System, 'WindowsPowerShell', 'v1.0', 'powershell.exe'))))
             ConvertTo-Plain $entry.Arguments | Should -BeExactly (ConvertTo-Plain (Get-OwnArguments $script:Root))
             ConvertTo-Plain $entry.WorkingDirectory | Should -Be (ConvertTo-Plain $script:Known.Profile)
+        }
+
+        It 'LC-6 deletes the shortcut and gives Failed when it reads back with <Label>, under <Culture>' -ForEach @(
+            foreach ($culture in 'en-US', 'tr-TR') {
+                @{ Label = 'another target'; Name = 'Sweepr'; From = 'powershell.exe'; To = 'other.exe'; Culture = $culture }
+                @{ Label = 'a question mark for a letter'; Name = 'Sweepr <0142>'; From = '<0142>'; To = '?'; Culture = $culture }
+                @{ Label = 'a plain letter for a letter'; Name = 'Sweepr <0142>'; From = '<0142>'; To = 'l'; Culture = $culture }
+                @{ Label = 'a soft hyphen lost'; Name = 'Swee<00AD>pr'; From = '<00AD>'; To = ''; Culture = $culture }
+                @{ Label = 'a plain I for a dotted capital I'; Name = 'Sweepr <0130>'; From = '<0130>'; To = 'I'; Culture = $culture }
+                @{ Label = 'a plain K for the Kelvin sign'; Name = 'Sweepr <212A>'; From = '<212A>'; To = 'K'; Culture = $culture }
+            }
+        ) {
+            $texts = @{ Name = $Name; From = $From; To = $To }
+            foreach ($key in 'Name', 'From', 'To') {
+                foreach ($code in 0x00AD, 0x0130, 0x0142, 0x212A) { $texts[$key] = $texts[$key].Replace(('<{0:X4}>' -f $code), [string][char]$code) }
+            }
+            $script:LoseFrom = $texts.From
+            $script:LoseTo = $texts.To
+            $root = New-Folder ([System.IO.Path]::Combine($script:Work, $texts.Name))
+            $saved = [System.Threading.Thread]::CurrentThread.CurrentCulture
+            try {
+                [System.Threading.Thread]::CurrentThread.CurrentCulture = [System.Globalization.CultureInfo]::new($Culture)
+                $result = @(New-SwSetupShortcut -Folder $root)
+            }
+            finally { [System.Threading.Thread]::CurrentThread.CurrentCulture = $saved }
+            $result | Should -BeExactly @('Failed')
+            $script:Written.Count | Should -Be 1
+            [System.IO.File]::Exists($script:Link) | Should -BeFalse
+        }
+
+        It 'LC-6 deletes the shortcut and gives Failed when it cannot be read back' {
+            Mock Get-SwSetupShortcut { if ([System.IO.File]::Exists($script:Link)) { throw 'damaged' } }
+            New-SwSetupShortcut -Folder $script:Root | Should -BeExactly 'Failed'
+            $script:Written.Count | Should -Be 1
+            [System.IO.File]::Exists($script:Link) | Should -BeFalse
+        }
+
+        It 'LC-6 neither overwrites nor removes a shortcut whose folder only looks like this one: <Label>, under <Culture>' -ForEach @(
+            foreach ($culture in 'en-US', 'tr-TR') {
+                @{ Label = 'a dotted capital I'; Name = 'init'; Other = '<0130>nit'; Culture = $culture }
+                @{ Label = 'a soft hyphen'; Name = 'init'; Other = 'in<00AD>it'; Culture = $culture }
+                @{ Label = 'the Kelvin sign'; Name = 'kit'; Other = '<212A>it'; Culture = $culture }
+            }
+        ) {
+            $made = $Other
+            foreach ($code in 0x00AD, 0x0130, 0x212A) { $made = $made.Replace(('<{0:X4}>' -f $code), [string][char]$code) }
+            Set-Existing (Get-OwnArguments ([System.IO.Path]::Combine($script:Work, $made)))
+            $root = [System.IO.Path]::Combine($script:Work, $Name)
+            $saved = [System.Threading.Thread]::CurrentThread.CurrentCulture
+            try {
+                [System.Threading.Thread]::CurrentThread.CurrentCulture = [System.Globalization.CultureInfo]::new($Culture)
+                New-SwSetupShortcut -Folder $root | Should -BeExactly 'Failed'
+                Remove-SwSetupShortcut -Folder $root | Should -BeExactly 'Unchanged'
+            }
+            finally { [System.Threading.Thread]::CurrentThread.CurrentCulture = $saved }
+            $script:Written.Count | Should -Be 0
+            [System.IO.File]::Exists($script:Link) | Should -BeTrue
+        }
+
+        It 'LC-6 neither removes nor touches its own shortcut while Windows does not name the folder <Name>' -ForEach @(
+            @{ Name = 'Profile' }
+            @{ Name = 'System' }
+        ) {
+            Set-Existing (Get-OwnArguments $script:Root)
+            $script:Known[$Name] = $null
+            $result = @(Remove-SwSetupShortcut -Folder $script:Root)
+            $result | Should -BeExactly @('Failed')
+            [System.IO.File]::ReadAllText($script:Link) | Should -BeExactly 'shortcut'
         }
 
         It 'LC-6 does not fail for its own shortcut' {
@@ -195,6 +272,44 @@ Describe 'Setup integration: shortcut' {
     }
 }
 
+Describe 'Setup integration: a shortcut file that names no target' {
+    BeforeAll {
+        # A stand-in for the shell object: a damaged file can load as an empty shortcut instead of failing.
+        function New-Object {
+            param([string]$ComObject)
+            $shell = [pscustomobject]@{ Name = $ComObject }
+            $shell | Add-Member -MemberType ScriptMethod -Name CreateShortcut -Value {
+                param($Path)
+                [pscustomobject]@{ FullName = $Path; TargetPath = ''; Arguments = $script:LoadedArguments; WorkingDirectory = '' }
+            }
+            $shell
+        }
+    }
+    BeforeEach {
+        $script:Work = New-Folder (Join-Path $TestDrive ([guid]::NewGuid().ToString('N').Substring(0, 8)))
+        $script:Programs = New-Folder (Join-Path $script:Work 'programs')
+        $script:Link = [System.IO.Path]::Combine($script:Programs, 'Sweepr CLI.lnk')
+        $script:Root = New-Folder (Join-Path $script:Work 'Sweepr')
+        $script:Known = @{ StartMenuPrograms = $script:Programs; Profile = (Join-Path $script:Work 'profile'); System = (Join-Path $script:Work 'system') }
+        [System.IO.File]::WriteAllText($script:Link, 'shortcut')
+        Mock Get-SwSetupKnownFolder { $script:Known[[string]$Name] }
+        Mock Write-SwSetupShortcutFile { }
+    }
+
+    It 'LC-6 takes a shortcut without a target for one that cannot be read, with <Label> arguments' -ForEach @(
+        @{ Label = 'its own'; Own = $true }
+        @{ Label = 'no'; Own = $false }
+    ) {
+        $script:LoadedArguments = ''
+        if ($Own) { $script:LoadedArguments = Get-OwnArguments $script:Root }
+        { Get-SwSetupShortcut } | Should -Throw
+        New-SwSetupShortcut -Folder $script:Root | Should -BeExactly 'Failed'
+        Remove-SwSetupShortcut -Folder $script:Root | Should -BeExactly 'Failed'
+        Should -Invoke Write-SwSetupShortcutFile -Times 0 -Exactly
+        [System.IO.File]::ReadAllText($script:Link) | Should -BeExactly 'shortcut'
+    }
+}
+
 Describe 'Setup integration: shortcut on Windows' {
     BeforeEach {
         $script:Work = New-Folder (Join-Path $TestDrive ([guid]::NewGuid().ToString('N').Substring(0, 8)))
@@ -205,6 +320,19 @@ Describe 'Setup integration: shortcut on Windows' {
         $script:SystemFolder = [System.Environment]::SystemDirectory
         $script:Known = @{ StartMenuPrograms = $script:Programs; Profile = $script:ProfileFolder; System = $script:SystemFolder }
         Mock Get-SwSetupKnownFolder { $script:Known[[string]$Name] }
+    }
+
+    It 'LC-6 stores a folder with a letter outside the Windows code page exactly, or leaves no shortcut' -Skip:(-not $script:OnWindows) {
+        $root = New-Folder ([System.IO.Path]::Combine($script:Work, 'Sweepr ' + [char]0x0142))
+        $result = New-SwSetupShortcut -Folder $root
+        $result | Should -BeIn @('Created', 'Failed')
+        if ($result -eq 'Failed') {
+            [System.IO.File]::Exists($script:Link) | Should -BeFalse
+        }
+        else {
+            $shell = New-Object -ComObject WScript.Shell
+            [string]::Equals($shell.CreateShortcut($script:Link).Arguments, (Get-OwnArguments $root), [System.StringComparison]::Ordinal) | Should -BeTrue
+        }
     }
 
     It 'LC-6 writes a shortcut that reads back with target, arguments and working directory' -Skip:(-not $script:OnWindows) {

@@ -177,6 +177,24 @@ Describe 'Setup integration: reading the user PATH' {
         Mock Read-SwRegistryKey { throw 'access denied' }
         { Get-SwSetupUserPath } | Should -Throw
     }
+
+    It 'LA-9 does not take a value whose name only looks like Path for the user PATH, under <Culture>' -ForEach @(
+        @{ Culture = 'en-US' }
+        @{ Culture = 'tr-TR' }
+    ) {
+        $script:Key = @(
+            [pscustomobject]@{ Name = ('Pa' + [char]0x00AD + 'th'); Kind = 'String'; Data = 'C:\other' }
+            [pscustomobject]@{ Name = 'Path'; Kind = 'ExpandString'; Data = 'C:\x' }
+        )
+        $saved = [System.Threading.Thread]::CurrentThread.CurrentCulture
+        try {
+            [System.Threading.Thread]::CurrentThread.CurrentCulture = [System.Globalization.CultureInfo]::new($Culture)
+            $result = Get-SwSetupUserPath
+        }
+        finally { [System.Threading.Thread]::CurrentThread.CurrentCulture = $saved }
+        $result.Value | Should -BeExactly 'C:\x'
+        $result.Kind | Should -BeExactly 'ExpandString'
+    }
 }
 
 Describe 'Setup integration: the change notice' {
@@ -260,6 +278,82 @@ Describe 'Setup integration: adding and removing a folder' {
         $script:Value | Should -BeExactly 'D:\s1;D:\s[1]'
         Remove-SwSetupPathEntry -Folder 'D:\s[1]' | Should -BeExactly 'Removed'
         $script:Value | Should -BeExactly 'D:\s1'
+    }
+
+    It 'LC-5 never removes a part of a quoted entry that holds a semicolon, <Label>' -ForEach @(
+        @{ Label = 'the folder in its middle'; Quoted = '"D:\q;D:\s;D:\r"' }
+        @{ Label = 'the folder at its start'; Quoted = '"D:\s;D:\r"' }
+        @{ Label = 'the folder at its end'; Quoted = '"D:\q;D:\s"' }
+    ) {
+        $script:Value = 'C:\a;' + $Quoted + ';C:\b'
+        Remove-SwSetupPathEntry -Folder 'D:\s' | Should -BeExactly 'Unchanged'
+        $script:Writes.Count | Should -Be 0
+        $script:Value = $Quoted + ';D:\s;C:\b'
+        Remove-SwSetupPathEntry -Folder 'D:\s' | Should -BeExactly 'Removed'
+        $script:Value | Should -BeExactly ($Quoted + ';C:\b')
+    }
+
+    It 'LC-5 does not take a part of a quoted entry for the folder' {
+        $script:Value = '"D:\q;D:\s;D:\r"'
+        Add-SwSetupPathEntry -Folder 'D:\s' | Should -BeExactly 'Added'
+        $script:Value | Should -BeExactly '"D:\q;D:\s;D:\r";D:\s'
+    }
+
+    It 'LC-5 does not add a folder whose name holds a semicolon' {
+        $script:Value = 'C:\a'
+        $result = @(Add-SwSetupPathEntry -Folder 'D:\x;y')
+        $result | Should -BeExactly @('Failed')
+        $script:Writes.Count | Should -Be 0
+        $script:Notices | Should -Be 0
+        $script:Value | Should -BeExactly 'C:\a'
+    }
+
+    It 'LA-9 puts a semicolon before the folder when the value ends in <Label> after one, under <Culture>' -ForEach @(
+        foreach ($culture in 'en-US', 'tr-TR') { @{ Label = 'a soft hyphen'; Code = 0x00AD; Culture = $culture } }
+    ) {
+        # The character is invisible, and a comparison that follows a culture would see the semicolon at the end.
+        $script:Value = 'C:\a;' + [char]$Code
+        $saved = [System.Threading.Thread]::CurrentThread.CurrentCulture
+        try {
+            [System.Threading.Thread]::CurrentThread.CurrentCulture = [System.Globalization.CultureInfo]::new($Culture)
+            Add-SwSetupPathEntry -Folder 'D:\s' | Should -BeExactly 'Added'
+        }
+        finally { [System.Threading.Thread]::CurrentThread.CurrentCulture = $saved }
+        [string]::Equals($script:Value, ('C:\a;' + [char]$Code + ';D:\s'), [System.StringComparison]::Ordinal) | Should -BeTrue
+    }
+
+    It 'LA-9 does not take an entry that only looks like the folder for it: <Label>, under <Culture>' -ForEach @(
+        foreach ($culture in 'en-US', 'tr-TR') {
+            @{ Label = 'a dotted capital I'; Folder = 'D:\tools\init'; Entry = 'D:\tools\<0130>nit'; Culture = $culture }
+            @{ Label = 'a soft hyphen'; Folder = 'D:\tools\init'; Entry = 'D:\tools\in<00AD>it'; Culture = $culture }
+            @{ Label = 'a soft hyphen at its end'; Folder = 'D:\tools\init'; Entry = 'D:\tools\init<00AD>'; Culture = $culture }
+            @{ Label = 'the Kelvin sign'; Folder = 'D:\kit'; Entry = 'D:\<212A>it'; Culture = $culture }
+        }
+    ) {
+        $other = $Entry
+        foreach ($code in 0x00AD, 0x0130, 0x212A) { $other = $other.Replace(('<{0:X4}>' -f $code), [string][char]$code) }
+        $saved = [System.Threading.Thread]::CurrentThread.CurrentCulture
+        try {
+            [System.Threading.Thread]::CurrentThread.CurrentCulture = [System.Globalization.CultureInfo]::new($Culture)
+            $script:Value = $other
+            Remove-SwSetupPathEntry -Folder $Folder | Should -BeExactly 'Unchanged'
+            $script:Writes.Count | Should -Be 0
+            Add-SwSetupPathEntry -Folder $Folder | Should -BeExactly 'Added'
+        }
+        finally { [System.Threading.Thread]::CurrentThread.CurrentCulture = $saved }
+        [string]::Equals($script:Value, ($other + ';' + $Folder), [System.StringComparison]::Ordinal) | Should -BeTrue
+    }
+
+    It 'LA-9 knows the folder in capitals under a culture with another capital I' {
+        $script:Value = 'C:\a;D:\TOOLS\INIT'
+        $saved = [System.Threading.Thread]::CurrentThread.CurrentCulture
+        try {
+            [System.Threading.Thread]::CurrentThread.CurrentCulture = [System.Globalization.CultureInfo]::new('tr-TR')
+            Add-SwSetupPathEntry -Folder 'D:\tools\init' | Should -BeExactly 'Unchanged'
+            Remove-SwSetupPathEntry -Folder 'D:\tools\init' | Should -BeExactly 'Removed'
+        }
+        finally { [System.Threading.Thread]::CurrentThread.CurrentCulture = $saved }
+        $script:Value | Should -BeExactly 'C:\a'
     }
 
     It 'LC-5 removes <Label> and keeps every other character' -ForEach $script:Removals {
