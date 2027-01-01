@@ -985,7 +985,8 @@ Describe 'A file list that is a link (LB-7, LB-8)' {
         Get-Program $root | Should -Be (Get-Expected $script:OldFiles)
         Assert-NoRest $root
         $kept = @(Get-Kept $root | ForEach-Object { $_.Path + '=' + $_.Content })
-        foreach ($name in 'VERSION', 'install.ps1', 'LICENSE', 'bin/clean.ps1', 'lib/core/base.ps1', 'lib/core/ui.ps1') {
+        # Nothing is known about the new files, the router and the launchers included: any may be edited.
+        foreach ($name in 'VERSION', 'install.ps1', 'LICENSE', 'bin/clean.ps1', 'lib/core/base.ps1', 'lib/core/ui.ps1', 'sweepr.ps1', 'sw.cmd', 'sweepr.cmd') {
             $kept | Should -Contain ($name + '=' + $script:NewFiles[$name])
         }
         $kept | Should -Contain 'sweepr-files.txt=<link>'
