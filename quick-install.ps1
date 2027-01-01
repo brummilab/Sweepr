@@ -637,13 +637,18 @@ try {
     if ($PSBoundParameters.ContainsKey('InstallDir')) {
         # Windows drops closing blanks, so a blank name would mean the current folder.
         if ([string]::IsNullOrWhiteSpace($InstallDir)) { throw (Format-SwReleaseUnusable -Path 'the folder of -InstallDir' -Reason 'it is blank') }
-        # Relative to where the user is, which the installer is not: it runs in the system folder.
-        $provider = $null
-        $drive = $null
-        $folder = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($InstallDir, [ref]$provider, [ref]$drive)
-        if ($provider.Name -cne 'FileSystem') { throw (Format-SwReleaseUnusable -Path $InstallDir -Reason 'it is not a folder') }
-        $folder = [System.IO.Path]::GetFullPath($folder)
-        if ($folder.Length -gt [System.IO.Path]::GetPathRoot($folder).Length) { $folder = $folder.TrimEnd([char[]]@('\', '/')) }
+        # A relative path means one from where the user is, but the installer runs in the system folder.
+        # It is only joined, not normalized: Windows would silently drop closing dots and spaces, which
+        # the installer has to refuse. What names a drive, a share or ~ goes as typed, for the installer
+        # to judge.
+        $folder = $InstallDir
+        if ($InstallDir -cnotmatch '\A(~|[^\\/]*:|[\\/]{2})') {
+            $location = Get-Location
+            if ($location.Provider.Name -cne 'FileSystem') { throw (Format-SwReleaseUnusable -Path $InstallDir -Reason 'the current location is not a folder') }
+            $base = $location.ProviderPath
+            if ($InstallDir -cmatch '\A[\\/]') { $base = [System.IO.Path]::GetPathRoot($base) }
+            $folder = [System.IO.Path]::Combine($base, $InstallDir.TrimStart([char[]]@('\', '/')))
+        }
         $arguments = '-InstallDir', $folder
     }
 
