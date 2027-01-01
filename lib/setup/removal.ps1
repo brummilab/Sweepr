@@ -1,0 +1,613 @@
+# Sweepr - setup: what a removal would take away, the removal itself and the command sw remove
+#
+# Only files that are proven to be from Sweepr are deleted, one by one, and the file list goes last: as long
+# as a program file is there, the folder stays an installation and the removal can be run again. Loading
+# defines functions and loads the modules below, nothing else.
+
+. ([System.IO.Path]::Combine($PSScriptRoot, 'swap.ps1'))
+. ([System.IO.Path]::Combine($PSScriptRoot, 'integration.ps1'))
+
+function Join-SwSetupPath {
+    # The full path of a name below the program folder, as the file list writes it.
+    param([string]$Root, [string]$Name)
+
+    return [System.IO.Path]::Combine($Root, $Name.TrimEnd([char]'/').Replace('/', [string][System.IO.Path]::DirectorySeparatorChar))
+}
+
+function Test-SwSetupOwnName {
+    # Files that are from Sweepr whatever they hold, because Sweepr may load or build them again later.
+    param([string]$Name)
+
+    return Test-SwSetupName -Name $Name -Pattern '\A(sweepr-files\.txt|bin/(analyze\.exe|status\.exe|\.sweepr-(analyze|status)-[0-9a-f]{32}\.(download|exe)))\z'
+}
+
+function New-SwSetupKept {
+    param([string]$Path, [string]$Reason)
+
+    return [pscustomobject]@{ Path = $Path; Reason = $Reason }
+}
+
+function Get-SwSetupDataFolder {
+    # The cache or settings folder in the user profile, and why nothing in it may be deleted, or $null.
+    param([ValidateSet('Cache', 'Settings')][string]$Name)
+
+    $part = '.config'
+    $configured = [string]$script:Config.ConfigPath
+    if ($Name -eq 'Cache') {
+        $part = '.cache'
+        $configured = [string]$script:Config.CachePath
+    }
+    $separators = [char[]]@('\', '/')
+    $userProfile = Get-SwSetupKnownFolder -Name Profile
+    $expected = $null
+    if ($userProfile) { $expected = [System.IO.Path]::Combine($userProfile, $part, 'sweepr') }
+    # The session may name another profile than Windows does.
+    if (-not $expected -or -not [string]::Equals($configured.TrimEnd($separators), $expected.TrimEnd($separators), [System.StringComparison]::OrdinalIgnoreCase)) {
+        $shown = $configured
+        if (-not $shown) { $shown = "$part\sweepr" }
+        return [pscustomobject]@{ Path = $shown; Problem = 'not the folder Windows names for this user' }
+    }
+    $problem = $null
+    if (-not (Test-SwSetupUnlinked -Path $expected)) { $problem = 'linked folder' }
+    return [pscustomobject]@{ Path = $expected; Problem = $problem }
+}
+
+function Get-SwSetupRemovalPlan {
+    # What a removal of the folder Root would delete and what it would keep. Only reads.
+    param([string]$Root)
+
+    $ErrorActionPreference = 'Stop'
+    # Names below the folder are cut from full paths, which a closing separator would shift.
+    $Root = $Root.TrimEnd([char[]]@('\', '/'))
+    $plan = [pscustomobject]@{
+        Kind         = Get-SwSetupFolderKind -Path $Root
+        Root         = $Root
+        ListHash     = $null
+        ProgramFiles = @()
+        KeptProgram  = @()
+        PathEntries  = @()
+        Shortcut     = $null
+        Cache        = $null
+        Settings     = @()
+        KeptSettings = @()
+        DataFolder   = $null
+    }
+    # Nothing of a Git clone is ever deleted.
+    if ($plan.Kind -ne 'Installed' -and $plan.Kind -ne 'Clone') { return $plan }
+
+    if ($plan.Kind -eq 'Installed') {
+        $listFile = [System.IO.Path]::Combine($Root, 'sweepr-files.txt')
+        $list = Read-SwSetupFileList -Path $listFile
+        try { $plan.ListHash = Get-SwSetupHash -Path $listFile }
+        catch { Write-SwDebug ('the file list cannot be read: ' + $_.Exception.Message) }
+        $content = Get-SwSetupContent -Folder $Root -FileList $list
+        $plan.ProgramFiles = @(foreach ($name in $content.Own) { Join-SwSetupPath -Root $Root -Name $name })
+        $plan.KeptProgram = @(
+            foreach ($name in $content.Changed) { New-SwSetupKept -Path (Join-SwSetupPath -Root $Root -Name $name) -Reason 'changed after installation' }
+            foreach ($name in $content.Foreign) {
+                $reason = 'not from Sweepr'
+                if (Test-SwSetupName -Name $name -Pattern '\Akept-[0-9]{8}-[0-9]{6}(-[0-9]+)?/\z') { $reason = 'kept from an update' }
+                New-SwSetupKept -Path (Join-SwSetupPath -Root $Root -Name $name) -Reason $reason
+            })
+    }
+
+    try {
+        $value = [string](Get-SwSetupUserPath).Value
+        $plan.PathEntries = @(Split-SwSetupPath -Value $value | Where-Object { Test-SwSetupPathEntry -Entry $_ -Folder $Root })
+    }
+    catch { Write-SwDebug ('the user PATH cannot be read: ' + $_.Exception.Message) }
+    try {
+        $shortcut = Get-SwSetupShortcut
+        if (Test-SwSetupOwnShortcut -Shortcut $shortcut -Folder $Root) { $plan.Shortcut = $shortcut.Path }
+    }
+    catch { Write-SwDebug ('the shortcut cannot be read: ' + $_.Exception.Message) }
+
+    # A data folder that the user chose is left alone, and so is the one in the profile beside it.
+    if (-not [string]::IsNullOrWhiteSpace($env:SWEEPR_DATA_DIR)) {
+        $plan.DataFolder = $env:SWEEPR_DATA_DIR.Trim()
+        return $plan
+    }
+
+    $cache = Get-SwSetupDataFolder -Name Cache
+    if ($cache.Problem -or (Test-SwSetupRealFolder -Path $cache.Path)) {
+        $plan.Cache = [pscustomobject]@{ Path = $cache.Path; Files = 0; Bytes = [long]0; Problem = $cache.Problem }
+        $pending = [System.Collections.Generic.Stack[string]]::new()
+        if (-not $cache.Problem) { $pending.Push($cache.Path) }
+        while ($pending.Count -gt 0) {
+            try {
+                foreach ($entry in [System.IO.Directory]::GetFileSystemEntries($pending.Pop())) {
+                    if (Test-SwSetupRealFolder -Path $entry) { $pending.Push($entry); continue }
+                    $plan.Cache.Files++
+                    if (([System.IO.File]::GetAttributes($entry) -band [System.IO.FileAttributes]::ReparsePoint) -eq 0) {
+                        $plan.Cache.Bytes += ([System.IO.FileInfo]::new($entry)).Length
+                    }
+                }
+            }
+            # Only the figures of the preview are short then; deleting reports what it cannot reach.
+            catch { Write-SwDebug ('the cache cannot be counted: ' + $_.Exception.Message) }
+        }
+    }
+
+    $settings = Get-SwSetupDataFolder -Name Settings
+    if ($settings.Problem) {
+        $plan.KeptSettings = @(New-SwSetupKept -Path $settings.Path -Reason $settings.Problem)
+        return $plan
+    }
+    $deletable = [System.Collections.Generic.List[string]]::new()
+    $kept = [System.Collections.Generic.List[object]]::new()
+    $logListed = $false
+    if (Test-SwSetupRealFolder -Path $settings.Path) {
+        try {
+            foreach ($entry in [System.IO.Directory]::GetFileSystemEntries($settings.Path)) {
+                $name = [System.IO.Path]::GetFileName($entry)
+                $other = [System.IO.FileAttributes]::Directory -bor [System.IO.FileAttributes]::ReparsePoint
+                $regular = ([System.IO.File]::GetAttributes($entry) -band $other) -eq 0
+                if ($regular -and (Test-SwSetupName -Name $name -Pattern '\A(whitelist\.txt|purge_paths\.txt|clean-list\.txt|status_prefs(\.tmp.*)?|sweepr_debug_session\.log|features-removed\.json\.tmp)\z')) {
+                    $deletable.Add($entry)
+                }
+                elseif (Test-SwSetupName -Name $name -Pattern '\Aoperations\.log(\.old)?\z') {
+                    $kept.Add((New-SwSetupKept -Path $entry -Reason 'operation log'))
+                    if (Test-SwSetupName -Name $name -Pattern '\Aoperations\.log\z') { $logListed = $true }
+                }
+                elseif (Test-SwSetupName -Name $name -Pattern '\Afeatures-removed\.json\z') {
+                    $kept.Add((New-SwSetupKept -Path $entry -Reason 'restore list of sw features'))
+                }
+                else { $kept.Add((New-SwSetupKept -Path $entry -Reason 'not from Sweepr')) }
+            }
+        }
+        catch {
+            Write-SwDebug ('the settings cannot be listed: ' + $_.Exception.Message)
+            $kept.Add((New-SwSetupKept -Path $settings.Path -Reason 'not from Sweepr'))
+        }
+    }
+    # The removal writes the log itself, so it will be there afterwards.
+    if (-not $logListed -and $env:SWEEPR_NO_OPLOG -cne '1') {
+        $kept.Add((New-SwSetupKept -Path ([System.IO.Path]::Combine($settings.Path, 'operations.log')) -Reason 'operation log'))
+    }
+    $plan.Settings = $deletable.ToArray()
+    $plan.KeptSettings = $kept.ToArray()
+    return $plan
+}
+
+function Get-SwSetupKeptEntry {
+    # Everything a plan keeps: Path and Reason.
+    param($Plan)
+
+    foreach ($item in @($Plan.KeptProgram) + @($Plan.KeptSettings)) { $item }
+    if ($Plan.Cache -and $Plan.Cache.Problem) { New-SwSetupKept -Path $Plan.Cache.Path -Reason $Plan.Cache.Problem }
+}
+
+function Test-SwSetupRemovable {
+    # False when a file of the installation cannot be read or another program holds it. Write protection is
+    # taken from own files only, so that they can be tried; a changed file that has it is not tried.
+    param([string]$Root, [string]$Name, [System.Collections.IDictionary]$List)
+
+    $file = Join-SwSetupPath -Root $Root -Name $Name
+    try {
+        if (-not (Test-SwSetupEntry -Path $file)) { return $true }
+        $attributes = [System.IO.File]::GetAttributes($file)
+        # A link, or a file behind one, is not part of the installation.
+        $other = [System.IO.FileAttributes]::Directory -bor [System.IO.FileAttributes]::ReparsePoint
+        if (($attributes -band $other) -ne 0 -or -not (Test-SwSetupUnlinked -Path $file)) { return $true }
+        $own = Test-SwSetupOwnName -Name $Name
+        if ($null -ne $List -and $List.Contains($Name) -and (Get-SwSetupHash -Path $file) -ceq $List[$Name]) { $own = $true }
+        if (($attributes -band [System.IO.FileAttributes]::ReadOnly) -ne 0) {
+            if (-not $own) { return $true }
+            [System.IO.File]::SetAttributes($file, ($attributes -bxor [System.IO.FileAttributes]::ReadOnly) -bor [System.IO.FileAttributes]::Normal)
+        }
+        return (Test-SwSetupFileFree -Path $file)
+    }
+    catch { return $false }
+}
+
+function Get-SwSetupRemovalProblem {
+    # Why the installation cannot be removed now, or $null. Runs under the lock and reads everything again.
+    param($Plan)
+
+    $ErrorActionPreference = 'Stop'
+    $root = $Plan.Root
+    $listFile = [System.IO.Path]::Combine($root, 'sweepr-files.txt')
+    $inUse = '{0} is in use. Close other Sweepr windows and try again. Nothing was changed.'
+
+    if (-not (Test-SwSetupRemovable -Root $root -Name 'sweepr-files.txt' -List $null)) { return $inUse -f ($listFile -replace '\p{Cc}', ' ') }
+    $hash = $null
+    if (Test-SwSetupEntry -Path $listFile) {
+        try { $hash = Get-SwSetupHash -Path $listFile }
+        catch { return $inUse -f ($listFile -replace '\p{Cc}', ' ') }
+    }
+    $rest = Get-SwSetupRest -Root $root
+    if ($rest) {
+        return 'A previous update could not be finished: ' + ($rest -replace '\p{Cc}', ' ') +
+        ' cannot be moved or deleted. Close programs that use it, or move it elsewhere yourself, then try again. Nothing was changed.'
+    }
+    if ((Get-SwSetupFolderKind -Path $root) -ne 'Installed' -or -not [string]::Equals($hash, $Plan.ListHash, [System.StringComparison]::Ordinal)) {
+        return $script:SwSetupBusyMessage
+    }
+
+    $list = Read-SwSetupFileList -Path $listFile
+    if ($null -eq $list) { return $inUse -f ($listFile -replace '\p{Cc}', ' ') }
+    $content = Get-SwSetupContent -Folder $root -FileList $list
+    # By the list, not by what is own: a held file cannot be read and would count as foreign.
+    foreach ($name in @($list.Keys) + @($content.Own | Where-Object { -not $list.Contains($_) })) {
+        if (-not (Test-SwSetupRemovable -Root $root -Name $name -List $list)) {
+            return $inUse -f ((Join-SwSetupPath -Root $root -Name $name) -replace '\p{Cc}', ' ')
+        }
+    }
+    # An own file that the plan does not name would be left behind without the file list.
+    $planned = [System.Collections.Generic.HashSet[string]]::new([string[]]@($Plan.ProgramFiles), [System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($name in $content.Own) {
+        if (-not $planned.Contains((Join-SwSetupPath -Root $root -Name $name))) { return $script:SwSetupBusyMessage }
+    }
+    return $null
+}
+
+function Remove-SwSetupOwnFile {
+    # Deletes one program file, checked again right before. Returns why it is kept, or nothing when it is
+    # gone. Throws when it cannot be checked or deleted.
+    param([string]$Path, [string]$Name, [System.Collections.IDictionary]$List)
+
+    $ErrorActionPreference = 'Stop'
+    if (-not (Test-SwSetupEntry -Path $Path)) { return }
+    $other = [System.IO.FileAttributes]::Directory -bor [System.IO.FileAttributes]::ReparsePoint
+    if (([System.IO.File]::GetAttributes($Path) -band $other) -ne 0 -or -not (Test-SwSetupUnlinked -Path $Path)) { return 'not from Sweepr' }
+    if (-not (Test-SwSetupOwnName -Name $Name)) {
+        if (-not $List.Contains($Name) -or (Get-SwSetupHash -Path $Path) -cne $List[$Name]) { return 'changed after installation' }
+    }
+    Remove-SwSetupEntry -Path $Path
+}
+
+function Remove-SwSetupEmptiedFolder {
+    # Removes the folders of program files that hold nothing any more, the deepest first. Returns Path and
+    # Reason for each that cannot be removed.
+    param([string]$Root, [string[]]$Name)
+
+    $folders = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($item in $Name) {
+        $above = $item
+        while (($cut = $above.LastIndexOf([char]'/')) -gt 0) {
+            $above = $above.Substring(0, $cut)
+            $null = $folders.Add((Join-SwSetupPath -Root $Root -Name $above))
+        }
+    }
+    foreach ($folder in @($folders) | Sort-Object -Property Length -Descending) {
+        try {
+            if ((Test-SwSetupRealFolder -Path $folder) -and (Test-SwSetupUnlinked -Path $folder) -and
+                [System.IO.Directory]::GetFileSystemEntries($folder).Count -eq 0) { Remove-SwSetupEntry -Path $folder }
+        }
+        catch { [pscustomobject]@{ Path = $folder; Reason = Get-SwSetupReason -Problem $_ } }
+    }
+}
+
+function Remove-SwSetupCache {
+    # Deletes the cache folder with its content, a link only as a link. Current names the entry at work.
+    param([string]$Folder, [ref]$Current)
+
+    $ErrorActionPreference = 'Stop'
+    $Current.Value = $Folder
+    if (-not (Test-SwSetupUnlinked -Path $Folder)) { throw 'it is reached through a link' }
+    foreach ($entry in [System.IO.Directory]::GetFileSystemEntries($Folder)) {
+        $Current.Value = $entry
+        if (Test-SwSetupRealFolder -Path $entry) { Remove-SwSetupCache -Folder $entry -Current $Current }
+        else { Remove-SwSetupEntry -Path $entry }
+    }
+    $Current.Value = $Folder
+    Remove-SwSetupEntry -Path $Folder
+}
+
+function Invoke-SwSetupRemoval {
+    # Carries out a plan. Never throws. Success is false when something could not be deleted or the folder
+    # was refused; Message then says why. Changed tells whether anything was deleted or edited.
+    param($Plan, [bool]$RemoveSettings)
+
+    $ErrorActionPreference = 'Stop'
+    $result = [pscustomobject]@{ Success = $false; Message = $null; Changed = $false; Kept = @(); OnlyRootLeft = $false }
+    $root = $Plan.Root
+    $installed = $Plan.Kind -eq 'Installed'
+    $kept = [System.Collections.Generic.List[object]]::new()
+    $failed = [System.Collections.Generic.List[object]]::new()
+    $done = @{ Program = 0; Cache = $false; Settings = 0 }
+    $settingsFolder = $null
+    # True from the first file of the core on: then sw may not start any more.
+    $core = $false
+    $path = $root
+    $lock = $null
+    try {
+        foreach ($item in Get-SwSetupKeptEntry -Plan $Plan) { $kept.Add($item) }
+        try {
+            if ($installed) {
+                # The lock would create a folder that is gone.
+                if (-not (Test-SwSetupRealFolder -Path $root)) {
+                    $result.Message = $script:SwSetupBusyMessage
+                    return $result
+                }
+                $work = [System.IO.Path]::Combine($root, '.sweepr-update')
+                $linked = -not (Test-SwSetupUnlinked -Path $work)
+                if (-not $linked) {
+                    try { $lock = Open-SwSetupLock -Root $root }
+                    catch {
+                        $result.Message = (Get-SwSetupRefusal -Path $root -Reason (Get-SwSetupReason -Problem $_)).Problem
+                        return $result
+                    }
+                    if ($null -eq $lock) {
+                        $result.Message = $script:SwSetupBusyMessage
+                        return $result
+                    }
+                    $linked = -not (Test-SwSetupUnlinked -Path $work)
+                }
+                if ($linked) {
+                    $result.Message = (Get-SwSetupRefusal -Path $root -Reason 'it is reached through a link').Problem
+                    return $result
+                }
+                $result.Message = Get-SwSetupRemovalProblem -Plan $Plan
+                if ($result.Message) { return $result }
+                $list = Read-SwSetupFileList -Path ([System.IO.Path]::Combine($root, 'sweepr-files.txt'))
+                if ($null -eq $list) { throw 'the file list cannot be read' }
+            }
+            elseif ($Plan.Kind -ne 'Clone' -or (Get-SwSetupFolderKind -Path $root) -ne 'Clone') {
+                $result.Message = $script:SwSetupBusyMessage
+                return $result
+            }
+
+            # The core is what sw remove itself needs; it goes last and in this order.
+            $order = [string[]]@('bin/remove.ps1', 'lib/', 'sw.cmd', 'sweepr.cmd', 'install.ps1', 'sweepr.ps1', 'sweepr-files.txt')
+            $program = @(foreach ($file in $Plan.ProgramFiles) {
+                    $name = $file.Substring($root.Length + 1).Replace('\', '/')
+                    $key = $name.ToLowerInvariant()
+                    if ($key.StartsWith('lib/', [System.StringComparison]::Ordinal)) { $key = 'lib/' }
+                    [pscustomobject]@{ Path = $file; Name = $name; Rank = [System.Array]::IndexOf($order, $key) + 1 }
+                })
+
+            foreach ($item in @($program | Where-Object { $_.Rank -eq 0 })) {
+                $path = $item.Path
+                $why = Remove-SwSetupOwnFile -Path $item.Path -Name $item.Name -List $list
+                if ($why) { $kept.Add((New-SwSetupKept -Path $item.Path -Reason $why)) }
+                else { $done.Program++; $result.Changed = $true }
+            }
+
+            if ($Plan.Cache -and -not $Plan.Cache.Problem) {
+                $cache = Get-SwSetupDataFolder -Name Cache
+                if ($cache.Problem) { $kept.Add((New-SwSetupKept -Path $cache.Path -Reason $cache.Problem)) }
+                elseif (Test-SwSetupRealFolder -Path $cache.Path) {
+                    $result.Changed = $true
+                    Remove-SwSetupCache -Folder $cache.Path -Current ([ref]$path)
+                    $done.Cache = $true
+                }
+            }
+            if ($RemoveSettings -and @($Plan.Settings).Count -gt 0) {
+                $settings = Get-SwSetupDataFolder -Name Settings
+                $settingsFolder = $settings.Path
+                if ($settings.Problem) { $kept.Add((New-SwSetupKept -Path $settings.Path -Reason $settings.Problem)) }
+                else {
+                    foreach ($path in $Plan.Settings) {
+                        if (-not (Test-SwSetupEntry -Path $path)) { continue }
+                        $other = [System.IO.FileAttributes]::Directory -bor [System.IO.FileAttributes]::ReparsePoint
+                        if (([System.IO.File]::GetAttributes($path) -band $other) -ne 0 -or -not (Test-SwSetupUnlinked -Path $path)) {
+                            $kept.Add((New-SwSetupKept -Path $path -Reason 'not from Sweepr'))
+                            continue
+                        }
+                        Remove-SwSetupEntry -Path $path
+                        $done.Settings++
+                        $result.Changed = $true
+                    }
+                    # With a log the folder is needed for the lines of this removal.
+                    $path = $settings.Path
+                    if ($env:SWEEPR_NO_OPLOG -ceq '1' -and (Test-SwSetupRealFolder -Path $path) -and
+                        [System.IO.Directory]::GetFileSystemEntries($path).Count -eq 0) { Remove-SwSetupEntry -Path $path }
+                }
+            }
+
+            $path = Get-SwSetupShortcutPath
+            $state = Remove-SwSetupShortcut -Folder $root
+            if ($state -eq 'Failed') { throw 'it cannot be removed' }
+            if ($state -eq 'Removed') { $result.Changed = $true }
+            $path = "the PATH entry of $root"
+            $state = Remove-SwSetupPathEntry -Folder $root
+            if ($state -eq 'Failed') { throw 'it cannot be removed' }
+            if ($state -eq 'Removed') { $result.Changed = $true }
+
+            if ($installed) {
+                $core = $true
+                $names = [string[]](@($list.Keys) + @($program | ForEach-Object { $_.Name }))
+                $swept = $false
+                $keepList = $false
+                foreach ($item in @($program | Where-Object { $_.Rank -gt 0 } | Sort-Object -Property Rank, Name)) {
+                    # While sweepr.ps1 and the list are there the folder is an installation. The emptied folders
+                    # go before that ends: a stop or a folder that stays must not leave a folder that no
+                    # installation accepts.
+                    if (-not $swept -and $item.Rank -ge 6) {
+                        $swept = $true
+                        $stuck = @(Remove-SwSetupEmptiedFolder -Root $root -Name $names)
+                        if ($stuck.Count -gt 0) {
+                            foreach ($problem in $stuck) { $failed.Add($problem) }
+                            break
+                        }
+                    }
+                    # Without the list a folder with a core file left would not count as an installation.
+                    if ($keepList -and $item.Rank -eq $order.Count) { continue }
+                    $path = $item.Path
+                    try {
+                        $why = Remove-SwSetupOwnFile -Path $item.Path -Name $item.Name -List $list
+                        if ($why) { $kept.Add((New-SwSetupKept -Path $item.Path -Reason $why)) }
+                        else { $done.Program++; $result.Changed = $true }
+                    }
+                    catch {
+                        $keepList = $true
+                        $failed.Add([pscustomobject]@{ Path = $item.Path; Reason = Get-SwSetupReason -Problem $_ })
+                    }
+                }
+                $path = $root
+                Clear-SwSetupWork -Root $root
+                foreach ($name in 'old', 'back') { Remove-SwSetupEmptyFolder -Path ([System.IO.Path]::Combine($root, '.sweepr-update', $name)) }
+            }
+        }
+        finally { if ($lock) { Close-SwSetupLock -Lock $lock -Root $root -RemoveRoot $false } }
+
+        if ($installed -and $failed.Count -eq 0) {
+            try {
+                if ((Test-SwSetupRealFolder -Path $root) -and [System.IO.Directory]::GetFileSystemEntries($root).Count -eq 0) { Remove-SwSetupEntry -Path $root }
+            }
+            catch {
+                # Windows keeps the folder while a terminal works in it; nothing of Sweepr is in it.
+                Write-SwDebug ('the program folder cannot be removed: ' + $_.Exception.Message)
+                $result.OnlyRootLeft = $true
+            }
+        }
+    }
+    catch { $failed.Add([pscustomobject]@{ Path = $path; Reason = Get-SwSetupReason -Problem $_ }) }
+
+    if ($done.Program -gt 0) { Write-SwOperation -Action 'REMOVED' -Path $root -Detail "program files: $($done.Program)" }
+    if ($done.Cache) { Write-SwOperation -Action 'REMOVED' -Path $Plan.Cache.Path -Detail 'cache' }
+    if ($done.Settings -gt 0) { Write-SwOperation -Action 'REMOVED' -Path $settingsFolder -Detail "settings files: $($done.Settings)" }
+    foreach ($item in $failed) { Write-SwOperation -Action 'FAILED' -Path $item.Path -Detail $item.Reason }
+
+    $result.Kept = $kept.ToArray()
+    $result.Success = $failed.Count -eq 0
+    if (-not $result.Success) {
+        $next = 'Run the command again.'
+        if ($core) { $next = 'Install Sweepr again, then run sw remove.' }
+        $result.Message = @(foreach ($item in $failed) {
+                'Sweepr was not removed completely: ' + ($item.Path -replace '\p{Cc}', ' ') + ': ' + $item.Reason + '. ' + $next
+            }) -join "`n"
+    }
+    return $result
+}
+
+function Get-SwSetupRemovalRefusal {
+    # Why sw remove does nothing with a folder of this kind, or $null.
+    param([string]$Kind, [string]$Root)
+
+    $shown = $Root -replace '\p{Cc}', ' '
+    $data = [System.IO.Path]::Combine($shown, 'data')
+    $managed = 'This copy of Sweepr is managed by a package manager. Run: '
+    switch ($Kind) {
+        'Installed' { return $null }
+        'Clone' { return $null }
+        'Portable' { return "Sweepr portable leaves nothing outside its folder. To remove it, delete $shown. Your settings and operation log are in $data." }
+        'winget' { return $managed + 'winget uninstall brummilab.Sweepr' }
+        'Scoop' { return $managed + 'scoop uninstall sweepr' }
+        'Damaged' {
+            return "$shown contains Sweepr files without a valid file list (sweepr-files.txt). If you unpacked the ZIP there, run install.ps1 " +
+            'with another -InstallDir. Otherwise rename the folder, install again and copy your own files back. Nothing was changed.'
+        }
+        default { return "$shown contains no Sweepr installation. Nothing was changed." }
+    }
+}
+
+function Write-SwSetupRemovalPreview {
+    param($Plan)
+
+    $lines = @(
+        foreach ($file in $Plan.ProgramFiles) { "Would remove: $file" }
+        foreach ($entry in $Plan.PathEntries) { "Would remove: the PATH entry $entry" }
+        if ($Plan.Shortcut) { "Would remove: $($Plan.Shortcut)" }
+        if ($Plan.Cache -and -not $Plan.Cache.Problem) {
+            "Would remove: $($Plan.Cache.Path) (files: $($Plan.Cache.Files), $(Format-SwByteSize $Plan.Cache.Bytes))"
+        }
+        foreach ($file in $Plan.Settings) { "Would ask first: $file" }
+        foreach ($item in Get-SwSetupKeptEntry -Plan $Plan) { "Would keep: $($item.Path) ($($item.Reason))" }
+        if ($Plan.DataFolder) { "Your Sweepr data stays in $($Plan.DataFolder)." }
+        'Dry run: nothing was changed.')
+    foreach ($line in $lines) { Write-Host ($line -replace '\p{Cc}', ' ') }
+}
+
+function Read-SwSetupYes {
+    # Asks a question on its own line. Only y means yes.
+    param([string]$Question)
+
+    Write-Host ($Question -replace '\p{Cc}', ' ')
+    return [string]::Equals(([string](Read-Host)).Trim(), 'y', [System.StringComparison]::OrdinalIgnoreCase)
+}
+
+function Invoke-SwSetupRemoveMain {
+    # sw remove for the program folder Root. Returns the exit code and never throws.
+    param([string]$Root, [bool]$DryRun)
+
+    $ErrorActionPreference = 'Stop'
+    try {
+        $dry = $DryRun -or (Test-SwSetupDryRunVariable)
+        $message = Get-SwSetupSessionProblem
+        if ($message) {
+            Write-Host $message
+            return 1
+        }
+
+        $folder = [System.IO.Path]::GetFullPath($Root)
+        if ($folder.Length -gt [System.IO.Path]::GetPathRoot($folder).Length) { $folder = $folder.TrimEnd([char[]]@('\', '/')) }
+        # As typed first: Scoop reaches its copy through a link, which the folder rules would refuse.
+        $kind = Get-SwSetupFolderKind -Path $folder
+        if ($kind -eq 'Portable' -or $kind -eq 'winget' -or $kind -eq 'Scoop') {
+            Write-Host (Get-SwSetupRemovalRefusal -Kind $kind -Root $folder)
+            return 1
+        }
+        # A Git clone is not touched, so the rules for a program folder do not concern it.
+        if ($kind -ne 'Clone') {
+            $target = Resolve-SwSetupTarget -Path $folder -ForRemoval
+            if ($target.Problem) {
+                Write-Host $target.Problem
+                return 1
+            }
+            $folder = $target.Path
+            if ((Read-SwSetupJournal -Root $folder).State -ne 'None') {
+                if ($dry) {
+                    Write-Host 'An interrupted update must be finished first. Run sw once, then try again. Nothing was changed.'
+                    return 1
+                }
+                if ((Invoke-SwSetupRecovery -Root $folder) -ne 0) { return 1 }
+                if ((Read-SwSetupJournal -Root $folder).State -ne 'None') {
+                    $rest = (Get-SwSetupRest -Root $folder) -replace '\p{Cc}', ' '
+                    Write-Host ("A previous update could not be finished: $rest cannot be moved or deleted. " +
+                        'Close programs that use it, or move it elsewhere yourself, then try again. Nothing was changed.')
+                    return 1
+                }
+            }
+            $kind = Get-SwSetupFolderKind -Path $folder
+        }
+        $message = Get-SwSetupRemovalRefusal -Kind $kind -Root $folder
+        if ($message) {
+            Write-Host $message
+            return 1
+        }
+
+        $plan = Get-SwSetupRemovalPlan -Root $folder
+        if ($dry) {
+            Write-SwSetupRemovalPreview -Plan $plan
+            return 0
+        }
+        if (-not (Test-SwInteractiveOutput)) {
+            Write-Host 'sw remove needs an interactive console. Preview with: sw remove --dry-run'
+            return 1
+        }
+        $question = "Remove Sweepr from ${folder}? (y/N)"
+        if ($plan.Kind -eq 'Clone') { $question = 'Remove the PATH entry, shortcut and cache of Sweepr? The Git clone stays. (y/N)' }
+        if (-not (Read-SwSetupYes -Question $question)) {
+            Write-Host 'Cancelled. Nothing was changed.'
+            return 0
+        }
+        $removeSettings = $false
+        if (@($plan.Settings).Count -gt 0) {
+            $settings = [System.IO.Path]::GetDirectoryName($plan.Settings[0])
+            $removeSettings = Read-SwSetupYes -Question "Remove your Sweepr settings in $settings too? (y/N)"
+        }
+
+        $result = Invoke-SwSetupRemoval -Plan $plan -RemoveSettings $removeSettings
+        if (-not $result.Success) {
+            foreach ($line in $result.Message.Split("`n")) { Write-Host $line }
+            return 1
+        }
+        $lines = @(
+            foreach ($item in $result.Kept) { "Kept: $($item.Path) ($($item.Reason))" }
+            if ($plan.DataFolder) { "Your Sweepr data stays in $($plan.DataFolder)." }
+            if ($plan.Kind -eq 'Clone') {
+                'The PATH entry, shortcut and cache of Sweepr were removed.'
+                "The Git clone was not touched: $folder"
+            }
+            else { 'Sweepr was removed.' }
+            if ($result.OnlyRootLeft) { "The empty folder $folder is still open in another window. Delete it yourself." })
+        foreach ($line in $lines) { Write-Host ($line -replace '\p{Cc}', ' ') }
+        return 0
+    }
+    catch {
+        Write-Host ('Sweepr was not removed: ' + (Get-SwSetupReason -Problem $_) + '.')
+        return 1
+    }
+}
