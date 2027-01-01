@@ -400,7 +400,16 @@ function Get-SwSetupKeptPath {
     param([string]$Root, [string]$Relative, [hashtable]$Kept)
 
     $part = $Relative.Replace('/', [string][System.IO.Path]::DirectorySeparatorChar)
-    if (-not $Kept.Folder -or (Test-SwSetupEntry -Path ([System.IO.Path]::Combine($Kept.Folder, $part)))) {
+    $free = $false
+    if ($Kept.Folder) {
+        $place = [System.IO.Path]::Combine($Kept.Folder, $part)
+        $free = -not (Test-SwSetupEntry -Path $place)
+        # A file that was kept on the way would stop the move, and a link would lead it elsewhere.
+        for ($above = [System.IO.Path]::GetDirectoryName($place); $free -and $above.Length -ge $Kept.Folder.Length; $above = [System.IO.Path]::GetDirectoryName($above)) {
+            $free = -not (Test-SwSetupEntry -Path $above) -or (Test-SwSetupRealFolder -Path $above)
+        }
+    }
+    if (-not $free) {
         $name = 'kept-' + [System.DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss', [System.Globalization.CultureInfo]::InvariantCulture)
         $Kept.Folder = [System.IO.Path]::Combine($Root, $name)
         for ($number = 2; Test-SwSetupEntry -Path $Kept.Folder; $number++) { $Kept.Folder = [System.IO.Path]::Combine($Root, "$name-$number") }
@@ -413,14 +422,15 @@ function Move-SwSetupToKept {
     param([string]$Root, [string]$Source, [string]$Relative, [hashtable]$Kept, [double]$Seconds)
 
     $target = Get-SwSetupKeptPath -Root $Root -Relative $Relative -Kept $Kept
+    # The topmost folder that this move creates.
+    $fresh = $null
+    for ($above = [System.IO.Path]::GetDirectoryName($target); $above.Length -ge $Kept.Folder.Length -and -not (Test-SwSetupEntry -Path $above); $above = [System.IO.Path]::GetDirectoryName($above)) {
+        $fresh = $above
+    }
     try { Move-SwSetupEntry -Source $Source -Destination $target -Seconds $Seconds }
     catch {
-        # Empty kept folders would pile up with every start. The first folder that holds something ends it.
-        $folder = [System.IO.Path]::GetDirectoryName($target)
-        while ($folder.Length -ge $Kept.Folder.Length) {
-            try { Remove-SwSetupEntry -Path $folder } catch { break }
-            $folder = [System.IO.Path]::GetDirectoryName($folder)
-        }
+        # Empty kept folders would pile up with every start.
+        if ($fresh) { Remove-SwSetupEmptyFolder -Path $fresh }
         throw
     }
     $Kept.Files.Add($target)
@@ -434,9 +444,12 @@ function Copy-SwSetupToKept {
     $bytes = [System.IO.File]::ReadAllBytes($Source)
     $target = Get-SwSetupKeptPath -Root $Root -Relative $Relative -Kept $Kept
     $part = "$target.part"
+    $fresh = -not (Test-SwSetupEntry -Path $Kept.Folder)
+    $written = $false
     try {
         $null = [System.IO.Directory]::CreateDirectory($Kept.Folder)
         $stream = [System.IO.FileStream]::new($part, [System.IO.FileMode]::CreateNew, [System.IO.FileAccess]::Write)
+        $written = $true
         try {
             $stream.Write($bytes, 0, $bytes.Length)
             $stream.Flush($true)
@@ -446,11 +459,8 @@ function Copy-SwSetupToKept {
     }
     catch {
         # A full disk must not leave another folder with half a file at every start.
-        try {
-            Remove-SwSetupEntry -Path $part
-            Remove-SwSetupEntry -Path $Kept.Folder
-        }
-        catch { $null = $_ }
+        if ($written) { try { Remove-SwSetupEntry -Path $part } catch { $null = $_ } }
+        if ($fresh) { Remove-SwSetupEmptyFolder -Path $Kept.Folder }
         throw
     }
     $Kept.Files.Add($target)
