@@ -357,6 +357,22 @@ Describe 'sw update' {
             finally { [System.IO.Directory]::Delete($link, $false) }
         }
 
+        It 'LF-1 LA-4 refuses a folder that the installer would refuse, before the first request (<Label>)' -ForEach @(
+            @{ Label = 'elevated without split token, outside the profile'; Session = 'ElevatedNoSplit'; Folder = 'i' }
+            @{ Label = 'longer than 100 characters'; Session = 'Normal'; Folder = 'x' * 100 }
+        ) {
+            $script:Root = P $script:Base $Folder
+            New-Installation $script:Root '1.0.0'
+            $script:Session = $Session
+            $before = Get-Tree $script:Root
+            $result = Invoke-Update
+            $result.Code | Should -Be 1
+            $result.Text | Should -Match '(?m)Cannot use .+: .+\. Nothing was changed\.[ \t]*$'
+            $script:Asked.Count | Should -Be 0
+            $script:Starts.Count | Should -Be 0
+            Get-Tree $script:Root | Should -BeExactly $before
+        }
+
         It '2.3 does not refuse a Git clone for its folder' {
             $real = New-Dir (P $script:Base 'real')
             $link = P $script:Base 'link'
@@ -421,8 +437,11 @@ Describe 'sw update' {
                 $script:Repaired.Add([string]$Root)
                 if ($script:State -eq 'None') { return [pscustomobject]@{ State = 'Idle'; Message = $null; RouterReplaced = $false; Kept = [string[]]@() } }
                 $script:State = $script:After
+                # Full paths below the folder that was asked about.
+                $script:Repair.Kept = [string[]]@($script:KeptBelow | ForEach-Object { P ([string]$Root) $_ })
                 $script:Repair
             }
+            $script:KeptBelow = @()
         }
 
         It 'LB-9 repairs first and goes on when no journal remains (<State>, router replaced: <Router>)' -ForEach @(
@@ -470,14 +489,17 @@ Describe 'sw update' {
             $script:Asked.Count | Should -Be 0
         }
 
-        It 'LB-8 names every kept file with M-26' {
+        It 'LB-8 names every kept file with M-26: the kept folder and the path below it' {
             $script:Repair.State = 'Finished'
             $script:Repair.Message = $null
-            $script:Repair.Kept = [string[]]@((P $script:Root 'kept-20270101-120000/lib/a.ps1'), (P $script:Root 'kept-20270101-120000/b.txt'))
+            $script:KeptBelow = 'kept-20270101-120000/lib/core/a.ps1', 'kept-20270101-120000/b.txt'
             $result = Invoke-Update
             $result.Code | Should -Be 0
-            $result.Text | Should -Match '(?m)Kept in .*kept-20270101-120000.*a\.ps1'
-            $result.Text | Should -Match '(?m)Kept in .*kept-20270101-120000.*b\.txt'
+            foreach ($file in 'lib/core/a.ps1', 'b.txt') {
+                $below = $file.Replace('/', [string][System.IO.Path]::DirectorySeparatorChar)
+                $messages = @(Get-Spellings $script:Root | ForEach-Object { "Kept in $(P $_ 'kept-20270101-120000'): $below" })
+                $result.Text | Should -Match (Said $messages)
+            }
         }
 
         It '2.3 repairs before it judges the kind of folder' {
@@ -522,7 +544,7 @@ Describe 'sw update' {
             $result = Invoke-Update
             $result.Code | Should -Be 1
             $result.Text | Should -Match $Pattern
-            $result.Text | Should -Not -Match 'If this happens again|Updating Sweepr'
+            $result.Text | Should -Not -Match 'If this happens again|Updating Sweepr|Sweepr was not updated'
             $script:Starts.Count | Should -Be 0
             @(Get-Left).Count | Should -Be 0
         }
@@ -665,7 +687,21 @@ Describe 'sw update' {
             $result = Invoke-Update
             $result.Code | Should -Be 1
             $result.Text | Should -Match $Pattern
+            $result.Text | Should -Not -Match 'Sweepr was not updated'
             $script:Starts.Count | Should -Be 0
+        }
+
+        It 'LF-1 says M-50 for an unexpected error <Label> and removes the download' -ForEach @(
+            @{ Label = 'while unpacking'; Case = 'unpack' }
+            @{ Label = 'while starting the installer'; Case = 'start' }
+        ) {
+            if ($Case -eq 'unpack') { Mock Expand-SwReleaseArchive { throw 'boom' } }
+            else { $script:InstallerAction = { throw 'boom' } }
+            $result = Invoke-Update
+            $result.Code | Should -Be 1
+            $result.Text | Should -Match (Said 'Sweepr was not updated: boom')
+            $result.Text | Should -Not -Match 'up to date|Updated Sweepr|If this happens again'
+            @(Get-Left).Count | Should -Be 0
         }
 
         It 'S-18 reports a program that does not start and does not claim success' {
@@ -673,7 +709,7 @@ Describe 'sw update' {
             $result = Invoke-Update
             $result.Code | Should -Be 1
             $result.Text | Should -Match (Said 'Cannot use C:\Example\powershell.exe: it is not there. Nothing was changed.')
-            $result.Text | Should -Not -Match 'up to date|Updated Sweepr'
+            $result.Text | Should -Not -Match 'up to date|Updated Sweepr|Sweepr was not updated'
         }
 
         It 'LE-8 creates nothing in the TEMP folder of the environment' {

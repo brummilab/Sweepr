@@ -236,9 +236,10 @@ Describe 'bin/update.ps1 as a file' {
         }
 
         It '2.4 ends with exit code 1 on an unexpected error and leaves no download' {
-            $copy = New-Copy -Extra "function Get-SwReleaseChecksum { throw 'boom' }"
+            $copy = New-Copy -Extra "function Start-SwReleaseInstaller { param(`$Folder, `$Arguments) throw 'boom' }"
             $run = Invoke-Host '-File', $copy.Update
             $run.Code | Should -Be 1 -Because $run.Text
+            $run.Text | Should -Match 'Sweepr was not updated: boom'
             Get-Log $copy | Should -Not -Match '(?m)^start '
             @(Get-Left $copy).Count | Should -Be 0
         }
