@@ -735,7 +735,7 @@ Describe "Version Helpers" {
     Context "Shared VERSION Source" {
         It "Should keep TUI release lookup aligned with VERSION" {
             $expected = (Get-Content $script:VersionFile -Raw).Trim()
-            Get-SweeprVersionFromScriptFile -WindowsDir $script:WindowsDir | Should -Be $expected
+            Get-SwInstalledVersion -RootDir $script:WindowsDir | Should -Be $expected
         }
     }
 }

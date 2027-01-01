@@ -763,27 +763,3 @@ function Resolve-SwTuiBinary {
     }
     return $null
 }
-
-# ============================================================================
-# Old names (forwarding functions until install.ps1 uses the new ones)
-# ============================================================================
-# Functions, not aliases: tests mock the old names, and an alias would bypass or confuse those mocks.
-
-function Ensure-TuiBinary {
-    param(
-        [string]$Name,
-        [string]$WindowsDir,
-        [string]$DestinationPath,
-        [string]$SourcePath,
-        [AllowNull()][AllowEmptyString()][string]$Version,
-        [switch]$Refresh
-    )
-
-    Resolve-SwTuiBinary @PSBoundParameters
-}
-
-function Get-SweeprVersionFromScriptFile {
-    param([string]$WindowsDir)
-
-    Get-SwInstalledVersion -RootDir $WindowsDir
-}

@@ -1,13 +1,13 @@
 # Sweepr - tests for lib\core\version.ps1
 #
 # Written from the spec only. Covers rules V-1 to V-12, the load contract (2.1) and the transition
-# names (L7-1: the old names stay as forwarding functions, not aliases).
+# name (L7-1: the old name stays as a forwarding function, not an alias).
 #
 # Interface pinned here (spec 2.2, L7):
 #   Get-SwInstalledVersion -RootDir <path> [-DefaultVersion <text>]   version string (V-1 to V-6)
 #   Repair-SwModuleSearchPath [-Edition <Desktop|Core>]               cleans $env:PSModulePath (V-7 to V-12)
 #   $script:SwFallbackVersion                                          built-in fallback = repo VERSION (V-5)
-#   Get-SweeprVersionString / Repair-SweeprModulePath                  old names, forwarding functions
+#   Repair-SweeprModulePath                                            old name, forwarding function
 #   L7-5: an unreadable VERSION stays an error; without SystemRoot C:\Windows is used; loading the file
 #   does not switch on strict mode in the caller's scope.
 #
@@ -310,26 +310,11 @@ Describe 'Repair-SwModuleSearchPath' {
 
 Describe 'Sw version transition names (L7-1)' {
     It 'Keeps <Name> as a function, not an alias' -ForEach @(
-        @{ Name = 'Get-SweeprVersionString' }
         @{ Name = 'Repair-SweeprModulePath' }
     ) {
         $command = Get-Command -Name $Name -ErrorAction Stop
         $command.CommandType | Should -Be 'Function'
         Get-Alias -Name $Name -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
-    }
-
-    It 'Get-SweeprVersionString gives the same results as Get-SwInstalledVersion' {
-        $root = New-VersionRoot -Name 'old-name' -Content "3.2.1`r`n"
-        Get-SweeprVersionString -RootDir $root | Should -BeExactly '3.2.1'
-        $missing = Join-Path $TestDrive 'old-name-missing'
-        Get-SweeprVersionString -RootDir $missing -DefaultVersion '5.5.5' | Should -BeExactly '5.5.5'
-        Get-SweeprVersionString -RootDir $missing | Should -BeExactly (Get-SwInstalledVersion -RootDir $missing)
-    }
-
-    It 'Get-SweeprVersionString forwards to Get-SwInstalledVersion' {
-        Mock Get-SwInstalledVersion { 'forwarded' }
-        Get-SweeprVersionString -RootDir 'X:\Example' -DefaultVersion '1.1.1' | Should -BeExactly 'forwarded'
-        Should -Invoke Get-SwInstalledVersion -Times 1 -Exactly -ParameterFilter { $RootDir -eq 'X:\Example' -and $DefaultVersion -eq '1.1.1' }
     }
 
     It 'Repair-SweeprModulePath gives the same result as Repair-SwModuleSearchPath for <Edition>' -ForEach @(

@@ -1,12 +1,12 @@
 # Sweepr - tests for lib\core\tui_binaries.ps1, part 1: loading, finding a program, asset names,
-# checksum file, SHA-256, finding go and git, starting a native tool, status lines, old names.
+# checksum file, SHA-256, finding go and git, starting a native tool, status lines.
 #
 # The rule numbers in the test names (TB- and S) number the rules and the safety invariants of the
 # module's behavior; each testable rule and invariant has at least one test. Parts 2 and 3 are
 # SwTuiBinariesRelease.Tests.ps1 (download, verify, install) and SwTuiBinariesResolve.Tests.ps1
 # (decision, build, source check, return value).
 #
-# Interface pinned here (new names; the two old names stay as forwarding functions, not aliases):
+# Interface pinned here:
 #   Resolve-SwTuiBinary -Name -WindowsDir -DestinationPath -SourcePath [-Version] [-Refresh]
 #   Find-SwTuiBinary -WindowsDir -Name            Get-SwTuiAssetName -Name
 #   Get-SwPublishedChecksum -SumsText -AssetName  Get-SwFileSha256 -Path
@@ -14,7 +14,6 @@
 #   Get-SwToolPath -Name go|git [-RootDir]
 #   Invoke-SwNativeTool -FilePath -ArgumentList -WorkingDirectory -TimeoutSeconds
 #   Write-SwTuiStatus -Message [-Color]           Test-SwTuiOutputRedirected
-#   Ensure-TuiBinary, Get-SweeprVersionFromScriptFile   (forwarding functions)
 #
 # Platform notes:
 #   - Paths are built from $TestDrive. Nothing real is touched: no network, no real go or git run,
@@ -129,7 +128,7 @@ Describe 'Sw TUI binaries: interface exists' {
     It 'Defines <_> as a function' -ForEach @(
         'Resolve-SwTuiBinary', 'Find-SwTuiBinary', 'Get-SwTuiAssetName', 'Get-SwPublishedChecksum', 'Get-SwFileSha256',
         'Restore-SwTuiRelease', 'Build-SwTuiBinary', 'Test-SwSourceMatchesRelease', 'Get-SwToolPath', 'Invoke-SwNativeTool',
-        'Write-SwTuiStatus', 'Test-SwTuiOutputRedirected', 'Ensure-TuiBinary', 'Get-SweeprVersionFromScriptFile'
+        'Write-SwTuiStatus', 'Test-SwTuiOutputRedirected'
     ) {
         (Get-Command -Name $_ -CommandType Function -ErrorAction Stop).Name | Should -Be $_
     }
@@ -178,7 +177,7 @@ Describe 'Sw TUI binaries: loading (TB-1)' {
 
         $tui = ConvertTo-TestLiteral $script:FakeTui
         $marker = ConvertTo-TestLiteral $script:Marker
-        $names = ($script:NewNames + @('Ensure-TuiBinary', 'Get-SweeprVersionFromScriptFile') | ForEach-Object { "'$_'" }) -join ','
+        $names = ($script:NewNames | ForEach-Object { "'$_'" }) -join ','
         $script:RootBefore = @(Get-FileListing $script:FakeRoot)
         $script:CwdBefore = @(Get-FileListing $script:Cwd)
         $script:Load = Invoke-ChildPowerShell -WorkingDirectory $script:Cwd -RemoveEnvironment @('SWEEPR_DATA_DIR') -Environment @{
@@ -219,7 +218,7 @@ function Start-Process { Set-Content -LiteralPath $marker -Value 'process'; thro
         (Get-ChildStderr $script:Load.Err) | Should -BeNullOrEmpty
     }
 
-    It 'Defines every function of the interface and the two old names' {
+    It 'Defines every function of the interface' {
         @($script:LoadData.Missing) | Should -BeNullOrEmpty
     }
 
@@ -747,45 +746,10 @@ Describe 'Test-SwTuiOutputRedirected (TB-15)' {
     }
 }
 
-Describe 'Old names (TB-17)' {
-    It 'Keeps <Name> as a function, not an alias' -ForEach @(
+Describe 'Names that are gone (TB-17)' {
+    It 'Does not define <Name>' -ForEach @(
         @{ Name = 'Ensure-TuiBinary' }
         @{ Name = 'Get-SweeprVersionFromScriptFile' }
-    ) {
-        (Get-Command -Name $Name -ErrorAction Stop).CommandType | Should -Be 'Function'
-        Get-Alias -Name $Name -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
-    }
-
-    It 'Forwards Ensure-TuiBinary to Resolve-SwTuiBinary with the same arguments' {
-        Mock Resolve-SwTuiBinary { 'resolved-path' }
-        $result = Ensure-TuiBinary -Name 'status' -WindowsDir 'C:\Example\sweepr' -DestinationPath 'C:\Example\sweepr\bin\status.exe' -SourcePath './cmd/status/' -Version '1.2.3' -Refresh
-        $result | Should -BeExactly 'resolved-path'
-        Should -Invoke Resolve-SwTuiBinary -Times 1 -Exactly -ParameterFilter {
-            $Name -eq 'status' -and $WindowsDir -eq 'C:\Example\sweepr' -and $DestinationPath -eq 'C:\Example\sweepr\bin\status.exe' -and
-            $SourcePath -eq './cmd/status/' -and $Version -eq '1.2.3' -and $Refresh
-        }
-    }
-
-    It 'Forwards without -Refresh when the switch is not given' {
-        Mock Resolve-SwTuiBinary { $null }
-        $null = Ensure-TuiBinary -Name 'analyze' -WindowsDir 'C:\Example\sweepr' -DestinationPath 'C:\Example\sweepr\bin\analyze.exe' -SourcePath './cmd/analyze/'
-        Should -Invoke Resolve-SwTuiBinary -Times 1 -Exactly -ParameterFilter { -not $Refresh -and $Name -eq 'analyze' }
-    }
-
-    It 'Returns what Resolve-SwTuiBinary returns, including $null' {
-        Mock Resolve-SwTuiBinary { $null }
-        $result = @(Ensure-TuiBinary -Name 'analyze' -WindowsDir 'C:\Example\sweepr' -DestinationPath 'C:\Example\sweepr\bin\analyze.exe' -SourcePath './cmd/analyze/')
-        $result.Count | Should -Be 1
-        $null -eq $result[0] | Should -BeTrue
-    }
-
-    It 'Forwards Get-SweeprVersionFromScriptFile to Get-SwInstalledVersion for the installation root' {
-        Mock Get-SwInstalledVersion { 'forwarded-version' }
-        Get-SweeprVersionFromScriptFile -WindowsDir 'C:\Example\sweepr' | Should -BeExactly 'forwarded-version'
-        Should -Invoke Get-SwInstalledVersion -Times 1 -Exactly -ParameterFilter { $RootDir -eq 'C:\Example\sweepr' }
-    }
-
-    It 'Defines none of the other old names' -ForEach @(
         @{ Name = 'Resolve-TuiBinaryPath' }
         @{ Name = 'Get-TuiBinaryAssetName' }
         @{ Name = 'Get-ChecksumFromSums' }

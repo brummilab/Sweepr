@@ -100,7 +100,7 @@ function Test-CheckOutputAsJson {
 }
 
 function Get-CheckVersion {
-    return [string](Get-SweeprVersionString -RootDir $script:CheckRootDir)
+    return [string](Get-SwInstalledVersion -RootDir $script:CheckRootDir)
 }
 
 # The value of a property, or $Default when the object or the property is missing.

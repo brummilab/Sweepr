@@ -91,16 +91,7 @@ function Repair-SwModuleSearchPath {
     $env:PSModulePath = [string]::Join(';', $kept.ToArray())
 }
 
-# Old names, kept as forwarding functions (not aliases, so test mocks of either name behave) until
-# their callers are rewritten.
-function Get-SweeprVersionString {
-    param(
-        [AllowNull()][AllowEmptyString()][string]$RootDir,
-        [AllowNull()][AllowEmptyString()][string]$DefaultVersion
-    )
-    Get-SwInstalledVersion @PSBoundParameters
-}
-
+# Old name, kept as a forwarding function (not an alias, so test mocks of either name behave).
 function Repair-SweeprModulePath {
     param(
         [ValidateSet('Desktop', 'Core')]
