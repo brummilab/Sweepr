@@ -15,8 +15,27 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+$swRemoveDotSourced = [string]::Equals($MyInvocation.InvocationName, '.', [System.StringComparison]::Ordinal)
+$swRemoveRoot = Split-Path -Parent $PSScriptRoot
+
+# An update moves lib as a whole, so for a moment the folder of an installation has none.
+if (-not [System.IO.File]::Exists([System.IO.Path]::Combine($swRemoveRoot, 'lib', 'setup', 'recovery.ps1'))) {
+    $swRemoveMessage = "Cannot use ${swRemoveRoot}: the folder lib is missing. Nothing was changed."
+    if ([System.IO.Directory]::Exists([System.IO.Path]::Combine($swRemoveRoot, '.sweepr-update'))) {
+        $swRemoveMessage = 'An interrupted update must be finished first. Run sw once, then try again. Nothing was changed.'
+    }
+    Write-Host ($swRemoveMessage -replace '\p{Cc}', ' ')
+    if ($swRemoveDotSourced) { return }
+    exit 1
+}
+
 # At script scope and before anything is deleted: the removal takes away the folder the modules come from.
-. ([System.IO.Path]::Combine($PSScriptRoot, '..', 'lib', 'setup', 'removal.ps1'))
+try { . ([System.IO.Path]::Combine($swRemoveRoot, 'lib', 'setup', 'removal.ps1')) }
+catch {
+    Write-Host (("Cannot use ${swRemoveRoot}: " + $_.Exception.Message.TrimEnd('.') + '. Nothing was changed.') -replace '\p{Cc}', ' ')
+    if ($swRemoveDotSourced) { return }
+    exit 1
+}
 
 function Write-SwRemoveHelp {
     Write-Host 'Usage: sw remove [OPTIONS]'
@@ -30,7 +49,7 @@ function Write-SwRemoveHelp {
     Write-Host '  -h, --help     Show this help'
 }
 
-if ([string]::Equals($MyInvocation.InvocationName, '.', [System.StringComparison]::Ordinal)) { return }
+if ($swRemoveDotSourced) { return }
 
 if ($ShowHelp) {
     Write-SwRemoveHelp
@@ -38,4 +57,4 @@ if ($ShowHelp) {
 }
 
 # The program folder is the one above bin, never a folder named by the caller.
-exit (Invoke-SwSetupRemoveMain -Root (Split-Path -Parent $PSScriptRoot) -DryRun ([bool]$DryRun))
+exit (Invoke-SwSetupRemoveMain -Root $swRemoveRoot -DryRun ([bool]$DryRun))
