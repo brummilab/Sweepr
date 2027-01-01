@@ -452,7 +452,7 @@ Describe 'Resolve-SwTuiBinary' {
             Mock Restore-SwTuiRelease { 'mismatch' }
         }
 
-        It 'Returns $null, does not build and reports in red with the name, sw update and the issues address' {
+        It 'Returns $null, does not build and reports in red with the name, what to do and the issues address' {
             $result = @(Resolve-SwTuiBinary -Name 'status' -WindowsDir $script:Root -DestinationPath $script:Dest -SourcePath './cmd/status/' -Version '9.9.9')
             $result.Count | Should -Be 1
             $null -eq $result[0] | Should -BeTrue
@@ -460,7 +460,9 @@ Describe 'Resolve-SwTuiBinary' {
             @($script:Status | Where-Object { $_.Color -eq 'Red' }).Count | Should -BeGreaterThan 0
             $text = Get-StatusText
             $text | Should -Match 'status'
-            $text | Should -Match 'sw update'
+            $text | Should -Match 'again'
+            # sw update does nothing at the newest version.
+            $text | Should -Not -Match 'sw update'
             $text | Should -Match ([regex]::Escape('https://github.com/brummilab/sweepr/issues'))
         }
 

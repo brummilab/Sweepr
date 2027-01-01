@@ -446,7 +446,7 @@ function Show-SwHelp {
         @('sw status', 'Live view of CPU, memory, disks and network'),
         @('sw purge', 'Remove old build artifacts of your projects'),
         @('sw history', 'Show what Sweepr removed, recycled or skipped'),
-        @('sw update', 'Update a source installation'),
+        @('sw update', 'Update Sweepr to the latest release'),
         @('sw remove', 'Remove Sweepr from this computer'),
         @('sw --help', 'Show this help'),
         @('sw --version', 'Show the version and the environment')
@@ -470,7 +470,8 @@ function Show-SwHelp {
         @('sw history --json', 'The operations log as JSON'),
         @('sw analyze D:\', 'Explore another drive'),
         @('sw analyze --json', 'Sizes as JSON'),
-        @('sw status --json', 'One measurement as JSON')
+        @('sw status --json', 'One measurement as JSON'),
+        @('sw remove --dry-run', 'List what sw remove would delete')
     )
     foreach ($entry in $examples) {
         Write-Host ('  ' + $form + ([string]$entry[0]).PadRight(24) + $reset + [string]$entry[1])

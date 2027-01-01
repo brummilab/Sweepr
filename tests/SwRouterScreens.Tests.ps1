@@ -219,7 +219,7 @@ Describe 'Get-SwNativeArchitecture (RT-18)' {
 Describe 'Show-SwHelp (RT-19)' {
     BeforeAll {
         $script:Forms = @('sw', 'sw clean', 'sw uninstall', 'sw features', 'sw check', 'sw optimize', 'sw analyze', 'sw status', 'sw purge', 'sw history', 'sw update', 'sw remove', 'sw --help', 'sw --version')
-        $script:Examples = @('sw clean --dry-run', 'sw clean --whitelist', 'sw clean --system', 'sw optimize --dry-run', 'sw uninstall --dry-run', 'sw features --dry-run', 'sw features --restore', 'sw check --report', 'sw purge --dry-run', 'sw purge --paths', 'sw history --json', 'sw analyze D:\')
+        $script:Examples = @('sw clean --dry-run', 'sw clean --whitelist', 'sw clean --system', 'sw optimize --dry-run', 'sw uninstall --dry-run', 'sw features --dry-run', 'sw features --restore', 'sw check --report', 'sw purge --dry-run', 'sw purge --paths', 'sw history --json', 'sw analyze D:\', 'sw remove --dry-run')
         $script:Subcommands = 'clean|uninstall|features|check|optimize|analyze|status|purge|history|update|remove'
     }
     BeforeEach {
@@ -287,6 +287,13 @@ Describe 'Show-SwHelp (RT-19)' {
         @('clean', 'uninstall', 'analyze', 'status', 'optimize', 'purge', 'history', 'features', 'check', 'update', 'remove') | ForEach-Object { @{ Command = $_ } }
     ) {
         ($script:Texts -join "`n") | Should -Match "sw $Command\b"
+    }
+
+    It 'Describes sw update by the release it installs, not by a source installation' {
+        $line = @($script:Texts | Where-Object { $_ -match '^sw update\b' })
+        $line.Count | Should -Be 1
+        $line[0] | Should -Match '(?i)release'
+        $line[0] | Should -Not -Match '(?i)source'
     }
 
     It 'Mentions neither inspect nor REA' {

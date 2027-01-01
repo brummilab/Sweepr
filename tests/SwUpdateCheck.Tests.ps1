@@ -913,10 +913,10 @@ function Invoke-SwUpdateLookup {
         It 'Gives exactly one line for channel <Method> with <Expected> (V-22)' -ForEach @(
             @{ Method = 'winget'; Expected = 'winget upgrade brummilab.Sweepr' }
             @{ Method = 'Scoop'; Expected = 'scoop update sweepr' }
-            @{ Method = 'Source'; Expected = 'sw update' }
+            @{ Method = 'Source'; Expected = 'git pull, then run install.ps1' }
             @{ Method = 'Portable'; Expected = 'sweepr-2.0.7-x64-portable.zip' }
-            @{ Method = 'Copy'; Expected = 'https://github.com/brummilab/sweepr/releases/tag/V2.0.7-windows' }
-            @{ Method = 'Unknown'; Expected = 'https://github.com/brummilab/sweepr/releases/tag/V2.0.7-windows' }
+            @{ Method = 'Copy'; Expected = 'Update with: sw update' }
+            @{ Method = 'Unknown'; Expected = 'Update with: sw update' }
         ) {
             Set-LatestEverywhere '2.0.7'
             $ctx = Invoke-ProbeAndLookup -Version '1.9.3' -Method $Method
@@ -926,6 +926,12 @@ function Invoke-SwUpdateLookup {
             $hint[0] | Should -Not -Match "[`r`n]"
             $hint[0].Contains($Expected) | Should -BeTrue
             $hint[0].Contains('2.0.7') | Should -BeTrue
+        }
+
+        It 'Does not send a clone to sw update, which refuses it (V-22)' {
+            Set-LatestEverywhere '2.0.7'
+            $ctx = Invoke-ProbeAndLookup -Version '1.9.3' -Method 'Source'
+            Get-SwUpdateHint -Context $ctx | Should -Not -Match 'sw update'
         }
 
         It 'Points Portable users to the release page and the new package (V-22)' {
@@ -952,7 +958,7 @@ function Invoke-SwUpdateLookup {
             Invoke-CapturedLookup
             $hint = Get-SwUpdateHint -Context $ctx
             $hint | Should -Match '1\.10\.0'
-            $hint | Should -Match ([regex]::Escape('sw update'))
+            $hint | Should -Match 'git pull'
         }
 
         It 'Reads only the cache: no network, no process (V-24)' {

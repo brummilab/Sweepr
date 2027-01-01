@@ -753,7 +753,7 @@ function Resolve-SwTuiBinary {
         if ($restored -ceq 'ok') { return [string]$DestinationPath }
         if ($restored -ceq 'mismatch') {
             Write-SwTuiStatus ('The downloaded ' + $Name + ' file does not match the published checksum and was deleted.') -Color 'Red'
-            Write-SwTuiStatus ('Run sw update to try again; if it keeps happening, report it at ' + $script:SwTuiIssuesUrl) -Color 'Red'
+            Write-SwTuiStatus ('Run the command again or install Sweepr again; if it keeps happening, report it at ' + $script:SwTuiIssuesUrl) -Color 'Red'
             return $null
         }
     }

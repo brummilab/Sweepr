@@ -292,12 +292,12 @@ function Get-SwUpdateHint {
         switch ([string]$Context.Channel) {
             'winget' { return "Sweepr $latest is available. Update with: winget upgrade brummilab.Sweepr" }
             'scoop' { return "Sweepr $latest is available. Update with: scoop update sweepr" }
-            'source' { return "Sweepr $latest is available. Update with: sw update" }
+            'source' { return "Sweepr $latest is available. Update the clone with git pull, then run install.ps1 there." }
             'portable' {
                 return "Sweepr $latest is available: download sweepr-$latest-x64-portable.zip from $($script:SwUpdateReleasePage), replace the program files and keep the data folder."
             }
         }
-        return "Sweepr $latest is available: $($script:SwUpdateReleasePage)/tag/V$latest-windows"
+        return "Sweepr $latest is available. Update with: sw update"
     }
     catch {
         return
