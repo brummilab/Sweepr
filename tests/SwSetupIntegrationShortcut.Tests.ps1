@@ -55,17 +55,19 @@ Describe 'Setup integration: shortcut' {
             System            = (Join-Path $script:Work 'system')
         }
         $script:Existing = $null
-        # What the stand-in for writing stores differently, as a code page that lacks a character would.
+        # What the stand-in for writing stores differently: arguments as a code page that lacks a character would, and
+        # the target as Windows may name it.
         $script:LoseFrom = $null
         $script:LoseTo = ''
+        $script:StoredTarget = $null
         $script:Written = [System.Collections.Generic.List[object]]::new()
         Mock Get-SwSetupKnownFolder { $script:Known[[string]$Name] }
         Mock Write-SwSetupShortcutFile {
             $script:Written.Add([pscustomobject]@{ Path = $Path; Target = $Target; Arguments = $Arguments; WorkingDirectory = $WorkingDirectory })
             [System.IO.File]::WriteAllText($Path, 'shortcut')
             $stored = [pscustomobject]@{ Path = $Path; Target = $Target; Arguments = $Arguments }
+            if ($null -ne $script:StoredTarget) { $stored.Target = $script:StoredTarget }
             if ($null -ne $script:LoseFrom) {
-                $stored.Target = $stored.Target.Replace($script:LoseFrom, $script:LoseTo)
                 $stored.Arguments = $stored.Arguments.Replace($script:LoseFrom, $script:LoseTo)
             }
             $script:Existing = $stored
@@ -88,9 +90,9 @@ Describe 'Setup integration: shortcut' {
             ConvertTo-Plain $entry.WorkingDirectory | Should -Be (ConvertTo-Plain $script:Known.Profile)
         }
 
-        It 'LC-6 deletes the shortcut and gives Failed when it reads back with <Label>, under <Culture>' -ForEach @(
+        It 'LC-6 deletes the shortcut and gives Failed when its arguments read back with <Label>, under <Culture>' -ForEach @(
             foreach ($culture in 'en-US', 'tr-TR') {
-                @{ Label = 'another target'; Name = 'Sweepr'; From = 'powershell.exe'; To = 'other.exe'; Culture = $culture }
+                @{ Label = 'a switch lost'; Name = 'Sweepr'; From = '-NoExit '; To = ''; Culture = $culture }
                 @{ Label = 'a question mark for a letter'; Name = 'Sweepr <0142>'; From = '<0142>'; To = '?'; Culture = $culture }
                 @{ Label = 'a plain letter for a letter'; Name = 'Sweepr <0142>'; From = '<0142>'; To = 'l'; Culture = $culture }
                 @{ Label = 'a soft hyphen lost'; Name = 'Swee<00AD>pr'; From = '<00AD>'; To = ''; Culture = $culture }
@@ -116,11 +118,23 @@ Describe 'Setup integration: shortcut' {
             [System.IO.File]::Exists($script:Link) | Should -BeFalse
         }
 
-        It 'LC-6 deletes the shortcut and gives Failed when it cannot be read back' {
-            Mock Get-SwSetupShortcut { if ([System.IO.File]::Exists($script:Link)) { throw 'damaged' } }
-            New-SwSetupShortcut -Folder $script:Root | Should -BeExactly 'Failed'
+        It 'LC-6 keeps the file and gives Created when the target reads back as <Label>' -ForEach @(
+            @{ Label = 'the folder of 32 bit programs'; Stored = 'C:\Windows\SysWOW64\WindowsPowerShell\v1.0\powershell.exe' }
+            @{ Label = 'another program'; Stored = 'D:\other\other.exe' }
+        ) {
+            $script:StoredTarget = $Stored
+            $result = @(New-SwSetupShortcut -Folder $script:Root)
+            $result | Should -BeExactly @('Created')
             $script:Written.Count | Should -Be 1
-            [System.IO.File]::Exists($script:Link) | Should -BeFalse
+            [System.IO.File]::ReadAllText($script:Link) | Should -BeExactly 'shortcut'
+        }
+
+        It 'LC-6 leaves the file and gives Failed when it cannot be read right after writing' {
+            Mock Get-SwSetupShortcut { if ([System.IO.File]::Exists($script:Link)) { throw 'damaged' } }
+            $result = @(New-SwSetupShortcut -Folder $script:Root)
+            $result | Should -BeExactly @('Failed')
+            $script:Written.Count | Should -Be 1
+            [System.IO.File]::ReadAllText($script:Link) | Should -BeExactly 'shortcut'
         }
 
         It 'LC-6 neither overwrites nor removes a shortcut whose folder only looks like this one: <Label>, under <Culture>' -ForEach @(
@@ -151,15 +165,32 @@ Describe 'Setup integration: shortcut' {
         ) {
             Set-Existing (Get-OwnArguments $script:Root)
             $script:Known[$Name] = $null
+            New-SwSetupShortcut -Folder $script:Root | Should -BeExactly 'Failed'
             $result = @(Remove-SwSetupShortcut -Folder $script:Root)
             $result | Should -BeExactly @('Failed')
+            $script:Written.Count | Should -Be 0
             [System.IO.File]::ReadAllText($script:Link) | Should -BeExactly 'shortcut'
         }
 
-        It 'LC-6 does not fail for its own shortcut' {
+        It 'LC-6 writes nothing for its own shortcut with exactly these arguments, whatever its target' {
             Set-Existing (Get-OwnArguments $script:Root)
-            $result = New-SwSetupShortcut -Folder $script:Root
-            $result | Should -BeIn @('Created', 'Unchanged')
+            $result = @(New-SwSetupShortcut -Folder $script:Root)
+            $result | Should -BeExactly @('Unchanged')
+            $script:Written.Count | Should -Be 0
+            [System.IO.File]::ReadAllText($script:Link) | Should -BeExactly 'shortcut'
+        }
+
+        It 'LC-6 writes its own shortcut again when its arguments have <Label>' -ForEach @(
+            @{ Label = 'fewer switches'; Before = '-File '; Code = 0 }
+            @{ Label = 'one switch more'; Before = '-NoExit -NoProfile -ExecutionPolicy Bypass -File '; Code = 0 }
+            @{ Label = 'an invisible character in a switch'; Before = '-NoExit<X> -ExecutionPolicy Bypass -File '; Code = 0x00AD }
+        ) {
+            $own = Get-OwnArguments $script:Root
+            Set-Existing ($Before.Replace('<X>', [string][char]$Code) + $own.Substring($own.IndexOf('"')))
+            $result = @(New-SwSetupShortcut -Folder $script:Root)
+            $result | Should -BeExactly @('Created')
+            $script:Written.Count | Should -Be 1
+            [string]::Equals($script:Written[0].Arguments, $own, [System.StringComparison]::Ordinal) | Should -BeTrue
         }
 
         It 'LC-6 knows its own shortcut whatever the case of the folder' {
@@ -231,6 +262,7 @@ Describe 'Setup integration: shortcut' {
                 $script:Written.Count | Should -Be 0
                 $script:Link = [System.IO.Path]::Combine($link, 'Sweepr CLI.lnk')
                 Set-Existing (Get-OwnArguments $script:Root)
+                New-SwSetupShortcut -Folder $script:Root | Should -BeExactly 'Failed'
                 Remove-SwSetupShortcut -Folder $script:Root | Should -BeExactly 'Failed'
                 [System.IO.File]::Exists([System.IO.Path]::Combine($real, 'Sweepr CLI.lnk')) | Should -BeTrue
             }
@@ -353,5 +385,52 @@ Describe 'Setup integration: shortcut on Windows' {
         Remove-SwSetupShortcut -Folder (Join-Path $script:Work 'other') | Should -BeExactly 'Unchanged'
         Remove-SwSetupShortcut -Folder $script:Root | Should -BeExactly 'Removed'
         [System.IO.File]::Exists($script:Link) | Should -BeFalse
+    }
+
+    It 'LC-6 leaves an existing shortcut with exactly these arguments untouched' -Skip:(-not $script:OnWindows) {
+        $other = [System.IO.Path]::Combine($env:SystemRoot, 'SysWOW64\WindowsPowerShell\v1.0\powershell.exe')
+        $shell = New-Object -ComObject WScript.Shell
+        $link = $shell.CreateShortcut($script:Link)
+        $link.TargetPath = $other
+        $link.Arguments = Get-OwnArguments $script:Root
+        $link.Save()
+        $then = [datetime]::new(2000, 1, 1, 0, 0, 0, [System.DateTimeKind]::Utc)
+        [System.IO.File]::SetLastWriteTimeUtc($script:Link, $then)
+
+        New-SwSetupShortcut -Folder $script:Root | Should -BeExactly 'Unchanged'
+        [System.IO.File]::GetLastWriteTimeUtc($script:Link) | Should -Be $then
+        $shell.CreateShortcut($script:Link).TargetPath | Should -Be $other
+    }
+
+    It 'LC-6 does not write the shortcut of a first run again' -Skip:(-not $script:OnWindows) {
+        New-SwSetupShortcut -Folder $script:Root | Should -BeExactly 'Created'
+        $then = [datetime]::new(2000, 1, 1, 0, 0, 0, [System.DateTimeKind]::Utc)
+        [System.IO.File]::SetLastWriteTimeUtc($script:Link, $then)
+        New-SwSetupShortcut -Folder $script:Root | Should -BeExactly 'Unchanged'
+        [System.IO.File]::GetLastWriteTimeUtc($script:Link) | Should -Be $then
+    }
+
+    It 'LC-6 gives Created and keeps the file in a 32 bit PowerShell' -Skip:(-not ($script:OnWindows -and [System.Environment]::Is64BitOperatingSystem)) {
+        $exe = [System.IO.Path]::Combine($env:SystemRoot, 'SysWOW64\WindowsPowerShell\v1.0\powershell.exe')
+        # The stand-in for the known folders keeps the real start menu out of reach.
+        $code = @"
+`$ProgressPreference = 'SilentlyContinue'
+. '$($script:Module.Replace("'", "''"))'
+function Get-SwSetupKnownFolder {
+    param([string]`$Name)
+    @{ StartMenuPrograms = '$($script:Programs.Replace("'", "''"))'; Profile = '$($script:ProfileFolder.Replace("'", "''"))'; System = '$($script:SystemFolder.Replace("'", "''"))' }[`$Name]
+}
+New-SwSetupShortcut -Folder '$($script:Root.Replace("'", "''"))'
+"@
+        $encoded = [System.Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($code))
+        $saved = $env:PSModulePath
+        try {
+            # The 32 bit host must not load the modules of the host that runs the tests.
+            $env:PSModulePath = $null
+            $output = @(& $exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $encoded)
+        }
+        finally { $env:PSModulePath = $saved }
+        $output | Should -Be @('Created')
+        [System.IO.File]::Exists($script:Link) | Should -BeTrue
     }
 }
