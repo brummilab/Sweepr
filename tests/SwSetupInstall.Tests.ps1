@@ -753,10 +753,10 @@ Describe 'Setup installer: choice for a new installation' {
         Get-Snapshot $script:Case.Work | Should -Be $before
     }
 
-    It 'LC-2 adds the PATH entry for -AddToPath beside -Components' {
-        Invoke-Setup @{ InstallDir = $script:Case.Target; Components = [string[]]@('status'); AddToPath = $true } | Should -Be 0
-        Get-Tools | Should -BeExactly 'status'
-        Test-PathNames $script:Case.Target | Should -BeTrue
+    It 'LC-2 has no parameter AddToPath, -Components path does that' {
+        $parameters = (Get-Command Invoke-SwSetupMain).Parameters
+        $parameters.ContainsKey('Components') | Should -BeTrue
+        $parameters.ContainsKey('AddToPath') | Should -BeFalse
     }
 
     It 'LC-2 never removes a PATH entry or a shortcut that is already there' {
@@ -830,13 +830,6 @@ Describe 'Setup installer: choice for an update from another folder' {
         $script:Case.ShortcutWrites.Count | Should -Be $Shortcut
     }
 
-    It 'LC-2 adds the PATH entry for -AddToPath and keeps the programs' {
-        $null = New-Installed -Root $script:Case.Target -Tools @('analyze')
-        Invoke-Setup @{ InstallDir = $script:Case.Target; NoPrompt = $true; AddToPath = $true } | Should -Be 0
-        Get-Tools | Should -BeExactly 'analyze'
-        Test-PathNames $script:Case.Target | Should -BeTrue
-    }
-
     It 'LC-3 leaves out a program that the source lacks and says when it comes' {
         $null = New-Installed -Root $script:Case.Target
         [System.IO.File]::Delete((Get-PathBelow $script:Case.Source 'bin/analyze.exe'))
@@ -900,11 +893,6 @@ Describe 'Setup installer: setup of an installation in place' {
         $script:Case.PathWrites.Count | Should -Be $Path
         $script:Case.ShortcutWrites.Count | Should -Be $Shortcut
         $script:Case.Swaps.Count | Should -Be 0
-    }
-
-    It 'LC-2 adds the PATH entry in place for -AddToPath' {
-        Invoke-Setup @{ InstallDir = $script:Case.Source; NoPrompt = $true; AddToPath = $true } | Should -Be 0
-        Test-PathNames $script:Case.Source | Should -BeTrue
     }
 
     It 'LC-3 says when a chosen program that is not there comes, and fetches nothing' {
@@ -1241,10 +1229,75 @@ Describe 'Setup installer: -Uninstall' {
         @{ Session = 'Unknown'; Message = 'could not determine whether this session is elevated' }
     ) {
         $script:Case.Session = $Session
+        $script:Case.Journal = 'Swap'
         Invoke-Setup @{ Uninstall = $true } | Should -Be 1
         Assert-Says $Message
         Assert-Silent 'There is no installation'
+        $script:Case.Repairs.Count | Should -Be 0
         $script:Case.Removals.Count | Should -Be 0
+    }
+
+    It 'LD-1 recovers a half swapped folder of the script before it judges it: <Label>' -ForEach @(
+        @{ Label = 'an installation again'; Restored = $true }
+        @{ Label = 'still no installation'; Restored = $false }
+    ) {
+        # The file list is set aside, so the folder looks damaged until the update is undone.
+        Add-File $script:Case.Source '.sweepr-update/swap.txt' 'unfinished'
+        $script:Case.Journal = 'Swap'
+        $script:Case.Restored = $Restored
+        $script:Case.OnRepair = {
+            if ($script:Case.Restored) { Add-FileList $script:Case.Source }
+            [System.IO.File]::Delete((Get-PathBelow $script:Case.Source '.sweepr-update/swap.txt'))
+            $script:Case.Journal = 'None'
+        }
+        $message = 'An interrupted update was undone. Sweepr 0.2.0 is active.'
+        $script:Case.Repair = [pscustomobject]@{ State = 'Undone'; Message = $message; RouterReplaced = $false; Kept = [string[]]@() }
+        $default = Get-Snapshot $script:Case.Default
+        $code = Invoke-Setup @{ Uninstall = $true }
+        $script:Case.Repairs.Count | Should -Be 1
+        $script:Case.Repairs[0].TrimEnd('\', '/') | Should -Be $script:Case.Source
+        Assert-Says $message
+        Get-Snapshot $script:Case.Default | Should -Be $default
+        if ($Restored) {
+            $code | Should -Be 0
+            Assert-Silent 'There is no installation'
+            $script:Case.Removals.Count | Should -Be 1
+            $script:Case.Removals[0].Root.TrimEnd('\', '/') | Should -Be $script:Case.Source
+        }
+        else {
+            $code | Should -Be 1
+            Assert-Says 'There is no installation in '
+            $script:Case.Removals.Count | Should -Be 0
+        }
+    }
+
+    It 'LD-1 says why a half swapped folder cannot be recovered, not that it is no installation' {
+        $script:Case.Journal = 'Swap'
+        $message = 'Sweepr is being changed in another window. Try again in a moment.'
+        $script:Case.Repair = [pscustomobject]@{ State = 'Busy'; Message = $message; RouterReplaced = $false; Kept = [string[]]@() }
+        Invoke-Setup @{ Uninstall = $true } | Should -Be 1
+        Assert-Says $message
+        Assert-Silent 'There is no installation'
+        $script:Case.Removals.Count | Should -Be 0
+    }
+
+    It 'S-17 does not recover the folder of the script for a preview' {
+        Add-File $script:Case.Source '.sweepr-update/swap.txt' 'unfinished'
+        $script:Case.Journal = 'Swap'
+        $env:SWEEPR_DRY_RUN = '1'
+        $before = Get-Snapshot $script:Case.Source
+        $code = Invoke-Setup @{ Uninstall = $true }
+        $script:Case.Repairs.Count | Should -Be 0
+        Assert-Silent 'There is no installation'
+        Get-Snapshot $script:Case.Source | Should -Be $before
+        # The installer may say it itself or leave it to the removal, which then gets a preview.
+        if ($script:Case.Removals.Count -eq 0) {
+            $code | Should -Be 1
+            Assert-Says 'An interrupted update must be finished first. Run sw once, then try again. Nothing was changed.'
+        }
+        else {
+            ($script:Case.Removals[0].DryRun -or $script:Case.Removals[0].Variable -ceq '1') | Should -BeTrue
+        }
     }
 
     It 'S-17 hands a preview to the removal while SWEEPR_DRY_RUN is <Value>' -ForEach $script:DryRunOn {
@@ -1265,7 +1318,7 @@ Describe 'Setup installer: -Uninstall' {
 
     It 'LD-1 ignores components with -Uninstall' {
         $env:SWEEPR_COMPONENTS = 'foo'
-        Invoke-Setup @{ Uninstall = $true; InstallDir = $script:Case.Default; Components = [string[]]@('foo'); AddToPath = $true } | Should -Be 0
+        Invoke-Setup @{ Uninstall = $true; InstallDir = $script:Case.Default; Components = [string[]]@('foo') } | Should -Be 0
         $script:Case.Removals.Count | Should -Be 1
         $script:Case.PathWrites.Count | Should -Be 0
         Assert-Silent 'Unknown component'

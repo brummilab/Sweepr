@@ -244,6 +244,7 @@ Describe 'Setup installer script: parameters and exit codes' {
     It 'LC-8 refuses <Label> and changes nothing' -ForEach @(
         @{ Label = 'a folder without the name of its parameter'; Words = @('<target>') }
         @{ Label = 'a parameter it does not have'; Words = @('-InstallDir', '<target>', '-NoPrompt', '-Force') }
+        @{ Label = 'the former parameter AddToPath'; Words = @('-InstallDir', '<target>', '-NoPrompt', '-AddToPath') }
     ) {
         $source = New-Program
         $result = Invoke-Script $source @($Words | ForEach-Object { $_.Replace('<target>', $script:Case.Target) })
@@ -258,16 +259,17 @@ Describe 'Setup installer script: parameters and exit codes' {
         $source = New-Program -Session 'ElevatedByUac'
         $result = Invoke-Script $source @('-ShowHelp') -Session 'ElevatedByUac'
         $result.Code | Should -Be 0 -Because $result.Text
-        foreach ($name in '-InstallDir', '-Components', '-AddToPath', '-NoPrompt', '-Uninstall', '-ShowHelp') {
+        foreach ($name in '-InstallDir', '-Components', '-NoPrompt', '-Uninstall', '-ShowHelp') {
             $result.Text.Contains($name) | Should -BeTrue -Because "$name is a parameter"
         }
         foreach ($name in 'path', 'shortcut', 'analyze', 'status') { $result.Text | Should -Match $name }
+        $result.Text | Should -Not -Match 'AddToPath'
     }
 
-    It 'LC-4 sets up a Git clone for -InstallDir, -NoPrompt and -AddToPath' {
+    It 'LC-4 sets up a Git clone for -InstallDir, -NoPrompt and -Components path' {
         $clone = New-Program -Name 'clone'
         $null = New-Folder (Join-Path $clone '.git')
-        $result = Invoke-Script $clone @('-InstallDir', $clone, '-NoPrompt', '-AddToPath')
+        $result = Invoke-Script $clone @('-InstallDir', $clone, '-NoPrompt', '-Components', 'path')
         $result.Code | Should -Be 0 -Because $result.Text
         [System.IO.File]::Exists((Join-Path $clone 'sw.cmd')) | Should -BeTrue
         [System.IO.File]::Exists((Join-Path $clone 'sweepr.cmd')) | Should -BeTrue
@@ -292,6 +294,35 @@ Describe 'Setup installer script: -Uninstall with the real removal' {
         $result.Code | Should -Be 1 -Because $result.Text
         $result.Text.Contains('Sweepr is installed per user and does not need administrator rights.') | Should -BeTrue -Because $result.Text
         Get-Snapshot $script:Case.Target | Should -Be $before
+    }
+
+    It 'LD-1 undoes a half swapped folder of the script before it removes it' {
+        $source = New-Program
+        # An update that stopped between setting the old file list aside and moving the new one in.
+        $old = Join-Path $script:Case.Work 'oldlist'
+        Add-File $old 'VERSION' '0.2.0'
+        Add-File $old 'sweepr.ps1' '# router'
+        $lines = foreach ($name in 'VERSION', 'sweepr.ps1') {
+            $sha = [System.Security.Cryptography.SHA256]::Create()
+            try { $hash = ([System.BitConverter]::ToString($sha.ComputeHash([System.IO.File]::ReadAllBytes((Join-Path $old $name))))).Replace('-', '').ToLowerInvariant() }
+            finally { $sha.Dispose() }
+            $hash + '  ' + $name + "`n"
+        }
+        $list = $lines -join ''
+        Add-File $source '.sweepr-update/old/sweepr-files.txt' $list
+        Add-File $source '.sweepr-update/new/sweepr-files.txt' $list
+        Add-File $source '.sweepr-update/new/sweepr.ps1' '# new router'
+        Add-File $source '.sweepr-update/swap.txt' "sweepr-swap 1`nfrom 0.2.0`nto 0.3.0`nroot existing`nreplace sweepr-files.txt`ncommit sweepr.ps1`n"
+
+        $result = Invoke-Script $source @('-Uninstall')
+        $result.Code | Should -Be 1 -Because $result.Text
+        $result.Text.Contains('An interrupted update was undone. Sweepr 0.2.0 is active.') | Should -BeTrue -Because $result.Text
+        $result.Text.Contains('There is no installation') | Should -BeFalse -Because $result.Text
+        # It gets as far as the removal, which has no console here.
+        $result.Text.Contains('sw remove needs an interactive console.') | Should -BeTrue -Because $result.Text
+        [System.IO.File]::ReadAllText((Join-Path $source 'sweepr-files.txt')) | Should -BeExactly $list
+        [System.IO.File]::ReadAllText((Join-Path $source 'sweepr.ps1')) | Should -BeExactly '# router'
+        [System.IO.File]::Exists((Get-PathBelow $source '.sweepr-update/swap.txt')) | Should -BeFalse
     }
 
     It 'LD-5 does not remove without a console' {

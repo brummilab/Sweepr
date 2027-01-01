@@ -39,10 +39,10 @@ Describe 'Setup installer: the file' {
     It 'LC-1 declares the parameters of the installer without positions' {
         $parameters = @{}
         foreach ($parameter in $script:Ast.ParamBlock.Parameters) { $parameters[$parameter.Name.VariablePath.UserPath] = $parameter.StaticType }
-        @($parameters.Keys | Sort-Object) | Should -Be @('AddToPath', 'Components', 'InstallDir', 'NoPrompt', 'ShowHelp', 'Uninstall')
+        @($parameters.Keys | Sort-Object) | Should -Be @('Components', 'InstallDir', 'NoPrompt', 'ShowHelp', 'Uninstall')
         $parameters['InstallDir'] | Should -Be ([string])
         $parameters['Components'] | Should -Be ([string[]])
-        foreach ($name in 'AddToPath', 'NoPrompt', 'ShowHelp', 'Uninstall') { $parameters[$name] | Should -Be ([switch]) }
+        foreach ($name in 'NoPrompt', 'ShowHelp', 'Uninstall') { $parameters[$name] | Should -Be ([switch]) }
         $binding = @($script:Ast.ParamBlock.Attributes | Where-Object { $_.TypeName.Name -eq 'CmdletBinding' })
         $binding.Count | Should -Be 1
         $binding[0].NamedArguments.Extent.Text | Should -Match 'PositionalBinding\s*=\s*\$false'
