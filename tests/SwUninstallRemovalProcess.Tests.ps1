@@ -169,11 +169,11 @@ Describe 'Starting and waiting' {
         }
 
         It 'UB-10 starts the program in the system folder' {
-            $where = P $script:Work 'where.txt'
-            $file = New-TestScript (P $script:Work 'where.cmd') -Sh @("pwd > '$where'") -Cmd @("cd> `"$where`"")
+            # The script writes a file without a path, so it lands in the folder it was started in. No path text is
+            # compared: the same folder can be spelled with a short and with a long name.
+            $file = New-TestScript (P $script:Work 'where.cmd') -Sh @(': > started-here.txt') -Cmd @('echo x> started-here.txt')
             $null = Invoke-SwUninstallProcess -FilePath $file -Arguments ''
-            Wait-TestFile $where | Should -BeTrue
-            [System.IO.File]::ReadAllText($where).Trim() | Should -Be $script:Sys
+            Wait-TestFile (P $script:Sys 'started-here.txt') | Should -BeTrue
         }
 
         It 'UB-10 throws when the start itself fails' {
@@ -342,6 +342,33 @@ Describe 'Starting and waiting' {
             ($script:Late -join ' ') | Should -Match 'child\.exe'
         }
 
+        It 'UB-12 S-8 reads the process table again as soon as the start process has ended' {
+            # The child is in the table only once the start process has been seen to have ended, which is on
+            # the second look at it. A wait that reads the table only now and then misses the child.
+            $script:Looks = 0
+            $script:EndSeen = $null
+            Mock Start-SwUninstallNativeProcess {
+                $script:StartTime = [datetime]::Now
+                $process = [pscustomobject]@{ Id = 1000; ExitCode = 0 }
+                $process | Add-Member -MemberType ScriptProperty -Name HasExited -Value {
+                    $script:Looks++
+                    if ($script:Looks -lt 2) { return $false }
+                    if ($null -eq $script:EndSeen) { $script:EndSeen = [datetime]::Now }
+                    $true
+                }
+                $process
+            }
+            Mock Get-SwUninstallProcessTable {
+                Get-TestBaseRows
+                if ($null -ne $script:EndSeen -and ([datetime]::Now - $script:EndSeen).TotalSeconds -lt 1.5) {
+                    New-TestRow 2000 1000 $script:StartTime 'child.exe'
+                }
+            }
+            (Invoke-TestFake).Outcome | Should -BeExactly 'Completed'
+            $script:EndSeen | Should -Not -BeNullOrEmpty
+            ([datetime]::Now - $script:EndSeen).TotalSeconds | Should -BeGreaterOrEqual 1.5
+        }
+
         It 'UB-12 waits for a grandchild whose parent is gone' {
             Use-TestStart -ExitAfter 0.3
             Mock Get-SwUninstallProcessTable {
@@ -480,12 +507,13 @@ Describe 'Starting and waiting on real Windows' {
         }
     }
 
-    It 'UB-11 [W] reports NotStarted with 193 for a file that is no program' -Skip:(-not $script:HostIsWindows) {
+    It 'UB-11 [W] reports NotStarted for a file that is no program' -Skip:(-not $script:HostIsWindows) {
         $bad = P $script:Work 'bad.exe'
         [System.IO.File]::WriteAllText($bad, 'not a program')
         $result = Invoke-SwUninstallProcess -FilePath $bad -Arguments ''
         $result.Outcome | Should -BeExactly 'NotStarted'
-        $result.ErrorCode | Should -Be 193
+        # Windows reports either of the two for such a file.
+        $result.ErrorCode | Should -BeIn @(193, 216)
     }
 
     It 'UB-12 [W] waits for the child of an ended parent until the limit and leaves it running' -Skip:(-not $script:HostIsWindows) {

@@ -389,4 +389,71 @@ Describe 'Get-SwUninstallLaunch' {
             (Get-TestLaunch @{ UninstallString = (Q $exe) + ' ' + $Arguments }).HandsOff | Should -BeFalse
         }
     }
+
+    Context 'variables in commands of the machine' {
+        BeforeEach {
+            $script:Own = New-TestDir (P $script:Work 'own')
+            $script:Foreign = New-TestDir (P $script:Work 'foreign')
+            foreach ($folder in $script:Own, $script:Foreign) { $null = New-TestFile (P $folder 'un.exe') }
+            $script:Sep = [string][System.IO.Path]::DirectorySeparatorChar
+            $script:SavedWindir = $env:windir
+            $script:SavedUserFolder = $env:SWTEST_USERDIR
+        }
+        AfterEach {
+            $env:windir = $script:SavedWindir
+            $env:SWTEST_USERDIR = $script:SavedUserFolder
+        }
+
+        It 'UB-1a splits the commands of a program below <Hive> <How>' -TestCases @(
+            @{ Hive = 'HKEY_LOCAL_MACHINE'; Expected = $true; How = 'with -Machine' }
+            @{ Hive = 'HKEY_CURRENT_USER'; Expected = $false; How = 'without -Machine' }
+        ) {
+            $script:Program = P $script:Own 'un.exe'
+            $script:Switches = New-Object System.Collections.ArrayList
+            Mock Split-SwUninstallCommand {
+                $null = $script:Switches.Add([bool](Get-Variable -Name Machine -ValueOnly -ErrorAction SilentlyContinue))
+                [pscustomobject]@{ FilePath = $script:Program; Arguments = '/x' }
+            }
+            $key = $Hive + '\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Contoso'
+            $launch = Get-TestLaunch @{ RegistryKey = $key; MergedKeys = @($key); UninstallString = (Q $script:Program) + ' /x'
+                QuietUninstallString = (Q $script:Program) + ' /quiet' }
+            $launch | Should -Not -BeNullOrEmpty
+            $script:Switches.Count | Should -BeGreaterThan 0
+            @($script:Switches | Where-Object { $_ -ne $Expected }).Count | Should -Be 0
+        }
+
+        It 'UB-1a a changed windir does not choose the program of a machine entry, in the <Value>' -TestCases @(
+            @{ Value = 'registered command'; Quiet = $false }
+            @{ Value = 'quiet command'; Quiet = $true }
+        ) {
+            Mock Get-SwUninstallMachineVariable { if ($Name -ieq 'windir') { $script:Own } }
+            $env:windir = $script:Foreign
+            $command = '"%windir%' + $script:Sep + 'un.exe" /S'
+            $set = @{ UninstallString = $command }
+            if ($Quiet) { $set.QuietUninstallString = $command }
+            $launch = Get-TestLaunch $set
+            $launch.FilePath | Should -Be (P $script:Own 'un.exe')
+            if ($Quiet) { $launch.Kind | Should -BeExactly 'quiet' }
+        }
+
+        It 'UB-1a a changed windir does not get into the arguments of a machine entry' {
+            Mock Get-SwUninstallMachineVariable { if ($Name -ieq 'windir') { $script:Own } }
+            $env:windir = $script:Foreign
+            $launch = Get-TestLaunch @{ UninstallString = (Q (P $script:Own 'un.exe')) + ' /log=%windir%' }
+            $launch.Arguments | Should -BeExactly ('/log=' + $script:Own)
+        }
+
+        It 'UB-1a gives nothing for a machine entry whose program needs another variable' {
+            Mock Get-SwUninstallMachineVariable { }
+            $env:SWTEST_USERDIR = $script:Foreign
+            Get-TestLaunch @{ UninstallString = '"%SWTEST_USERDIR%' + $script:Sep + 'un.exe" /S' } | Should -BeNullOrEmpty
+        }
+
+        It 'UB-1a takes the variables of the process for an entry of the current user' {
+            $env:windir = $script:Foreign
+            $key = 'HKEY_CURRENT_USER\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Contoso'
+            $launch = Get-TestLaunch @{ RegistryKey = $key; MergedKeys = @($key); UninstallString = '"%windir%' + $script:Sep + 'un.exe" /S' }
+            $launch.FilePath | Should -Be (P $script:Foreign 'un.exe')
+        }
+    }
 }

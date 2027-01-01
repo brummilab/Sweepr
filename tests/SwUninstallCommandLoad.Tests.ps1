@@ -64,6 +64,8 @@ BeforeAll {
         $psi.RedirectStandardOutput = $true
         $psi.RedirectStandardError = $true
         $psi.RedirectStandardInput = $true
+        $psi.StandardOutputEncoding = New-Object System.Text.UTF8Encoding($false)
+        $psi.StandardErrorEncoding = New-Object System.Text.UTF8Encoding($false)
         $psi.WorkingDirectory = [string]$TestDrive
         foreach ($key in $childEnv.Keys) {
             if ($childEnv[$key]) { $psi.EnvironmentVariables[$key] = [string]$childEnv[$key] }
@@ -79,7 +81,7 @@ BeforeAll {
 
     # A copy of the installation: the script, the core modules and two substitute uninstall modules. The
     # substitute inventory behaves as SWTEST_CASE says.
-    function script:New-TestInstall([switch]$NoLib) {
+    function script:New-TestInstall([switch]$NoLib, [switch]$FailingSearch) {
         $script:InstallCounter++
         $root = New-TestDir (P $TestDrive ('install' + $script:InstallCounter))
         $null = New-TestDir (P $root 'bin')
@@ -106,6 +108,18 @@ function ConvertTo-SwUninstallListJson { param([object[]]$Programs) '[{"name":"S
 function Test-SwUninstallStoreRemovalPending { $false }
 '@
         [System.IO.File]::WriteAllText((P $root 'lib' 'uninstall' 'removal.ps1'), $removal)
+        if ($FailingSearch) {
+            # The real reading module, with a search whose exception carries marks that change what is shown.
+            $real = [System.IO.File]::ReadAllText((P $script:RepoRoot 'lib' 'uninstall' 'inventory.ps1'))
+            [System.IO.File]::WriteAllText((P $root 'lib' 'uninstall' 'inventory.ps1'), $real + @'
+
+function Get-SwUninstallInventory {
+    param([switch]$Rescan, [switch]$NoCacheWrite)
+    try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false) } catch { $null = $_ }
+    throw ('substitute ' + [char]0x202E + 'failure ' + [char]0x200B + 'with ' + [char]27 + '[2J marks')
+}
+'@)
+        }
         $root
     }
     function script:Invoke-TestFake([string]$Install, [string]$Arguments = '', [hashtable]$Environment = @{}) {
@@ -262,6 +276,26 @@ Describe 'bin/uninstall.ps1' {
             $result = Invoke-TestFake (New-TestInstall -NoLib) '-ShowHelp'
             $result.ExitCode | Should -Be 1
             $result.Err | Should -Not -BeNullOrEmpty
+        }
+
+        It 'UC-16 S-14 shows the text of an exception of the search without marks, <Label>' -TestCases @(
+            @{ Label = 'in a run'; Arguments = '' }
+            @{ Label = 'in a run with --debug'; Arguments = '-DebugMode' }
+            @{ Label = 'for --list, on standard error'; Arguments = '-List' }
+            @{ Label = 'for --list with --debug'; Arguments = '-List -DebugMode' }
+        ) {
+            $run = Invoke-TestFake (New-TestInstall -FailingSearch) $Arguments
+            $run.ExitCode | Should -Be 1
+            $shown = $run.Out + "`n" + $run.Err
+            # The words arrive, with a space where a mark was.
+            $shown | Should -Match 'substitute +failure +with +\[2J marks'
+            $shown.IndexOf([char]0x202E) | Should -Be -1
+            $shown.IndexOf([char]0x200B) | Should -Be -1
+            $shown.Contains([string][char]27 + '[2J') | Should -BeFalse
+            if ($Arguments -like '-List*') {
+                $run.Out.Trim() | Should -BeNullOrEmpty -Because 'no JSON and no message reaches standard output'
+                $run.Err | Should -Match 'sw uninstall failed'
+            }
         }
 
         It 'UC-1 [W] exits 0 for --list with a JSON array in ASCII' -Skip:(-not $script:HostIsWindows) {
