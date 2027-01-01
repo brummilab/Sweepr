@@ -22,6 +22,7 @@ BeforeDiscovery {
         @{ Name = 'Expand-SwReleaseArchive'; Parameters = @('Archive', 'Destination', 'Created') }
         @{ Name = 'Get-SwReleasePackage'; Parameters = @('Release', 'Created') }
         @{ Name = 'ConvertTo-SwReleaseArgument'; Parameters = @('Value') }
+        @{ Name = 'Get-SwReleaseSystemFolder'; Parameters = @() }
         @{ Name = 'Start-SwReleaseProcess'; Parameters = @('FilePath', 'CommandLine') }
         @{ Name = 'Start-SwReleaseInstaller'; Parameters = @('Folder', 'Arguments') }
         @{ Name = 'Remove-SwReleaseWork'; Parameters = @('Created') }
