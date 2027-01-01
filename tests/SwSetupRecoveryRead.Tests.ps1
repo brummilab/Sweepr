@@ -46,6 +46,17 @@ BeforeDiscovery {
         @{ Label = 'a digit outside ASCII'; Path = ('lib/a' + [char]0x0661) }
     )
 
+    # <00AD> is the invisible soft hyphen, <0130> a capital I with a dot, <212A> the Kelvin sign. Want is the one entry that
+    # has to be named as foreign: a file, or a folder as a whole.
+    $script:Lookalikes = @(foreach ($culture in 'en-US', 'tr-TR') {
+            @{ Label = 'a file list with a soft hyphen'; Relative = 'sweepr-fi<00AD>les.txt'; Want = 'sweepr-fi<00AD>les.txt'; Culture = $culture }
+            @{ Label = 'a work area with a soft hyphen'; Relative = '.sweepr-up<00AD>date/new/a.ps1'; Want = '.sweepr-up<00AD>date/'; Culture = $culture }
+            @{ Label = 'a file with the name of the work area and a soft hyphen'; Relative = '.sweepr-up<00AD>date'; Want = '.sweepr-up<00AD>date'; Culture = $culture }
+            @{ Label = 'a program with a soft hyphen'; Relative = 'bin/stat<00AD>us.exe'; Want = 'bin/stat<00AD>us.exe'; Culture = $culture }
+            @{ Label = 'a listed name with the Kelvin sign'; Relative = 'lib/<212A>.ps1'; Want = 'lib/<212A>.ps1'; Culture = $culture }
+            @{ Label = 'a listed name with a dotted capital I'; Relative = 'lib/<0130>nit.ps1'; Want = 'lib/<0130>nit.ps1'; Culture = $culture }
+        })
+
     $hash = '0' * 64
     $entry = $hash + '  sweepr.ps1' + "`n"
     $script:BadLists = @(
@@ -406,6 +417,37 @@ Describe 'Setup recovery: reading the file list' {
     }
 }
 
+Describe 'Setup recovery: names of the file list under other cultures' {
+    BeforeEach { $script:SavedCulture = [System.Threading.Thread]::CurrentThread.CurrentCulture }
+    AfterEach { [System.Threading.Thread]::CurrentThread.CurrentCulture = $script:SavedCulture }
+
+    It 'LA-8 refuses a path with the character <Code> under <Culture>' -ForEach @(
+        foreach ($culture in 'en-US', 'tr-TR') {
+            foreach ($code in '00AD', '0130', '212A') { @{ Code = $code; Culture = $culture } }
+        }
+    ) {
+        $null = Get-Command Test-SwSetupListPath -ErrorAction Stop
+        $made = [string][char][System.Convert]::ToInt32($Code, 16)
+        [System.Threading.Thread]::CurrentThread.CurrentCulture = [System.Globalization.CultureInfo]::new($Culture)
+        Test-SwSetupListPath -Path ('lib/a' + $made + '.ps1') | Should -BeFalse
+        Test-SwSetupListPath -Path ('b' + $made + 'n/a.ps1') | Should -BeFalse
+        Test-SwSetupListPath -Path ('sweepr' + $made + '.ps1') | Should -BeFalse
+        $file = Join-Path (New-Work) 'sweepr-files.txt'
+        Write-List $file (('0' * 64) + "  sweepr.ps1`n" + ('0' * 64) + '  lib/a' + $made + ".ps1`n")
+        $null -eq (Read-SwSetupFileList -Path $file) | Should -BeTrue
+    }
+
+    It 'LA-6 takes two names that differ only in the case of an I for one path under <Culture>' -ForEach @(
+        @{ Culture = 'en-US' }
+        @{ Culture = 'tr-TR' }
+    ) {
+        $file = Join-Path (New-Work) 'sweepr-files.txt'
+        [System.Threading.Thread]::CurrentThread.CurrentCulture = [System.Globalization.CultureInfo]::new($Culture)
+        Write-List $file (('0' * 64) + "  sweepr.ps1`n" + ('0' * 64) + "  lib/i.ps1`n" + ('1' * 64) + "  lib/I.ps1`n")
+        $null -eq (Read-SwSetupFileList -Path $file) | Should -BeTrue
+    }
+}
+
 Describe 'Setup recovery: what belongs to Sweepr' {
     AfterEach { Remove-Links }
 
@@ -592,6 +634,7 @@ Describe 'Setup recovery: what belongs to Sweepr' {
         $content = Get-Content2 $root
         @($content.Foreign) | Should -Be @('bin/clean.ps1')
         @($content.Own) | Should -Not -Contain 'bin/clean.ps1'
+        @($content.Missing) | Should -Be @('bin/clean.ps1')
     }
 
     It 'LA-9 names a listed file that cannot be read as foreign and says that the answer is not complete' {
@@ -662,6 +705,65 @@ Describe 'Setup recovery: what belongs to Sweepr' {
         $content = Get-SwSetupContent -Folder $root -FileList (New-Table @('sweepr.ps1'))
         @($content.Own) | Should -Be @('sweepr.ps1')
         @($content.Foreign) | Should -Be @('no[t]es.txt')
+    }
+
+    It 'LA-9 names <Label> as foreign, not as a name that it looks like, under <Culture>' -ForEach $script:Lookalikes {
+        $root = New-Installation
+        Add-File $root 'lib/k.ps1'
+        Add-File $root 'lib/init.ps1'
+        $names = @{ Relative = $Relative; Want = $Want }
+        foreach ($key in 'Relative', 'Want') {
+            foreach ($code in 0x00AD, 0x0130, 0x212A) { $names[$key] = $names[$key].Replace(('<{0:X4}>' -f $code), [string][char]$code) }
+        }
+        Add-File $root $names.Relative
+        $table = New-Table @('VERSION', 'bin/analyze.exe', 'bin/clean.ps1', 'lib/core/base.ps1', 'lib/init.ps1', 'lib/k.ps1', 'sweepr.ps1')
+        $saved = [System.Threading.Thread]::CurrentThread.CurrentCulture
+        try {
+            [System.Threading.Thread]::CurrentThread.CurrentCulture = [System.Globalization.CultureInfo]::new($Culture)
+            $content = Get-SwSetupContent -Folder $root -FileList $table
+        }
+        finally { [System.Threading.Thread]::CurrentThread.CurrentCulture = $saved }
+        @($content.Foreign).Count | Should -Be 1
+        # The comparisons of Should skip invisible characters.
+        [string]::Equals(@($content.Foreign)[0], $names.Want, [System.StringComparison]::Ordinal) | Should -BeTrue
+        @($content.Own).Count | Should -Be 8
+        @($content.Changed).Count | Should -Be 0
+        @($content.Missing).Count | Should -Be 0
+    }
+
+    It 'LA-9 compares its own names without regard to case and culture in a process under <Culture>' -ForEach @(
+        @{ Culture = 'en-US' }
+        @{ Culture = 'de-DE' }
+        @{ Culture = 'tr-TR' }
+    ) {
+        $null = Get-Command Get-SwSetupContent -ErrorAction Stop
+        $root = New-Work
+        $dotted = [string][char]0x0130
+        Add-File $root 'sweepr.ps1'
+        # Own, although written in capitals.
+        Add-File $root 'BIN/ANALYZE.EXE'
+        Add-File $root 'BIN/STATUS.EXE'
+        Add-File $root 'BIN/.SWEEPR-STATUS-0123456789ABCDEF0123456789ABCDEF.DOWNLOAD'
+        Write-List (Join-Path $root 'SWEEPR-FILES.TXT') ((Get-TextHash 'content') + "  sweepr.ps1`n")
+        # Foreign, although a capital I with a dot looks like an I.
+        Add-File $root ('sweepr-f' + $dotted + 'les.txt')
+        Add-File $root ('b' + $dotted + 'n/analyze.exe')
+        # A process of its own: a regular expression keeps the culture under which it was first used.
+        $code = @"
+`$ProgressPreference = 'SilentlyContinue'
+[System.Threading.Thread]::CurrentThread.CurrentCulture = [System.Globalization.CultureInfo]::new('$Culture')
+. '$($script:Module.Replace("'", "''"))'
+`$list = Read-SwSetupFileList -Path '$((Join-Path $root 'SWEEPR-FILES.TXT').Replace("'", "''"))'
+`$content = Get-SwSetupContent -Folder '$($root.Replace("'", "''"))' -FileList `$list
+'own=' + @(`$content.Own).Count
+# Code points, so that the console encoding does not matter.
+foreach (`$name in `$content.Foreign) { 'foreign ' + (@([int[]][char[]]`$name) -join ',') }
+"@
+        $encoded = [System.Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($code))
+        $output = @(& (Get-Process -Id $PID).Path -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $encoded)
+        $expected = @(foreach ($name in ('sweepr-f' + $dotted + 'les.txt'), ('b' + $dotted + 'n/')) { 'foreign ' + (@([int[]][char[]]$name) -join ',') })
+        @($output | Where-Object { $_ -like 'own=*' }) | Should -Be @('own=5')
+        @($output | Where-Object { $_ -like 'foreign *' } | Sort-Object) | Should -Be @($expected | Sort-Object)
     }
 
     It 'S-1 changes nothing while it looks' {
@@ -807,6 +909,82 @@ Describe 'Setup recovery: removing one entry' {
         try { Remove-SwSetupEntry -Path ($link + $script:Sep) }
         catch { Write-Verbose ('refused: ' + $_.Exception.Message) }
         [System.IO.Directory]::Exists($empty) | Should -BeTrue
+    }
+
+    It 'S-5 throws for the relative path <Label> and removes nothing' -ForEach @(
+        @{ Label = 'of a name'; Parts = @('a.txt') }
+        @{ Label = 'from the current folder'; Parts = @('.', 'a.txt') }
+        @{ Label = 'through the parent folder'; Parts = @('..', '<folder>', 'a.txt') }
+        @{ Label = 'of a folder and a name'; Parts = @('sub', 'b.txt') }
+        @{ Label = 'of nothing'; Parts = @('') }
+        @{ Label = 'of the current folder'; Parts = @('.') }
+    ) {
+        $null = Get-Command Remove-SwSetupEntry -ErrorAction Stop
+        Add-File $script:Work 'a.txt'
+        Add-File $script:Work 'sub/b.txt'
+        $relative = [System.IO.Path]::Combine([string[]]@($Parts | ForEach-Object { $_.Replace('<folder>', (Split-Path -Leaf $script:Work)) }))
+        $saved = [System.Environment]::CurrentDirectory
+        Push-Location -LiteralPath $script:Work
+        try {
+            [System.Environment]::CurrentDirectory = $script:Work
+            { Remove-SwSetupEntry -Path $relative } | Should -Throw
+        }
+        finally {
+            [System.Environment]::CurrentDirectory = $saved
+            Pop-Location
+        }
+        Test-Entry (Join-Path $script:Work 'a.txt') | Should -BeTrue
+        Test-Entry (Get-Item2 $script:Work 'sub/b.txt') | Should -BeTrue
+    }
+
+    It 'S-5 throws for a path <Label> and removes nothing' -Skip:(-not $script:OnWindows) -ForEach @(
+        @{ Label = 'with a drive and no folder from its root'; Form = 'drive' }
+        @{ Label = 'from the root of the current drive'; Form = 'root' }
+    ) {
+        $null = Get-Command Remove-SwSetupEntry -ErrorAction Stop
+        Add-File $script:Work 'a.txt'
+        $file = Join-Path $script:Work 'a.txt'
+        # Both forms lead to this file while the process stands in its folder.
+        if ($Form -eq 'drive') { $path = $file.Substring(0, 2) + 'a.txt' }
+        else { $path = $file.Substring(2) }
+        $saved = [System.Environment]::CurrentDirectory
+        try {
+            [System.Environment]::CurrentDirectory = $script:Work
+            { Remove-SwSetupEntry -Path $path } | Should -Throw
+        }
+        finally { [System.Environment]::CurrentDirectory = $saved }
+        [System.IO.File]::Exists($file) | Should -BeTrue
+    }
+
+    It 'S-5 keeps a file hidden and a system file when it cannot be removed' -Skip:(-not $script:OnWindows) {
+        $null = Get-Command Remove-SwSetupEntry -ErrorAction Stop
+        Add-File $script:Work 'a.txt'
+        $file = Join-Path $script:Work 'a.txt'
+        $marks = [System.IO.FileAttributes]::Hidden -bor [System.IO.FileAttributes]::System
+        [System.IO.File]::SetAttributes($file, ($marks -bor [System.IO.FileAttributes]::ReadOnly))
+        # Others may read the file, nobody may delete it.
+        $held = [System.IO.File]::Open($file, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::Read)
+        try {
+            { Remove-SwSetupEntry -Path $file } | Should -Throw
+            ([System.IO.File]::GetAttributes($file) -band $marks) | Should -Be $marks
+        }
+        finally {
+            $held.Dispose()
+            [System.IO.File]::SetAttributes($file, [System.IO.FileAttributes]::Normal)
+        }
+    }
+
+    It 'S-5 keeps a folder hidden and a system folder when it cannot be removed' -Skip:(-not $script:OnWindows) {
+        $null = Get-Command Remove-SwSetupEntry -ErrorAction Stop
+        Add-File $script:Work 'folder/a.txt'
+        $folder = Join-Path $script:Work 'folder'
+        $marks = [System.IO.FileAttributes]::Hidden -bor [System.IO.FileAttributes]::System
+        [System.IO.File]::SetAttributes($folder, ($marks -bor [System.IO.FileAttributes]::ReadOnly -bor [System.IO.FileAttributes]::Directory))
+        try {
+            { Remove-SwSetupEntry -Path $folder } | Should -Throw
+            ([System.IO.File]::GetAttributes($folder) -band $marks) | Should -Be $marks
+        }
+        finally { [System.IO.File]::SetAttributes($folder, [System.IO.FileAttributes]::Directory) }
     }
 
     It 'S-5 throws for a file that is in use' -Skip:(-not $script:OnWindows) {

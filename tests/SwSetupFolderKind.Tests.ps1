@@ -12,6 +12,16 @@ BeforeDiscovery {
     $script:OnWindows = [System.Environment]::OSVersion.Platform -eq [System.PlatformID]::Win32NT
     $script:ModesBind = (-not $script:OnWindows) -and ([System.Environment]::UserName -cne 'root')
 
+    # <00AD> is the invisible soft hyphen, <0130> a capital I with a dot, <212A> the Kelvin sign.
+    $script:Lookalikes = @(foreach ($culture in 'en-US', 'tr-TR') {
+            @{ Label = 'a work area with a soft hyphen'; Name = '.sweepr-up<00AD>date'; Folder = $true; Culture = $culture }
+            @{ Label = 'a file list with a soft hyphen'; Name = 'sweepr-fi<00AD>les.txt'; Folder = $false; Culture = $culture }
+            @{ Label = 'a file list with a dotted capital I'; Name = 'sweepr-f<0130>les.txt'; Folder = $false; Culture = $culture }
+            @{ Label = 'a kept folder with the Kelvin sign'; Name = '<212A>ept-20270101-120000'; Folder = $true; Culture = $culture }
+            @{ Label = 'a Git folder with a soft hyphen'; Name = '.g<00AD>it'; Folder = $true; Culture = $culture }
+            @{ Label = 'a Git folder with a dotted capital I'; Name = '.g<0130>t'; Folder = $true; Culture = $culture }
+        })
+
     $script:NotKept = @(
         @{ Name = 'kept-files' }
         @{ Name = 'kept-2027' }
@@ -207,6 +217,39 @@ Describe 'Setup folder kind' {
             Get-SwSetupFolderKind -Path $work | Should -BeExactly 'Installed'
         }
 
+        It 'LA-5 does not give Installed while the only listed file that exists lies behind a linked <Linked>' -ForEach @(
+            @{ Linked = 'lib'; Relative = 'lib'; Below = 'core/base.ps1' }
+            @{ Linked = 'lib/core'; Relative = 'lib/core'; Below = 'base.ps1' }
+            @{ Linked = 'bin'; Relative = 'bin'; Below = 'clean.ps1' }
+        ) {
+            $work = New-Work
+            $elsewhere = New-Work
+            Add-File $elsewhere $Below
+            if ($Relative.Contains('/')) { Add-Directory $work 'lib' }
+            New-Link (Get-Item2 $work $Relative) $elsewhere
+            Add-File $work 'sweepr-files.txt' (Get-ListText @(($Relative + '/' + $Below), 'sweepr.ps1'))
+            Get-SwSetupFolderKind -Path $work | Should -BeExactly 'Foreign'
+        }
+
+        It 'LA-5 does not give Installed while the only listed file that exists is a link' -Skip:$script:OnWindows {
+            $work = New-Work
+            $elsewhere = New-Work
+            Add-File $elsewhere 'sweepr.ps1'
+            New-Link (Get-Item2 $work 'sweepr.ps1') (Get-Item2 $elsewhere 'sweepr.ps1')
+            Add-File $work 'sweepr-files.txt' (Get-ListText @('sweepr.ps1'))
+            Get-SwSetupFolderKind -Path $work | Should -BeExactly 'Foreign'
+        }
+
+        It 'LA-5 gives Installed for a listed file outside of a linked folder' {
+            $work = New-Work
+            $elsewhere = New-Work
+            Add-File $elsewhere 'core/base.ps1'
+            New-Link (Get-Item2 $work 'lib') $elsewhere
+            Add-File $work 'sweepr.ps1'
+            Add-File $work 'sweepr-files.txt' (Get-ListText @('lib/core/base.ps1', 'sweepr.ps1'))
+            Get-SwSetupFolderKind -Path $work | Should -BeExactly 'Installed'
+        }
+
         It 'LA-5 gives Damaged for the program files without a file list' {
             $work = New-Work
             Add-File $work 'sweepr.ps1'
@@ -306,6 +349,20 @@ Describe 'Setup folder kind' {
             $elsewhere = New-Work
             New-Link (Join-Path $work $Name) $elsewhere
             Get-SwSetupFolderKind -Path $work | Should -BeExactly 'Foreign'
+        }
+
+        It 'LA-9 gives Foreign for <Label>, whose name only looks like one of Sweepr, under <Culture>' -ForEach $script:Lookalikes {
+            $work = New-Work
+            $made = $Name
+            foreach ($code in 0x00AD, 0x0130, 0x212A) { $made = $made.Replace(('<{0:X4}>' -f $code), [string][char]$code) }
+            if ($Folder) { Add-Directory $work $made }
+            else { Add-File $work $made }
+            $saved = [System.Threading.Thread]::CurrentThread.CurrentCulture
+            try {
+                [System.Threading.Thread]::CurrentThread.CurrentCulture = [System.Globalization.CultureInfo]::new($Culture)
+                Get-SwSetupFolderKind -Path $work | Should -BeExactly 'Foreign'
+            }
+            finally { [System.Threading.Thread]::CurrentThread.CurrentCulture = $saved }
         }
 
         It 'LA-5 reads a folder with brackets in its name, not another one that the brackets match' {
