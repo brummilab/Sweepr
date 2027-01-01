@@ -13,8 +13,29 @@ param(
     [switch]$ShowHelp
 )
 
-. ([System.IO.Path]::Combine($PSScriptRoot, '..', 'lib', 'setup', 'folder.ps1'))
-. ([System.IO.Path]::Combine($PSScriptRoot, '..', 'lib', 'setup', 'release.ps1'))
+$swUpdateDotSourced = $MyInvocation.InvocationName -eq '.'
+$swUpdateRoot = Split-Path -Parent $PSScriptRoot
+
+# An update moves lib as a whole, so for a moment the folder of an installation has none.
+if (-not [System.IO.File]::Exists([System.IO.Path]::Combine($swUpdateRoot, 'lib', 'setup', 'recovery.ps1'))) {
+    $swUpdateMessage = "Cannot use ${swUpdateRoot}: the folder lib is missing. Nothing was changed."
+    if ([System.IO.Directory]::Exists([System.IO.Path]::Combine($swUpdateRoot, '.sweepr-update'))) {
+        $swUpdateMessage = 'An interrupted update must be finished first. Run sw once, then try again. Nothing was changed.'
+    }
+    Write-Host ($swUpdateMessage -replace '\p{Cc}', ' ')
+    if ($swUpdateDotSourced) { return }
+    exit 1
+}
+
+try {
+    . ([System.IO.Path]::Combine($swUpdateRoot, 'lib', 'setup', 'folder.ps1'))
+    . ([System.IO.Path]::Combine($swUpdateRoot, 'lib', 'setup', 'release.ps1'))
+}
+catch {
+    Write-Host (("Cannot use ${swUpdateRoot}: " + $_.Exception.Message.TrimEnd('.') + '. Nothing was changed.') -replace '\p{Cc}', ' ')
+    if ($swUpdateDotSourced) { return }
+    exit 1
+}
 
 function Write-SwUpdateHelp {
     Write-Host 'Usage: sw update [OPTIONS]'
@@ -148,6 +169,6 @@ function Invoke-SwUpdateMain {
     finally { Remove-SwReleaseWork -Created $created }
 }
 
-if ($MyInvocation.InvocationName -ne '.') {
-    exit (Invoke-SwUpdateMain -Root (Split-Path -Parent $PSScriptRoot) -DebugMode:$DebugMode -ShowHelp:$ShowHelp)
+if (-not $swUpdateDotSourced) {
+    exit (Invoke-SwUpdateMain -Root $swUpdateRoot -DebugMode:$DebugMode -ShowHelp:$ShowHelp)
 }
