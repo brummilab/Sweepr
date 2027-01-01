@@ -1,328 +1,675 @@
-#!/usr/bin/env pwsh
-# Sweepr Quick Installer for Windows
-# One-liner install: iwr -useb https://raw.githubusercontent.com/brummilab/sweepr/main/quick-install.ps1 | iex
+# Sweepr - one-line installer
+#
+#   irm https://raw.githubusercontent.com/brummilab/Sweepr/main/quick-install.ps1 | iex
+#   & ([scriptblock]::Create((irm <same address>))) -InstallDir D:\Tools\sweepr
+#
+# Fetches the latest release from GitHub, checks it and starts the install.ps1 in it, which installs,
+# updates or repairs. The result is in $LASTEXITCODE.
+#
+# This text often runs in the window of the user, where it must not leave anything behind. Therefore it
+# all runs in the scope of a throwaway module: a script block of its own would not be enough, because
+# $script: variables would still be those of the session. There is no param block at the top either,
+# which would empty a variable of the user with the same name.
 
-#Requires -Version 5.1
+$global:LASTEXITCODE = 1
+try {
+& (New-Module -ScriptBlock { }) {
+[CmdletBinding(PositionalBinding = $false)]
+param([string]$InstallDir)
 
-param(
-    [string]$InstallDir
-)
-
-$ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
 
-# A source install found in %LOCALAPPDATA%\Sweepr keeps updating in place;
-# new installs go to their own folder.
-if (-not $InstallDir) {
-    $legacyDir = Join-Path $env:LOCALAPPDATA "Sweepr"
-    if ((Test-Path (Join-Path $legacyDir ".git")) -and (Test-Path (Join-Path $legacyDir "sweepr.ps1"))) {
-        $InstallDir = $legacyDir
-    }
-    else {
-        $InstallDir = Join-Path $env:LOCALAPPDATA "Programs\sweepr-cli"
-    }
-}
+# The functions between the marks are those of lib/setup/release.ps1: this file has to work alone.
+# <release-functions>
 
-# Resolve once, against the PowerShell location (not the process directory,
-# which Set-Location does not move), so the existence check, git, the
-# installer and a later removal all mean the same folder.
-$InstallDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($InstallDir)
+# Longest time for one download, in seconds.
+$script:SwReleaseSeconds = 600
 
-# Colors
-$ESC = [char]27
-$Colors = @{
-    Green  = "$ESC[32m"
-    Yellow = "$ESC[33m"
-    Cyan   = "$ESC[36m"
-    Red    = "$ESC[31m"
-    NC     = "$ESC[0m"
-}
-
-function Write-Step {
+function Write-SwReleaseDebug {
     param([string]$Message)
-    Write-Host "  $($Colors.Cyan)$([char]0x2192)$($Colors.NC) $Message"
+
+    if (Test-Path -LiteralPath 'function:Write-SwDebug') { Write-SwDebug $Message }
 }
 
-function Write-Success {
-    param([string]$Message)
-    Write-Host "  $($Colors.Green)$([char]0x2713)$($Colors.NC) $Message"
+function Format-SwReleaseReason {
+    # A reason as part of a message: one line, without the closing dot.
+    param([string]$Text)
+
+    return ($Text -replace '\p{Cc}', ' ').TrimEnd('.', ' ')
 }
 
-function Write-ErrorMsg {
-    param([string]$Message)
-    Write-Host "  $($Colors.Red)$([char]0x2717)$($Colors.NC) $Message"
+function Format-SwReleaseUnusable {
+    # The message for a file, folder or program that cannot be used.
+    param([string]$Path, [string]$Reason)
+
+    return ('Cannot use {0}: {1}. Nothing was changed.' -f ($Path -replace '\p{Cc}', ' '), (Format-SwReleaseReason $Reason))
 }
 
-function Test-SourceInstall {
-    param([string]$Path)
-
-    return (Test-Path -LiteralPath (Join-Path $Path ".git"))
+function Test-SwReleaseWindows {
+    return ([System.Environment]::OSVersion.Platform -eq [System.PlatformID]::Win32NT)
 }
 
-$script:SweeprGitProxyArguments = $null
-
-# Git ignores the Windows system proxy that PowerShell downloads use, so on a
-# machine that reaches GitHub only through that proxy, clone and pull fail
-# while every other download works. Pass the system proxy to git for this
-# run, unless the user already gave git a proxy of their own.
-function Get-SweeprSystemProxy {
-    param([Uri]$Target)
-
+function Get-SwReleaseToken {
+    $identity = [System.Security.Principal.WindowsIdentity]::GetCurrent()
     try {
-        $proxy = [System.Net.WebRequest]::GetSystemWebProxy().GetProxy($Target)
+        $principal = New-Object System.Security.Principal.WindowsPrincipal($identity)
+        return [pscustomobject]@{
+            IsAdministrator = [bool]$principal.IsInRole([System.Security.Principal.WindowsBuiltInRole]::Administrator)
+            Sid             = [string]$identity.User.Value
+        }
+    }
+    finally { $identity.Dispose() }
+}
+
+function Read-SwReleaseRegistry {
+    # A registry value as stored, or $null when the key or the value does not exist.
+    param([string]$Hive, [string]$Path, [string]$Name)
+
+    $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]$Hive, [Microsoft.Win32.RegistryView]::Registry64)
+    try {
+        $key = $base.OpenSubKey($Path)
+        if ($null -eq $key) { return $null }
+        try { return $key.GetValue($Name, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames) }
+        finally { $key.Dispose() }
+    }
+    finally { $base.Dispose() }
+}
+
+function Get-SwReleaseSession {
+    # Normal, ElevatedByUac, ElevatedNoSplit or Unknown. Read from the role and the policy, because the
+    # type of the token could only be asked with compiled code.
+    try {
+        $token = Get-SwReleaseToken
+        if (-not $token.IsAdministrator) { return 'Normal' }
+        $policy = 'SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'
+        if ((Read-SwReleaseRegistry -Hive 'LocalMachine' -Path $policy -Name 'EnableLUA') -eq 0) { return 'ElevatedNoSplit' }
+        # The built-in administrator has no second token unless this policy asks for one.
+        if ($token.Sid -match '-500\z' -and (Read-SwReleaseRegistry -Hive 'LocalMachine' -Path $policy -Name 'FilterAdministratorToken') -ne 1) {
+            return 'ElevatedNoSplit'
+        }
+        return 'ElevatedByUac'
+    }
+    catch { return 'Unknown' }
+}
+
+function Get-SwReleaseSystemFolder {
+    return [System.Environment]::SystemDirectory
+}
+
+function Get-SwReleaseLocalFolder {
+    # LocalAppData of the user as the registry names it, or $null. The process environment is never
+    # asked, because any program of the user can set it.
+    try {
+        $absolute = '\A([A-Za-z]:[\\/]|\\\\)'
+        if ([System.IO.Path]::DirectorySeparatorChar -eq '/') { $absolute = '\A([A-Za-z]:[\\/]|\\\\|/)' }
+        $ignoreCase = [System.StringComparison]::OrdinalIgnoreCase
+
+        $folder = Read-SwReleaseRegistry -Hive 'CurrentUser' -Path 'Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders' -Name 'Local AppData'
+        if ($folder -isnot [string]) { return $null }
+        if ($folder.StartsWith('%USERPROFILE%', $ignoreCase)) {
+            $key = 'SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\' + (Get-SwReleaseToken).Sid
+            $userProfile = Read-SwReleaseRegistry -Hive 'LocalMachine' -Path $key -Name 'ProfileImagePath'
+            if ($userProfile -isnot [string]) { return $null }
+            if ($userProfile.StartsWith('%SystemDrive%', $ignoreCase)) {
+                $userProfile = [System.IO.Path]::GetPathRoot((Get-SwReleaseSystemFolder)).TrimEnd('\') + $userProfile.Substring('%SystemDrive%'.Length)
+            }
+            if ($userProfile -notmatch $absolute) { return $null }
+            $folder = $userProfile + $folder.Substring('%USERPROFILE%'.Length)
+        }
+        if ($folder.Contains('%') -or $folder -notmatch $absolute) { return $null }
+        return $folder
+    }
+    catch { return $null }
+}
+
+function Invoke-SwReleaseRequest {
+    # One request without redirects, the only place that reaches the network. Throws on a network
+    # error and when the time or the size limit is passed. A body is read for status 200 only.
+    param([string]$Address, [long]$MaximumBytes, [string]$OutFile)
+
+    $protocol = [System.Net.ServicePointManager]::SecurityProtocol
+    $request = $null
+    $response = $null
+    $sink = $null
+    $writing = $false
+    try {
+        # Windows PowerShell may be limited to protocols that GitHub refuses. 0 leaves the choice to Windows.
+        if ([int]$protocol -ne 0) { [System.Net.ServicePointManager]::SecurityProtocol = $protocol -bor [System.Net.SecurityProtocolType]::Tls12 }
+
+        $request = [System.Net.HttpWebRequest][System.Net.WebRequest]::Create($Address)
+        $request.AllowAutoRedirect = $false
+        $request.UserAgent = 'Sweepr-Setup'
+        if ($request.RequestUri.Host -eq 'api.github.com') { $request.Accept = 'application/vnd.github+json' }
+        $limit = [long]$script:SwReleaseSeconds * 1000
+        $request.Timeout = [int][Math]::Min([long]30000, $limit)
+        $clock = [System.Diagnostics.Stopwatch]::StartNew()
+        try { $response = $request.GetResponse() }
+        catch [System.Net.WebException] {
+            # Some status codes arrive as an error that carries the response.
+            $failure = $_.Exception
+            if ($failure -isnot [System.Net.WebException]) { $failure = $failure.InnerException }
+            $response = $failure.Response
+            if ($null -eq $response) { throw }
+        }
+
+        $result = [pscustomobject]@{
+            Status        = [int]$response.StatusCode
+            Location      = $response.Headers['Location']
+            RateRemaining = $response.Headers['X-RateLimit-Remaining']
+            Bytes         = $null
+        }
+        if ($result.Status -ne 200) { return $result }
+
+        $length = $response.ContentLength
+        if ($length -gt $MaximumBytes) { throw 'the download is larger than allowed' }
+        $source = $response.GetResponseStream()
+        $writing = $true
+        if ($OutFile) { $sink = [System.IO.File]::Open($OutFile, [System.IO.FileMode]::Create) }
+        else { $sink = New-Object System.IO.MemoryStream }
+        $writing = $false
+        $buffer = New-Object byte[] 65536
+        $received = [long]0
+        while ($true) {
+            # A read with its own wait, so that both limits hold in every .NET version.
+            $wait = [Math]::Min([long]30000, $limit - $clock.ElapsedMilliseconds)
+            if ($wait -le 0) { throw 'the download took too long' }
+            $pending = $source.BeginRead($buffer, 0, $buffer.Length, $null, $null)
+            if (-not $pending.AsyncWaitHandle.WaitOne([int]$wait)) { throw 'the download took too long' }
+            $count = $source.EndRead($pending)
+            if ($count -le 0) { break }
+            $received += $count
+            if ($received -gt $MaximumBytes) { throw 'the download is larger than allowed' }
+            $writing = $true
+            $sink.Write($buffer, 0, $count)
+            $writing = $false
+        }
+        if ($length -ge 0 -and $received -ne $length) { throw 'the connection closed before the download was complete' }
+        # A full disk may only show when the last bytes are written out.
+        $writing = $true
+        $sink.Flush()
+        $writing = $false
+        if (-not $OutFile) { $result.Bytes = $sink.ToArray() }
+        return $result
     }
     catch {
-        return $null
-    }
-    if (-not $proxy -or $proxy.AbsoluteUri -eq $Target.AbsoluteUri) {
-        return $null
-    }
-    return $proxy.AbsoluteUri.TrimEnd('/')
-}
-
-function Get-GitProxyArguments {
-    if ($null -ne $script:SweeprGitProxyArguments) {
-        return $script:SweeprGitProxyArguments
-    }
-    $script:SweeprGitProxyArguments = @()
-
-    foreach ($name in @("HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY")) {
-        if ([Environment]::GetEnvironmentVariable($name) -or [Environment]::GetEnvironmentVariable($name.ToLowerInvariant())) {
-            return $script:SweeprGitProxyArguments
-        }
-    }
-    foreach ($key in @("http.proxy", "https.proxy")) {
-        try {
-            $configured = & git config --get $key 2>$null
-        }
-        catch {
-            $configured = $null
-        }
-        if ($configured) {
-            return $script:SweeprGitProxyArguments
-        }
-    }
-
-    $proxy = Get-SweeprSystemProxy -Target ([Uri]"https://github.com/")
-    if ($proxy) {
-        $script:SweeprGitProxyArguments = @("-c", "http.proxy=$proxy")
-    }
-    return $script:SweeprGitProxyArguments
-}
-
-function Invoke-GitCommand {
-    param(
-        [string]$WorkingDirectory,
-        [Parameter(Mandatory)]
-        [string[]]$Arguments
-    )
-
-    $previousNativeErrorPreference = $null
-    $hasNativeErrorPreference = $false
-
-    if (Get-Variable -Name PSNativeCommandUseErrorActionPreference -ErrorAction SilentlyContinue) {
-        $previousNativeErrorPreference = $PSNativeCommandUseErrorActionPreference
-        $PSNativeCommandUseErrorActionPreference = $false
-        $hasNativeErrorPreference = $true
-    }
-
-    try {
-        $gitArguments = @()
-        if ($WorkingDirectory) {
-            $gitArguments += @("-C", $WorkingDirectory)
-        }
-        $gitArguments += @(Get-GitProxyArguments)
-        $gitArguments += $Arguments
-
-        $output = & git @gitArguments 2>&1
-        $exitCode = $LASTEXITCODE
-
-        return [pscustomobject]@{
-            ExitCode = $exitCode
-            Text = ((@($output) | ForEach-Object { "$_" }) -join [Environment]::NewLine).Trim()
-        }
+        if (-not $writing) { throw }
+        throw (Format-SwReleaseUnusable -Path $OutFile -Reason $_.Exception.GetBaseException().Message)
     }
     finally {
-        if ($hasNativeErrorPreference) {
-            $PSNativeCommandUseErrorActionPreference = $previousNativeErrorPreference
-        }
+        # After a failed write, closing fails again and would hide the first error.
+        if ($null -ne $sink) { try { $sink.Dispose() } catch { $null = $_ } }
+        # Before Close, which would otherwise read the rest of an unwanted body.
+        if ($null -ne $request) { $request.Abort() }
+        if ($null -ne $response) { $response.Close() }
+        if ([int]$protocol -ne 0) { [System.Net.ServicePointManager]::SecurityProtocol = $protocol }
     }
 }
 
-function Get-PowerShellCommand {
-    if (Get-Command powershell.exe -ErrorAction SilentlyContinue) {
-        return "powershell.exe"
-    }
+function Get-SwReleaseAddressKind {
+    # Api, File or Assets for an address that may be asked, else nothing.
+    param([string]$Address)
 
-    if (Get-Command pwsh -ErrorAction SilentlyContinue) {
-        return "pwsh"
-    }
-
-    throw "PowerShell executable not found"
+    $uri = $null
+    if (-not [System.Uri]::TryCreate($Address, [System.UriKind]::Absolute, [ref]$uri)) { return }
+    if ($uri.Scheme -ne 'https' -or -not $uri.IsDefaultPort -or $uri.UserInfo) { return }
+    # Equals compares code by code; -eq would pass over characters that a culture ignores.
+    $site = $uri.Host.ToLowerInvariant()
+    $path = $uri.AbsolutePath
+    $options = [System.Text.RegularExpressions.RegexOptions]::CultureInvariant
+    if ($site.Equals('api.github.com') -and [regex]::IsMatch($path, '\A/repos/(?i:brummilab/sweepr)/releases\z', $options)) { return 'Api' }
+    if ($site.Equals('github.com') -and [regex]::IsMatch($path, '\A/(?i:brummilab/sweepr)/releases/download/[^%]*\z', $options)) { return 'File' }
+    if ($site.Equals('release-assets.githubusercontent.com')) { return 'Assets' }
 }
 
-# Removes one entry of a fresh clone without ever following a link: a
-# junction or symbolic link is unlinked as a link (Windows PowerShell 5.1
-# would otherwise delete the target's content), folders are walked here and
-# deleted non-recursively, so an entry added since the listing fails the
-# removal instead of being deleted unseen. Same approach as
-# Remove-SweeprConfigEntry in install.ps1.
-function Remove-CloneEntry {
-    param([System.IO.FileSystemInfo]$Item)
+function Test-SwReleaseAddress {
+    # True when Address may be asked, as the first request or as a redirect from Previous.
+    param([string]$Address, [string]$Previous)
 
-    if ($Item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
-        if ($Item.Attributes -band [System.IO.FileAttributes]::Directory) {
-            [System.IO.Directory]::Delete($Item.FullName, $false)
-        }
-        else {
-            [System.IO.File]::Delete($Item.FullName)
-        }
-        return
+    $kind = [string](Get-SwReleaseAddressKind -Address $Address)
+    if (-not $Previous) { return ($kind -eq 'Api' -or $kind -eq 'File') }
+    switch ([string](Get-SwReleaseAddressKind -Address $Previous)) {
+        'File' { return ($kind -eq 'File' -or $kind -eq 'Assets') }
+        'Assets' { return ($kind -eq 'Assets') }
+        default { return $false }
     }
-    if ($Item.Attributes -band [System.IO.FileAttributes]::Directory) {
-        foreach ($child in @(Get-ChildItem -LiteralPath $Item.FullName -Force -ErrorAction Stop)) {
-            Remove-CloneEntry -Item $child
-        }
-        if ($Item.Attributes -band [System.IO.FileAttributes]::ReadOnly) {
-            $Item.Attributes = $Item.Attributes -band (-bnot [System.IO.FileAttributes]::ReadOnly)
-        }
-        [System.IO.Directory]::Delete($Item.FullName, $false)
-        return
-    }
-    # Git marks object files read-only.
-    Remove-Item -LiteralPath $Item.FullName -Force -ErrorAction Stop
 }
 
-# Removes the folder this very run cloned, after the installer was cancelled
-# and so installed nothing. Deliberately narrow: the exact absolute clone
-# target, never a drive root or the profile folder, and only a folder that
-# looks like our clone (.git and install.ps1). Returns "removed", "partial"
-# (some entries are gone, the folder is not) or "kept" (nothing was touched).
-function Remove-FreshClone {
+function Format-SwReleaseAddress {
+    # Scheme, host and for github.com the path: the rest of an address can hold access keys.
+    param([string]$Address)
+
+    $uri = $null
+    if (-not [System.Uri]::TryCreate($Address, [System.UriKind]::Absolute, [ref]$uri)) { return 'the address' }
+    $text = $uri.Scheme + '://' + $uri.Host
+    if ($uri.Host -eq 'github.com') { $text += $uri.AbsolutePath }
+    return $text
+}
+
+function Get-SwReleaseContent {
+    # The bytes behind an allowed address, or with -OutFile the file. Follows allowed redirects only and
+    # checks every address before it is asked.
+    param([string]$Address, [long]$MaximumBytes, [string]$OutFile)
+
+    try {
+        $current = $Address
+        $previous = ''
+        for ($redirects = 0; $redirects -le 5; $redirects++) {
+            if (-not (Test-SwReleaseAddress -Address $current -Previous $previous)) { break }
+            $uri = [System.Uri]$current
+            $clock = [System.Diagnostics.Stopwatch]::StartNew()
+            try { $response = Invoke-SwReleaseRequest -Address $uri.AbsoluteUri -MaximumBytes $MaximumBytes -OutFile $OutFile }
+            catch {
+                $reason = $_.Exception.GetBaseException().Message
+                # The request words a local write error itself.
+                if ($reason.StartsWith('Cannot use ', [System.StringComparison]::Ordinal)) { throw $reason }
+                throw ('Cannot reach GitHub: {0}. Nothing was changed.' -f (Format-SwReleaseReason $reason))
+            }
+
+            $status = [int]$response.Status
+            Write-SwReleaseDebug ('GET {0}: status {1}, {2} ms' -f $uri.GetLeftPart([System.UriPartial]::Path), $status, $clock.ElapsedMilliseconds)
+            if ($status -eq 200) {
+                if ($OutFile) { return }
+                return , [byte[]]$response.Bytes
+            }
+            if ($status -eq 429 -or ($status -eq 403 -and $response.RateRemaining -eq '0')) {
+                throw 'GitHub refuses requests from this address for now (rate limit). Try again in an hour. Nothing was changed.'
+            }
+            $next = $null
+            if (@(301, 302, 303, 307, 308) -notcontains $status -or -not $response.Location -or
+                -not [System.Uri]::TryCreate($uri, [string]$response.Location, [ref]$next)) {
+                throw ('GitHub answered with status {0} for {1}. Nothing was changed.' -f $status, (Format-SwReleaseAddress -Address $current))
+            }
+            $previous = $uri.AbsoluteUri
+            $current = $next.AbsoluteUri
+        }
+        throw ('Download refused: {0} is not an allowed address. Nothing was changed.' -f (Format-SwReleaseAddress -Address $current))
+    }
+    catch { throw }
+}
+
+function Select-SwRelease {
+    # The highest stable release of the list that the API returns, or $null when there is none.
+    param([string]$Json)
+
+    # An entry may lack any field, also when the caller runs in strict mode.
+    Set-StrictMode -Off
+    try {
+        # Windows PowerShell and PowerShell 7 convert arrays differently, so the text says what it is.
+        if (-not $Json.TrimStart().StartsWith('[', [System.StringComparison]::Ordinal)) { throw 'not a list' }
+        $entries = ConvertFrom-Json -InputObject $Json -ErrorAction Stop
+    }
+    catch { throw 'Cannot reach GitHub: unexpected answer. Nothing was changed.' }
+
+    $best = $null
+    $highest = $null
+    foreach ($entry in @($entries)) {
+        if ($entry.draft -isnot [bool] -or $entry.draft -or $entry.prerelease -isnot [bool] -or $entry.prerelease -or $entry.tag_name -isnot [string]) { continue }
+        $match = [regex]::Match($entry.tag_name, '\AV([0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5})-windows\z')
+        if (-not $match.Success) { continue }
+        $version = [version]$match.Groups[1].Value
+        if ($null -ne $highest -and $version -le $highest) { continue }
+        $highest = $version
+        $best = [pscustomobject]@{
+            Version = $match.Groups[1].Value
+            Tag     = $entry.tag_name
+            Assets  = [string[]]@(foreach ($asset in @($entry.assets)) { if ($asset.state -ceq 'uploaded') { $asset.name } })
+        }
+    }
+    return $best
+}
+
+function Get-SwReleaseChecksum {
+    # The one SHA-256 that the checksum file states for FileName, or $null when there is none or two.
+    param([string]$Text, [string]$FileName)
+
+    $pattern = '\A([0-9A-Fa-f]{64})[ \t]+\*?' + [regex]::Escape($FileName) + '\r?\z'
+    $found = @(foreach ($line in $Text.Split("`n")) {
+            $match = [regex]::Match($line, $pattern)
+            if ($match.Success) { $match.Groups[1].Value.ToLowerInvariant() }
+        })
+    $hashes = @($found | Sort-Object -Unique)
+    if ($hashes.Count -ne 1) { return $null }
+    return $hashes[0]
+}
+
+function Get-SwReleaseArchiveProblem {
+    # Why the archive must not be unpacked, or $null. Judges all entries before anything is written.
+    param($Archive, [string]$Version)
+
+    $entries = $Archive.Entries
+    if ($entries.Count -gt 2000) { return 'it has more than 2000 entries' }
+    $ignoreCase = [System.StringComparer]::OrdinalIgnoreCase
+    $names = New-Object 'System.Collections.Generic.HashSet[string]' ($ignoreCase)
+    # Every path and the folders above it, and whether it is a file. Windows does not tell cases apart.
+    $isFile = New-Object 'System.Collections.Generic.Dictionary[string,bool]' ($ignoreCase)
+    $files = New-Object 'System.Collections.Generic.Dictionary[string,object]' ([System.StringComparer]::Ordinal)
+    $total = [long]0
+    foreach ($entry in $entries) {
+        $name = $entry.FullName
+        if ($name.Length -gt 200) { return 'an entry name is longer than 200 characters' }
+        $folder = $name.EndsWith('/', [System.StringComparison]::Ordinal)
+        $path = $name
+        if ($folder) { $path = $name.Substring(0, $name.Length - 1) }
+        $parts = $path.Split('/')
+        foreach ($part in $parts) {
+            # Case-sensitive, because [a-z] without case also matches letters outside ASCII.
+            if ($part -cnotmatch '\A[A-Za-z0-9_]([A-Za-z0-9._-]*[A-Za-z0-9_-])?\z' -or
+                $part -match '\A(CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])(\..*)?\z') { return 'an entry name is not allowed' }
+        }
+        if ($entry.PSObject.Properties['ExternalAttributes']) {
+            # A link made on Unix (type in the upper half) or on Windows (reparse point).
+            $attributes = [int]$entry.ExternalAttributes
+            if ((($attributes -shr 16) -band 0xF000) -eq 0xA000 -or ($attributes -band 0x400) -ne 0) { return 'it holds a link' }
+        }
+        if ($entry.Length -lt 0) { return 'an entry has a negative length' }
+        if ($folder -and $entry.Length -ne 0) { return 'a folder entry has content' }
+        if (-not $names.Add($path)) { return 'two entries have the same name' }
+        for ($depth = 1; $depth -le $parts.Count; $depth++) {
+            $prefix = $parts[0..($depth - 1)] -join '/'
+            $file = $depth -eq $parts.Count -and -not $folder
+            if (-not $isFile.ContainsKey($prefix)) { $isFile.Add($prefix, $file) }
+            elseif ($isFile[$prefix] -ne $file) { return 'a name is used for a file and a folder' }
+        }
+        if (-not $folder) { $files.Add($path, $entry) }
+        $total += $entry.Length
+        if ($total -gt 300MB) { return 'it unpacks to more than 300 MiB' }
+    }
+
+    foreach ($required in 'install.ps1', 'sweepr.ps1', 'VERSION', 'bin/analyze.exe', 'bin/status.exe', 'lib/setup/recovery.ps1', 'lib/setup/swap.ps1') {
+        if (-not $files.ContainsKey($required)) { return "$required is missing" }
+    }
+    if ($names.Contains('sweepr.portable')) { return 'it is a portable package' }
+
+    $buffer = New-Object byte[] 101
+    $length = 0
+    $stream = $files['VERSION'].Open()
+    try {
+        do {
+            $count = $stream.Read($buffer, $length, $buffer.Length - $length)
+            $length += $count
+        } while ($count -gt 0)
+    }
+    finally { $stream.Dispose() }
+    if ($length -gt 100 -or -not [System.Text.Encoding]::ASCII.GetString($buffer, 0, $length).Trim().Equals($Version)) {
+        return 'VERSION does not match the release'
+    }
+    return $null
+}
+
+function Expand-SwReleaseArchive {
+    # Writes the entries below Destination and enters every file and folder that it makes into Created.
+    # Replaces nothing and writes no more of an entry than the archive states for it.
+    param($Archive, [string]$Destination, $Created)
+
+    try {
+        $root = [System.IO.Path]::GetFullPath($Destination).TrimEnd('\', '/') + [System.IO.Path]::DirectorySeparatorChar
+        $buffer = New-Object byte[] 65536
+        foreach ($entry in $Archive.Entries) {
+            $target = [System.IO.Path]::GetFullPath([System.IO.Path]::Combine($root, $entry.FullName))
+            if (-not $target.StartsWith($root, [System.StringComparison]::Ordinal)) { throw 'an entry leaves the folder' }
+
+            # For the entry of a folder, which ends with a separator, this is the folder itself.
+            $folder = [System.IO.Path]::GetDirectoryName($target)
+            $missing = New-Object 'System.Collections.Generic.Stack[string]'
+            while (-not [System.IO.Directory]::Exists($folder)) {
+                $missing.Push($folder)
+                $folder = [System.IO.Path]::GetDirectoryName($folder)
+            }
+            while ($missing.Count -gt 0) {
+                $folder = $missing.Pop()
+                $null = [System.IO.Directory]::CreateDirectory($folder)
+                $Created.Add($folder)
+            }
+            if ($entry.FullName.EndsWith('/', [System.StringComparison]::Ordinal)) { continue }
+
+            $source = $entry.Open()
+            try {
+                $sink = [System.IO.File]::Open($target, [System.IO.FileMode]::CreateNew)
+                $Created.Add($target)
+                try {
+                    $written = [long]0
+                    while (($count = $source.Read($buffer, 0, $buffer.Length)) -gt 0) {
+                        $written += $count
+                        if ($written -gt $entry.Length) { throw 'an entry is larger than stated' }
+                        $sink.Write($buffer, 0, $count)
+                    }
+                    if ($written -ne $entry.Length) { throw 'an entry is smaller than stated' }
+                }
+                finally { $sink.Dispose() }
+            }
+            finally { $source.Dispose() }
+        }
+    }
+    catch { throw ('The release archive was refused: {0}. Nothing was changed.' -f (Format-SwReleaseReason $_.Exception.GetBaseException().Message)) }
+}
+
+function Test-SwReleaseUnlinked {
+    # True when neither the path nor an existing folder above it is a link. Whatever cannot be read
+    # counts as linked.
     param([string]$Path)
 
     try {
-        $full = [System.IO.Path]::GetFullPath($Path).TrimEnd('\', '/')
-        $root = [System.IO.Path]::GetPathRoot($full)
-        $profilePath = [Environment]::GetFolderPath("UserProfile")
-        if (-not $full -or ($root -and $full -eq $root.TrimEnd('\', '/'))) { return "kept" }
-        if ($profilePath -and $full -eq $profilePath.TrimEnd('\', '/')) { return "kept" }
-        $item = Get-Item -LiteralPath $full -Force -ErrorAction Stop
-        if (-not ($item -is [System.IO.DirectoryInfo]) -or ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) { return "kept" }
-        if (-not (Test-Path -LiteralPath (Join-Path $full ".git")) -or
-            -not (Test-Path -LiteralPath (Join-Path $full "install.ps1") -PathType Leaf)) { return "kept" }
+        $current = [System.IO.Path]::GetFullPath($Path)
+        while ($current) {
+            try {
+                if (([System.IO.File]::GetAttributes($current) -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) { return $false }
+            }
+            catch [System.IO.FileNotFoundException] { $null = $_ }
+            catch [System.IO.DirectoryNotFoundException] { $null = $_ }
+            $current = [System.IO.Path]::GetDirectoryName($current)
+        }
+        return $true
     }
-    catch {
-        return "kept"
-    }
+    catch { return $false }
+}
+
+function Get-SwReleasePackage {
+    # Downloads the archive of Release into a new folder, checks and unpacks it and returns the folder
+    # with the files. Enters everything it makes into Created. Throws with the message for the user.
+    param($Release, $Created)
 
     try {
-        Remove-CloneEntry -Item $item
-        return "removed"
+        $zipName = 'sweepr-' + $Release.Version + '-x64.zip'
+        $incomplete = 'Release {0} is incomplete: {1} is missing. Nothing was changed.'
+        foreach ($name in 'SHA256SUMS.txt', $zipName) {
+            if (@($Release.Assets) -cnotcontains $name) { throw ($incomplete -f $Release.Tag, $name) }
+        }
+        $address = 'https://github.com/brummilab/sweepr/releases/download/' + $Release.Tag + '/'
+        $sums = [System.Text.Encoding]::UTF8.GetString((Get-SwReleaseContent -Address ($address + 'SHA256SUMS.txt') -MaximumBytes 64KB))
+        $expected = Get-SwReleaseChecksum -Text $sums -FileName $zipName
+        if (-not $expected) { throw ($incomplete -f $Release.Tag, "SHA256SUMS.txt ($zipName)") }
+
+        # Below the profile, which other accounts cannot write; that is not certain for TEMP.
+        $local = Get-SwReleaseLocalFolder
+        if (-not $local) { throw (Format-SwReleaseUnusable -Path 'the Temp folder' -Reason 'Windows does not name LocalAppData for this user') }
+        $temp = [System.IO.Path]::Combine($local, 'Temp')
+        if (-not (Test-SwReleaseUnlinked -Path $temp)) { throw (Format-SwReleaseUnusable -Path $temp -Reason 'it is or lies below a linked folder') }
+        $work = [System.IO.Path]::Combine($temp, 'sweepr-' + [guid]::NewGuid().ToString('N'))
+        $files = [System.IO.Path]::Combine($work, 'files')
+        try {
+            if (Test-Path -LiteralPath $work) { throw 'it exists already' }
+            foreach ($folder in $work, $files) {
+                $null = [System.IO.Directory]::CreateDirectory($folder)
+                $Created.Add($folder)
+            }
+        }
+        catch { throw (Format-SwReleaseUnusable -Path $work -Reason $_.Exception.GetBaseException().Message) }
+
+        # Made here, so that the removal never takes a file of this name that somebody else made.
+        $zip = [System.IO.Path]::Combine($work, 'package.zip')
+        try { [System.IO.File]::Open($zip, [System.IO.FileMode]::CreateNew).Dispose() }
+        catch { throw (Format-SwReleaseUnusable -Path $zip -Reason $_.Exception.GetBaseException().Message) }
+        $Created.Add($zip)
+        $null = Get-SwReleaseContent -Address ($address + $zipName) -MaximumBytes 100MB -OutFile $zip
+
+        # Nobody else may write while this is open, and what is unpacked is read from what was hashed.
+        $stream = $null
+        try {
+            try {
+                $stream = [System.IO.File]::Open($zip, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::Read)
+                $sha = [System.Security.Cryptography.SHA256]::Create()
+                try { $actual = [System.BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '').ToLowerInvariant() }
+                finally { $sha.Dispose() }
+            }
+            catch { throw (Format-SwReleaseUnusable -Path $zip -Reason $_.Exception.GetBaseException().Message) }
+            Write-SwReleaseDebug ('{0}: {1} bytes, SHA-256 {2}, published {3}' -f $zipName, $stream.Length, $actual, $expected)
+            if ($actual -ne $expected) {
+                $stream.Dispose()
+                Remove-SwReleaseWork -Created @($zip)
+                throw 'The download does not match the published checksum and was deleted. Nothing was changed.'
+            }
+            $stream.Position = 0
+
+            Add-Type -AssemblyName System.IO.Compression
+            try {
+                $archive = New-Object System.IO.Compression.ZipArchive($stream, [System.IO.Compression.ZipArchiveMode]::Read)
+                $problem = Get-SwReleaseArchiveProblem -Archive $archive -Version $Release.Version
+            }
+            catch { $problem = Format-SwReleaseReason $_.Exception.GetBaseException().Message }
+            if ($problem) { throw ('The release archive was refused: {0}. Nothing was changed.' -f $problem) }
+            Expand-SwReleaseArchive -Archive $archive -Destination $files -Created $Created
+        }
+        finally { if ($null -ne $stream) { $stream.Dispose() } }
+        return $files
     }
-    catch {
-        return "partial"
+    catch { throw }
+}
+
+function ConvertTo-SwReleaseArgument {
+    # Value as one argument of a Windows command line.
+    param([string]$Value)
+
+    if ($Value -match '["\x00]') {
+        throw (Format-SwReleaseUnusable -Path $Value -Reason 'it holds a quotation mark or a null character')
+    }
+    # Backslashes before the closing quote would otherwise escape it.
+    return '"' + ($Value -replace '(\\+)\z', '$1$1') + '"'
+}
+
+function Start-SwReleaseProcess {
+    # Runs a program in this console, waits for it and returns its exit code.
+    param([string]$FilePath, [string]$CommandLine)
+
+    $process = $null
+    try {
+        if (-not [System.IO.Path]::IsPathRooted($FilePath)) { throw (Format-SwReleaseUnusable -Path $FilePath -Reason 'it is not an absolute path') }
+        $start = New-Object System.Diagnostics.ProcessStartInfo
+        $start.FileName = $FilePath
+        $start.Arguments = $CommandLine
+        $start.UseShellExecute = $false
+        $start.WorkingDirectory = Get-SwReleaseSystemFolder
+        try {
+            # Windows PowerShell would take over the module folders of PowerShell 7 and load the wrong modules.
+            # Only there: in Windows PowerShell the path needs no change, and .NET Framework cannot list
+            # variables that differ in case only, such as Path and PATH.
+            if ($PSVersionTable.PSEdition -eq 'Core') { $start.EnvironmentVariables.Remove('PSModulePath') }
+            $process = [System.Diagnostics.Process]::Start($start)
+        }
+        catch { throw (Format-SwReleaseUnusable -Path $FilePath -Reason $_.Exception.GetBaseException().Message) }
+        # Also after Ctrl+C the installer ends before its files are removed.
+        finally { if ($null -ne $process) { $process.WaitForExit() } }
+        return $process.ExitCode
+    }
+    catch { throw }
+}
+
+function Start-SwReleaseInstaller {
+    # Starts install.ps1 of Folder with the Windows PowerShell of the system folder.
+    param([string]$Folder, [string[]]$Arguments)
+
+    try {
+        if (-not [System.IO.Path]::IsPathRooted($Folder)) { throw (Format-SwReleaseUnusable -Path $Folder -Reason 'it is not an absolute path') }
+        # $null would become one empty argument.
+        if ($null -eq $Arguments) { $Arguments = @() }
+        $line = '-NoLogo -NoProfile -ExecutionPolicy Bypass -File'
+        foreach ($value in @([System.IO.Path]::Combine($Folder, 'install.ps1')) + $Arguments) {
+            $line += ' ' + (ConvertTo-SwReleaseArgument -Value $value)
+        }
+        $program = [System.IO.Path]::Combine((Get-SwReleaseSystemFolder), 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+        return Start-SwReleaseProcess -FilePath $program -CommandLine $line
+    }
+    catch { throw }
+}
+
+function Remove-SwReleaseWork {
+    # Removes what Created names, the last entry first, and folders only when empty. Never throws.
+    param($Created)
+
+    for ($index = $Created.Count - 1; $index -ge 0; $index--) {
+        $path = $Created[$index]
+        try {
+            # With a link on the way this is no longer what was made here.
+            if (-not (Test-SwReleaseUnlinked -Path $path)) { continue }
+            if ([System.IO.Directory]::Exists($path)) { [System.IO.Directory]::Delete($path, $false) }
+            else { [System.IO.File]::Delete($path) }
+        }
+        catch { Write-SwReleaseDebug ('left in place: {0}: {1}' -f $path, $_.Exception.Message) }
     }
 }
 
-# Main installation
-$script:ClonedThisRun = $false
+# </release-functions>
+
+$created = New-Object System.Collections.Generic.List[string]
 try {
-    Write-Host ""
-    Write-Host "  $($Colors.Cyan)Sweepr Quick Installer$($Colors.NC)"
-    Write-Host "  $($Colors.Yellow)Installing Sweepr from the main branch...$($Colors.NC)"
-    Write-Host ""
-
-    # Check prerequisites
-    Write-Step "Checking prerequisites..."
-
-    if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
-        Write-ErrorMsg "Git is not installed. Please install Git first:"
-        Write-Host "    https://git-scm.com/download/win"
-        exit 1
+    if (-not (Test-SwReleaseWindows)) {
+        Write-Host 'Sweepr runs only on Windows. Nothing was changed.'
+        return
+    }
+    $dryRun = ([string]$env:SWEEPR_DRY_RUN).Trim()
+    if ($dryRun.Length -gt 0 -and $dryRun -cne '0') {
+        Write-Host 'SWEEPR_DRY_RUN is set: nothing was downloaded, installed or changed.'
+        $global:LASTEXITCODE = 0
+        return
+    }
+    switch (Get-SwReleaseSession) {
+        'ElevatedByUac' {
+            Write-Host 'Sweepr is installed per user and does not need administrator rights. Open a normal PowerShell window and run this again. Nothing was changed.'
+            return
+        }
+        'Unknown' {
+            Write-Host 'Sweepr could not determine whether this session is elevated. Nothing was changed.'
+            return
+        }
     }
 
-    Write-Success "Git found"
-
-    if (Test-Path -LiteralPath $InstallDir) {
-        if (Test-SourceInstall -Path $InstallDir) {
-            Write-Step "Existing source install found, refreshing..."
-
-            $fetchResult = Invoke-GitCommand -WorkingDirectory $InstallDir -Arguments @("fetch", "--quiet", "--tags", "origin", "main")
-            if ($fetchResult.ExitCode -ne 0) {
-                Write-ErrorMsg "Failed to fetch latest source"
-                if ($fetchResult.Text) {
-                    Write-Host "    $($fetchResult.Text)"
-                }
-                exit 1
-            }
-
-            $pullResult = Invoke-GitCommand -WorkingDirectory $InstallDir -Arguments @("pull", "--ff-only", "origin", "main")
-            if ($pullResult.ExitCode -ne 0) {
-                Write-ErrorMsg "Failed to fast-forward source install"
-                if ($pullResult.Text) {
-                    Write-Host "    $($pullResult.Text)"
-                }
-                exit 1
-            }
-        }
-        else {
-            Write-ErrorMsg "Install directory already exists and is not a source install: $InstallDir"
-            Write-Host "    Remove it first or reinstall with the latest quick installer."
-            exit 1
-        }
-    }
-    else {
-        Write-Step "Cloning Sweepr source..."
-        $script:ClonedThisRun = $true
-
-        $cloneResult = Invoke-GitCommand -Arguments @("clone", "--quiet", "--single-branch", "--branch", "main", "https://github.com/brummilab/sweepr.git", $InstallDir)
-        if ($cloneResult.ExitCode -ne 0) {
-            Write-ErrorMsg "Failed to clone source installer"
-            if ($cloneResult.Text) {
-                Write-Host "    $($cloneResult.Text)"
-            }
-            exit 1
-        }
-
-        if (-not (Test-Path -LiteralPath (Join-Path $InstallDir "install.ps1"))) {
-            Write-ErrorMsg "Failed to clone source installer"
-            exit 1
-        }
-
-        Write-Success "Cloned source to $InstallDir"
+    $arguments = @()
+    if ($PSBoundParameters.ContainsKey('InstallDir')) {
+        # Windows drops closing blanks, so a blank name would mean the current folder.
+        if ([string]::IsNullOrWhiteSpace($InstallDir)) { throw (Format-SwReleaseUnusable -Path 'the folder of -InstallDir' -Reason 'it is blank') }
+        # Relative to where the user is, which the installer is not: it runs in the system folder.
+        $provider = $null
+        $drive = $null
+        $folder = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($InstallDir, [ref]$provider, [ref]$drive)
+        if ($provider.Name -cne 'FileSystem') { throw (Format-SwReleaseUnusable -Path $InstallDir -Reason 'it is not a folder') }
+        $folder = [System.IO.Path]::GetFullPath($folder)
+        if ($folder.Length -gt [System.IO.Path]::GetPathRoot($folder).Length) { $folder = $folder.TrimEnd([char[]]@('\', '/')) }
+        $arguments = '-InstallDir', $folder
     }
 
-    # Run installer
-    Write-Step "Running installer..."
-    Write-Host ""
-
-    $powerShellCommand = Get-PowerShellCommand
-    & $powerShellCommand -NoLogo -NoProfile -ExecutionPolicy Bypass -File (Join-Path $InstallDir "install.ps1") -InstallDir $InstallDir -AddToPath
-    if ($LASTEXITCODE -eq 3) {
-        # install.ps1 exits with 3 when the component menu was cancelled; it
-        # has installed nothing, so this is not a failure.
-        Write-Host ""
-        Write-Host "  $($Colors.Yellow)Installation cancelled.$($Colors.NC) Nothing was installed."
-        $removal = if ($script:ClonedThisRun) { Remove-FreshClone -Path $InstallDir } else { "kept" }
-        if ($removal -eq "removed") {
-            Write-Host "    The downloaded source folder was removed again."
-        }
-        elseif ($removal -eq "partial") {
-            Write-Host "    The downloaded source folder could not be removed completely: $InstallDir"
-        }
-        else {
-            Write-Host "    Source folder kept: $InstallDir"
-        }
-        exit 1
+    $list = Get-SwReleaseContent -Address 'https://api.github.com/repos/brummilab/sweepr/releases?per_page=100' -MaximumBytes 5MB
+    $release = Select-SwRelease -Json ([System.Text.Encoding]::UTF8.GetString($list))
+    if ($null -eq $release) {
+        Write-Host 'There is no Sweepr release yet. Nothing was installed. See https://github.com/brummilab/sweepr/releases'
+        return
     }
-    if ($LASTEXITCODE -ne 0) {
-        throw "Installer exited with code $LASTEXITCODE"
-    }
-
-    # install.ps1 already printed the result, location and next commands.
-
-} catch {
-    Write-ErrorMsg "Installation failed: $_"
-    exit 1
+    $files = Get-SwReleasePackage -Release $release -Created $created
+    # The installer says itself what happened, also that it was cancelled.
+    if ((Start-SwReleaseInstaller -Folder $files -Arguments $arguments) -eq 0) { $global:LASTEXITCODE = 0 }
 }
+catch {
+    $reason = $_.Exception.GetBaseException().Message -replace '\p{Cc}', ' '
+    # The messages of the release functions say themselves that nothing was changed.
+    if (-not $reason.EndsWith('Nothing was changed.', [System.StringComparison]::Ordinal)) { $reason = "Sweepr was not installed: $reason" }
+    Write-Host $reason
+}
+finally { Remove-SwReleaseWork -Created $created }
+} @args
+}
+catch {
+    # Arguments that do not fit end up here; nothing is thrown to the caller.
+    Write-Host ('Sweepr was not installed: ' + ($_.Exception.Message -replace '\p{Cc}', ' '))
+}
+
+# Only when run as this file: anything else would close the window or end a script of the user.
+if ($PSCommandPath -and [System.IO.Path]::GetFileName($PSCommandPath) -eq 'quick-install.ps1') { exit $global:LASTEXITCODE }
