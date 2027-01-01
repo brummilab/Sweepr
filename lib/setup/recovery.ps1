@@ -318,6 +318,7 @@ function Open-SwSetupLock {
 
     $ErrorActionPreference = 'Stop'
     $folder = [System.IO.Path]::Combine($Root, '.sweepr-update')
+    $file = [System.IO.Path]::Combine($folder, 'lock')
     # The error of a file that is held: the sharing violation of Windows, EWOULDBLOCK elsewhere.
     $held = 11
     if ([System.Environment]::OSVersion.Platform -eq [System.PlatformID]::Win32NT) { $held = -2147024864 }
@@ -325,7 +326,13 @@ function Open-SwSetupLock {
     while ($true) {
         try {
             $null = [System.IO.Directory]::CreateDirectory($folder)
-            return [System.IO.FileStream]::new([System.IO.Path]::Combine($folder, 'lock'), [System.IO.FileMode]::OpenOrCreate,
+            # Opening would follow a link, and DeleteOnClose would then delete what it points to. The
+            # link stays: it is not from Sweepr.
+            $other = 0
+            try { $other = [System.IO.File]::GetAttributes($file) -band ([System.IO.FileAttributes]::Directory -bor [System.IO.FileAttributes]::ReparsePoint) }
+            catch [System.IO.FileNotFoundException] { $null = $_ }
+            if ($other -ne 0) { throw [System.UnauthorizedAccessException]::new("$file is a link or a folder where Sweepr needs its lock file. Remove it yourself") }
+            return [System.IO.FileStream]::new($file, [System.IO.FileMode]::OpenOrCreate,
                 [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None, 4096, [System.IO.FileOptions]::DeleteOnClose)
         }
         catch {
@@ -814,8 +821,9 @@ function Complete-SwSetupSwap {
 function Repair-SwSetup {
     # Brings an interrupted update to an end, forward or back. Takes the lock itself, never throws and
     # writes nothing. It does not ask for the kind of session: it only takes files of the program folder to
-    # an earlier or complete state, and refusing would leave no way out.
-    param([string]$Root)
+    # an earlier or complete state, and refusing would leave no way out. Continues is for a caller that
+    # goes on after a way back, even when the router was replaced: it is told which version is active.
+    param([string]$Root, [switch]$Continues)
 
     $ErrorActionPreference = 'Stop'
     $result = [pscustomobject]@{ State = 'Idle'; Message = $null; RouterReplaced = $false; Kept = [string[]]@() }
@@ -897,7 +905,7 @@ function Repair-SwSetup {
             $result.State = 'Undone'
             $removeRoot = $journal.NewRoot
             # The running router is the one of the new version, so the command has to start again.
-            if ($undone.RouterReplaced) { $result.Message = 'An interrupted update was undone. Run the command again.' }
+            if ($undone.RouterReplaced -and -not $Continues) { $result.Message = 'An interrupted update was undone. Run the command again.' }
             elseif (-not [string]::Equals($journal.From, '-', [System.StringComparison]::Ordinal)) {
                 $result.Message = "An interrupted update was undone. Sweepr $($journal.From) is active."
             }
