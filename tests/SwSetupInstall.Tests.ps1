@@ -156,7 +156,7 @@ BeforeAll {
         $work = [System.IO.Path]::GetFullPath((New-Folder (Join-Path $TestDrive ([guid]::NewGuid().ToString('N').Substring(0, 8)))))
         $script:Case = @{
             Work = $work; Session = 'Normal'; Interactive = $false; Menu = $null; RemoveCode = 0; ResolveFails = $false
-            Refused = @(); Rest = $null; Journal = 'None'; OnRepair = $null; Keys = $null
+            Refused = @(); Rest = $null; Journal = 'None'; JournalFolder = $null; OnRepair = $null; Keys = $null
             Repair = [pscustomobject]@{ State = 'Idle'; Message = $null; RouterReplaced = $false; Kept = [string[]]@() }
             SwapResult = [pscustomobject]@{ Success = $true; Message = $null; Kept = [string[]]@(); Pending = $false }
             Swaps = [System.Collections.Generic.List[object]]::new()
@@ -231,7 +231,12 @@ BeforeAll {
             if ($null -ne $script:Case.OnRepair) { & $script:Case.OnRepair }
             $script:Case.Repair
         }
-        Mock Read-SwSetupJournal { [pscustomobject]@{ State = $script:Case.Journal; From = $null; To = $null; NewRoot = $false; Units = @() } }
+        # The journal belongs to one folder when a case names it, otherwise to whatever folder is asked about.
+        Mock Read-SwSetupJournal {
+            $state = $script:Case.Journal
+            if ($script:Case.JournalFolder -and ([string]$Root).TrimEnd('\', '/') -ne $script:Case.JournalFolder) { $state = 'None' }
+            [pscustomobject]@{ State = $state; From = $null; To = $null; NewRoot = $false; Units = @() }
+        }
         Mock Get-SwSetupRest { $script:Case.Rest }
         Mock Invoke-SwSetupSwap {
             $script:Case.Swaps.Add([pscustomobject]@{
@@ -786,12 +791,100 @@ Describe 'Setup installer: choice for a new installation' {
         $script:Case.Tools.Count | Should -Be 0
     }
 
-    It 'LC-1 installs a clone into the default folder when no -InstallDir is given' {
+    It 'LC-1 sets up a clone in place when <Label>' -ForEach @(
+        @{ Label = 'no -InstallDir is given'; Empty = $false }
+        @{ Label = '-InstallDir is empty'; Empty = $true }
+    ) {
+        $null = New-Installed -Root $script:Case.Default
         $null = New-Folder (Join-Path $script:Case.Source '.git')
+        $arguments = @{ NoPrompt = $true }
+        if ($Empty) { $arguments.InstallDir = '' }
+        $before = Get-Snapshot $script:Case.Default
+        Invoke-Setup $arguments | Should -Be 0
+        Assert-Says "is installed in $($script:Case.Source)."
+        $script:Case.Swaps.Count | Should -Be 0
+        [System.IO.File]::Exists((Join-Path $script:Case.Source 'sw.cmd')) | Should -BeTrue
+        Get-Snapshot $script:Case.Default | Should -Be $before
+    }
+
+    It 'LC-1 takes its own folder when it is an installation and makes no default folder' {
+        Add-FileList $script:Case.Source
         Invoke-Setup @{ NoPrompt = $true } | Should -Be 0
+        Assert-Says "Sweepr 0.2.0 is installed in $($script:Case.Source)."
+        $script:Case.Swaps.Count | Should -Be 0
+        [System.IO.Directory]::Exists($script:Case.Default) | Should -BeFalse
+    }
+
+    It 'LC-1 takes its own folder when an update there is unfinished, not the default folder' {
+        # Half an update can look like no installation; it is still the folder that is meant.
+        Add-File $script:Case.Source '.sweepr-update/swap.txt' 'unfinished'
+        $script:Case.Journal = 'Swap'
+        $script:Case.JournalFolder = $script:Case.Source
+        $script:Case.OnRepair = {
+            Add-FileList $script:Case.Source
+            [System.IO.File]::Delete((Get-PathBelow $script:Case.Source '.sweepr-update/swap.txt'))
+            $script:Case.Journal = 'None'
+        }
+        Invoke-Setup @{ NoPrompt = $true } | Should -Be 0
+        $script:Case.Repairs.Count | Should -Be 1
+        $script:Case.Repairs[0].TrimEnd('\', '/') | Should -Be $script:Case.Source
+        $script:Case.Swaps.Count | Should -Be 0
+        [System.IO.Directory]::Exists($script:Case.Default) | Should -BeFalse
+    }
+
+    It 'LC-1 stops at its own folder while the update there cannot be ended' {
+        Add-File $script:Case.Source '.sweepr-update/swap.txt' 'unfinished'
+        $script:Case.Journal = 'Swap'
+        $script:Case.JournalFolder = $script:Case.Source
+        $message = 'Sweepr is being changed in another window. Try again in a moment.'
+        $script:Case.Repair = [pscustomobject]@{ State = 'Busy'; Message = $message; RouterReplaced = $false; Kept = [string[]]@() }
+        Invoke-Setup @{ NoPrompt = $true } | Should -Be 1
+        Assert-Says $message
+        $script:Case.Swaps.Count | Should -Be 0
+        [System.IO.Directory]::Exists($script:Case.Default) | Should -BeFalse
+    }
+
+    It 'LC-1 recovers the default folder when only it has an unfinished update' {
+        $null = New-Installed -Root $script:Case.Default
+        $script:Case.Journal = 'Swap'
+        $script:Case.JournalFolder = $script:Case.Default
+        $script:Case.OnRepair = { $script:Case.Journal = 'None' }
+        Invoke-Setup @{ NoPrompt = $true } | Should -Be 0
+        $script:Case.Repairs.Count | Should -Be 1
+        $script:Case.Repairs[0].TrimEnd('\', '/') | Should -Be $script:Case.Default
         $script:Case.Swaps[0].Root | Should -Be $script:Case.Default
-        $script:Case.Swaps[0].Source.TrimEnd('\', '/') | Should -Be $script:Case.Source
-        $script:Case.Tools.Count | Should -Be 0
+    }
+
+    It 'LC-1 knows its own <Kind> when the script is reached by another spelling of that folder' -ForEach @(
+        @{ Kind = 'installation' }
+        @{ Kind = 'clone' }
+    ) {
+        if ($Kind -eq 'installation') { Add-FileList $script:Case.Source }
+        else { $null = New-Folder (Join-Path $script:Case.Source '.git') }
+        # A link stands for a short name or a link: the script folder is spelled differently than the target.
+        $script:Case.Other = Join-Path $script:Case.Work 'other'
+        $type = 'SymbolicLink'
+        if ([System.Environment]::OSVersion.Platform -eq [System.PlatformID]::Win32NT) { $type = 'Junction' }
+        $null = New-Item -ItemType $type -Path $script:Case.Other -Target $script:Case.Source -ErrorAction Stop
+        try {
+            $script:SWEEPR_BASE_LOADED = $false
+            $script:SWEEPR_LOG_LOADED = $false
+            $script:SWEEPR_FILEOPS_LOADED = $false
+            . (Join-Path $script:Case.Other 'install.ps1')
+            Mock Resolve-SwSafePath {
+                $full = [System.IO.Path]::GetFullPath($Path).TrimEnd('\', '/')
+                if ($full -eq $script:Case.Other) { return $script:Case.Source }
+                return $full
+            }
+            Invoke-Setup @{ InstallDir = $script:Case.Source; NoPrompt = $true } | Should -Be 0
+            Assert-Says "Sweepr 0.2.0 is installed in $($script:Case.Source)."
+            Assert-Silent 'is a Git clone'
+            $script:Case.Swaps.Count | Should -Be 0
+        }
+        finally {
+            try { [System.IO.File]::Delete($script:Case.Other) }
+            catch { [System.IO.Directory]::Delete($script:Case.Other) }
+        }
     }
 }
 
@@ -1042,13 +1135,53 @@ Describe 'Setup installer: closing messages' {
         Assert-Silent 'is not on your PATH'
     }
 
+    It 'LC-8 names kept files also after a failed swap' {
+        $null = New-Installed -Root $script:Case.Target
+        $kept = @(
+            (Get-PathBelow $script:Case.Target 'kept-20270101-120000/bin/mine.ps1')
+            (Get-PathBelow $script:Case.Target 'kept-20270101-120000/lib/core/ui.ps1')
+        )
+        $message = 'The update failed: the disk is full. Sweepr 0.1.0 is still installed.'
+        $script:Case.SwapResult = [pscustomobject]@{ Success = $false; Message = $message; Kept = [string[]]$kept; Pending = $false }
+        Invoke-Setup @{ InstallDir = $script:Case.Target; NoPrompt = $true } | Should -Be 1
+        Assert-Says $message
+        $lines = @($script:Case.Text.Split("`n") | Where-Object { $_ -match 'Kept in .*kept-20270101-120000.*: ' })
+        $lines.Count | Should -Be 2
+        @($lines | Where-Object { $_ -match 'mine\.ps1' }).Count | Should -Be 1
+        @($lines | Where-Object { $_ -match 'ui\.ps1' }).Count | Should -Be 1
+        Assert-Silent 'Updated Sweepr'
+    }
+
+    It 'S-18 ends with 1 and claims no success when <Label>' -ForEach @(
+        @{ Label = 'looking at the target fails unexpectedly'; Fails = 'kind' }
+        @{ Label = 'the swap throws'; Fails = 'swap' }
+        @{ Label = 'adding the PATH entry throws'; Fails = 'path' }
+        @{ Label = 'the removal throws'; Fails = 'removal' }
+    ) {
+        $arguments = @{ InstallDir = $script:Case.Target; NoPrompt = $true }
+        if ($Fails -eq 'kind') { Mock Get-SwSetupFolderKind { throw 'unexpected failure' } }
+        if ($Fails -eq 'swap') { Mock Invoke-SwSetupSwap { throw 'unexpected failure' } }
+        if ($Fails -eq 'path') { Mock Add-SwSetupPathEntry { throw 'unexpected failure' } }
+        if ($Fails -eq 'removal') {
+            $null = New-Installed -Root $script:Case.Target
+            $arguments = @{ InstallDir = $script:Case.Target; Uninstall = $true }
+            Mock Invoke-SwSetupRemoveMain { throw 'unexpected failure' }
+        }
+        $code = Invoke-Setup $arguments
+        $code | Should -Be 1
+        Assert-Silent 'Open a new terminal window'
+        Assert-Silent 'Sweepr was removed'
+        if ($Fails -ne 'path') { Assert-Silent 'is installed in' }
+    }
+
     It 'LC-8 says how to start Sweepr and how to add it while there is no PATH entry' {
         $null = New-Installed -Root $script:Case.Target
         Invoke-Setup @{ InstallDir = $script:Case.Target; NoPrompt = $true } | Should -Be 0
         Assert-Says 'Updated Sweepr from 0.1.0 to 0.2.0.'
         Assert-Says 'The command sw is not on your PATH. Start Sweepr with: '
         $plain = $script:Case.Text.Replace('\', '/')
-        $plain.Contains('To add it: ' + (Resolve-Typed $script:Case.Target).Replace('\', '/') + '/install.ps1 -Components path') | Should -BeTrue -Because $script:Case.Text
+        $installer = (Resolve-Typed $script:Case.Target).Replace('\', '/') + '/install.ps1'
+        $plain.Contains('To add it: powershell -ExecutionPolicy Bypass -File "' + $installer + '" -Components path') | Should -BeTrue -Because $script:Case.Text
         Assert-Silent 'Open a new terminal window'
     }
 
@@ -1267,6 +1400,7 @@ Describe 'Setup installer: -Uninstall' {
         # The file list is set aside, so the folder looks damaged until the update is undone.
         Add-File $script:Case.Source '.sweepr-update/swap.txt' 'unfinished'
         $script:Case.Journal = 'Swap'
+        $script:Case.JournalFolder = $script:Case.Source
         $script:Case.Restored = $Restored
         $script:Case.OnRepair = {
             if ($script:Case.Restored) { Add-FileList $script:Case.Source }
@@ -1312,6 +1446,7 @@ Describe 'Setup installer: -Uninstall' {
 
     It 'LD-1 says why a half swapped folder cannot be recovered, not that it is no installation' {
         $script:Case.Journal = 'Swap'
+        $script:Case.JournalFolder = $script:Case.Source
         $message = 'Sweepr is being changed in another window. Try again in a moment.'
         $script:Case.Repair = [pscustomobject]@{ State = 'Busy'; Message = $message; RouterReplaced = $false; Kept = [string[]]@() }
         Invoke-Setup @{ Uninstall = $true } | Should -Be 1
@@ -1323,6 +1458,7 @@ Describe 'Setup installer: -Uninstall' {
     It 'S-17 does not recover the folder of the script for a preview' {
         Add-File $script:Case.Source '.sweepr-update/swap.txt' 'unfinished'
         $script:Case.Journal = 'Swap'
+        $script:Case.JournalFolder = $script:Case.Source
         $env:SWEEPR_DRY_RUN = '1'
         $before = Get-Snapshot $script:Case.Source
         $code = Invoke-Setup @{ Uninstall = $true }

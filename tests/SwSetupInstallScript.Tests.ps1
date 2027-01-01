@@ -378,6 +378,59 @@ Describe 'Setup installer script: a program folder without lib' {
         [System.IO.Directory]::Exists($script:Case.Target) | Should -BeFalse
     }
 
+    It 'LC-1 says that lib is missing for <Command> when <Label>' -ForEach @(
+        @{ Command = 'remove'; Label = 'no update is unfinished'; Folder = 'lib'; Journal = $false }
+        @{ Command = 'remove'; Label = 'only lib\setup is gone'; Folder = 'lib/setup'; Journal = $false }
+        @{ Command = 'remove'; Label = 'an update is unfinished'; Folder = 'lib'; Journal = $true }
+        @{ Command = 'update'; Label = 'no update is unfinished'; Folder = 'lib'; Journal = $false }
+        @{ Command = 'update'; Label = 'only lib\setup is gone'; Folder = 'lib/setup'; Journal = $false }
+        @{ Command = 'update'; Label = 'an update is unfinished'; Folder = 'lib'; Journal = $true }
+    ) {
+        # Without lib\setup neither command has anything left that could remove or download.
+        [System.IO.Directory]::Delete((Get-PathBelow $script:Broken $Folder), $true)
+        $name = 'bin/' + $Command + '.ps1'
+        [System.IO.File]::Copy((Get-PathBelow $script:RepoRoot $name), (Get-PathBelow $script:Broken $name), $true)
+        if ($Journal) { Add-File $script:Broken '.sweepr-update/swap.txt' 'unfinished' }
+        $before = Get-Snapshot $script:Broken
+        $result = Start-Shell ('-File "' + (Get-PathBelow $script:Broken $name) + '"')
+        $result.Code | Should -Be 1 -Because $result.Text
+        if ($Journal) {
+            $result.Text.Contains('An interrupted update must be finished first. Run sw once, then try again. Nothing was changed.') | Should -BeTrue -Because $result.Text
+        }
+        else { $result.Text | Should -Match 'Cannot use .+: the folder lib is missing\. Nothing was changed\.' }
+        $result.Text | Should -Not -Match 'CategoryInfo|FullyQualifiedErrorId|is not recognized'
+        $result.Errors.Trim() | Should -BeExactly ''
+        Get-Snapshot $script:Broken | Should -Be $before
+    }
+
+    It '[W] LC-1 sets up its clone in place when the script is reached by <Way>' -Skip:([System.Environment]::OSVersion.Platform -ne [System.PlatformID]::Win32NT) -ForEach @(
+        @{ Way = 'a short name' }
+        @{ Way = 'a junction' }
+    ) {
+        $clone = New-Program -Name 'a clone with a long name'
+        $null = New-Folder (Join-Path $clone '.git')
+        $other = Join-Path $script:Case.Work 'junction'
+        if ($Way -eq 'a short name') {
+            $files = New-Object -ComObject Scripting.FileSystemObject
+            $other = $files.GetFolder($clone).ShortPath
+            if ($other -eq $clone) {
+                Set-ItResult -Skipped -Because 'this drive makes no short names'
+                return
+            }
+        }
+        else { $null = New-Item -ItemType Junction -Path $other -Target $clone -ErrorAction Stop }
+        try {
+            Assert-StandIns $clone
+            $result = Start-Shell ('-File "' + (Join-Path $other 'install.ps1') + '" -InstallDir "' + $clone + '" -NoPrompt')
+            $result.Code | Should -Be 0 -Because $result.Text
+            $result.Text.Contains('is a Git clone') | Should -BeFalse -Because $result.Text
+            Read-Log 'swap.log' | Should -BeExactly ''
+        }
+        finally {
+            if ($Way -eq 'a junction') { [System.IO.Directory]::Delete($other) }
+        }
+    }
+
     It 'LC-1 says that lib is missing when no update is unfinished' {
         [System.IO.Directory]::Delete((Join-Path $script:Broken 'lib'), $true)
         $result = Start-Shell ('-File "' + (Join-Path $script:Broken 'install.ps1') + '" -InstallDir "' + $script:Case.Target + '" -NoPrompt')
