@@ -281,11 +281,17 @@ Describe 'Invoke-SwReleaseRequest' {
             Get-Failure { Invoke-SwReleaseRequest -Address "$($script:Base)/x" -MaximumBytes 100 } | Should -Not -BeNullOrEmpty
         }
 
-        It 'LE-5 throws for an announced length far over the limit' {
+        # The server sends three bytes and waits: only the announced length can end this early.
+        It 'LE-5 refuses an announced length over the limit before it reads the body (<Label>)' -ForEach @(
+            @{ Label = 'to memory'; ToFile = $false }
+            @{ Label = 'to a file'; ToFile = $true }
+        ) {
             Set-Route '/x' -Body (Get-Bytes 'abc') -Length 10000000000 -Then 'Hold'
+            $arguments = @{ Address = "$($script:Base)/x"; MaximumBytes = 1000 }
+            if ($ToFile) { $arguments.OutFile = [System.IO.Path]::Combine($TestDrive, 'announced-' + [guid]::NewGuid().ToString('N')) }
             $clock = [System.Diagnostics.Stopwatch]::StartNew()
-            Get-Failure { Invoke-SwReleaseRequest -Address "$($script:Base)/x" -MaximumBytes 1000 } | Should -Not -BeNullOrEmpty
-            $clock.Elapsed.TotalSeconds | Should -BeLessThan 45
+            Get-Failure { Invoke-SwReleaseRequest @arguments } | Should -Not -BeNullOrEmpty
+            $clock.Elapsed.TotalSeconds | Should -BeLessThan 10
         }
     }
 
@@ -334,6 +340,47 @@ Describe 'Invoke-SwReleaseRequest' {
             $clock.Stop()
             $failure | Should -Not -BeNullOrEmpty
             $clock.Elapsed.TotalSeconds | Should -BeLessThan 45
+        }
+    }
+
+    # The real request behind Get-SwReleaseContent; only the check of the address lets the local server pass.
+    Context 'a download that cannot be written' {
+        BeforeEach {
+            Mock Test-SwReleaseAddress { $true }
+            Set-Route '/x' -Body (New-Object byte[] 200000)
+        }
+
+        It 'LE-9 names the file and not GitHub when <Label>' -ForEach @(
+            @{ Label = 'a folder is in its place'; Case = 'folder' }
+            @{ Label = 'its folder is not there'; Case = 'nofolder' }
+            @{ Label = 'another program holds it'; Case = 'held' }
+        ) {
+            $out = [System.IO.Path]::Combine($TestDrive, 'w-' + [guid]::NewGuid().ToString('N'))
+            $held = $null
+            if ($Case -eq 'folder') { $null = [System.IO.Directory]::CreateDirectory($out) }
+            if ($Case -eq 'nofolder') { $out = [System.IO.Path]::Combine($out, 'package.zip') }
+            if ($Case -eq 'held') { $held = [System.IO.File]::Open($out, [System.IO.FileMode]::CreateNew, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None) }
+            try { $failure = Get-Failure { Get-SwReleaseContent -Address "$($script:Base)/x" -MaximumBytes 1000000 -OutFile $out } }
+            finally { if ($held) { $held.Dispose() } }
+            $failure.Exception.Message | Should -Match ('^Cannot use ' + [regex]::Escape($out) + ': .+\. Nothing was changed\.$')
+        }
+
+        # /dev/full opens and refuses every write, like a full disk. The link keeps the device out of reach.
+        It 'LE-9 names the file and not GitHub when the disk is full' -Skip:($script:HostIsWindows) {
+            $out = [System.IO.Path]::Combine($TestDrive, 'full-' + [guid]::NewGuid().ToString('N'))
+            $null = New-Item -ItemType SymbolicLink -Path $out -Target '/dev/full' -ErrorAction Stop
+            try {
+                $failure = Get-Failure { Get-SwReleaseContent -Address "$($script:Base)/x" -MaximumBytes 1000000 -OutFile $out }
+            }
+            finally { [System.IO.File]::Delete($out) }
+            $failure.Exception.Message | Should -Match ('^Cannot use ' + [regex]::Escape($out) + ': .+\. Nothing was changed\.$')
+        }
+
+        It 'LE-5 still says that GitHub cannot be reached when the download ends early' {
+            Set-Route '/short' -Body (Get-Bytes 'abc') -Length 100
+            $out = [System.IO.Path]::Combine($TestDrive, 'w-' + [guid]::NewGuid().ToString('N'))
+            $failure = Get-Failure { Get-SwReleaseContent -Address "$($script:Base)/short" -MaximumBytes 1000 -OutFile $out }
+            $failure.Exception.Message | Should -Match '^Cannot reach GitHub: .+\. Nothing was changed\.$'
         }
     }
 

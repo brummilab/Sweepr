@@ -62,6 +62,112 @@ BeforeAll {
         }
     }
     function script:Get-Key([string]$Address) { ([uri]$Address).AbsoluteUri }
+    # Gives one entry a negative unpacked size, in a ZIP64 field of the central directory.
+    function script:Set-NegativeSize([byte[]]$Bytes, [string]$Name, [long]$Size) {
+        $end = $Bytes.Length - 22
+        $position = [System.BitConverter]::ToUInt32($Bytes, $end + 16)
+        while ($Bytes[$position] -eq 0x50 -and $Bytes[$position + 2] -eq 1 -and $Bytes[$position + 3] -eq 2) {
+            $nameLength = [System.BitConverter]::ToUInt16($Bytes, $position + 28)
+            $extraLength = [System.BitConverter]::ToUInt16($Bytes, $position + 30)
+            $commentLength = [System.BitConverter]::ToUInt16($Bytes, $position + 32)
+            if ([System.Text.Encoding]::UTF8.GetString($Bytes, $position + 46, $nameLength) -ceq $Name) {
+                $field = [byte[]](@(1, 0, 8, 0) + [System.BitConverter]::GetBytes($Size))
+                $at = $position + 46 + $nameLength
+                $result = [byte[]](@($Bytes[0..($at - 1)]) + @($field) + @($Bytes[($at + $extraLength)..($Bytes.Length - 1)]))
+                [System.Array]::Copy([byte[]](255, 255, 255, 255), 0, $result, $position + 24, 4)
+                [System.Array]::Copy([System.BitConverter]::GetBytes([uint16]$field.Length), 0, $result, $position + 30, 2)
+                $newEnd = $result.Length - 22
+                $directory = [System.BitConverter]::ToUInt32($result, $newEnd + 12) + $field.Length - $extraLength
+                [System.Array]::Copy([System.BitConverter]::GetBytes([uint32]$directory), 0, $result, $newEnd + 12, 4)
+                return , $result
+            }
+            $position += 46 + $nameLength + $extraLength + $commentLength
+        }
+        throw "no entry $Name"
+    }
+    # Calls the module in a process of its own, from a script without any try: only there a caller that
+    # goes on after errors shows where a check does not stop.
+    function script:Invoke-SwCarelessCaller([string]$Case, [string]$Preamble) {
+        $folder = New-Dir ([System.IO.Path]::Combine($TestDrive, 'c-' + [guid]::NewGuid().ToString('N')))
+        $null = New-Dir (P $folder 'Local/Temp')
+        [System.IO.File]::WriteAllBytes((P $folder 'good.zip'), (New-ZipBytes (Get-GoodEntries)))
+        $bad = Get-GoodEntries
+        $bad['../x'] = 'x'
+        [System.IO.File]::WriteAllBytes((P $folder 'bad.zip'), (New-ZipBytes $bad))
+        $child = @'
+param($ReleaseFile, $Root, $Case)
+__PREAMBLE__
+. $ReleaseFile
+# A function that is not there would look the same as one that stops.
+foreach ($name in 'Get-SwReleasePackage', 'Get-SwReleaseContent', 'Start-SwReleaseInstaller', 'Remove-SwReleaseWork') {
+    if (-not (Get-Command $name -CommandType Function -ErrorAction Ignore)) { "missing:$name"; return }
+}
+# Names that no function uses: the stubs see the variables of their callers.
+$servedRoot = $Root
+$servedCase = $Case
+$script:asked = 0
+$script:started = 0
+function Get-SwReleaseLocalFolder { if ($servedCase -ne 'local') { [System.IO.Path]::Combine($servedRoot, 'Local') } }
+function Start-SwReleaseProcess { param($FilePath, $CommandLine) $script:started++; 0 }
+function Invoke-SwReleaseRequest {
+    param($Address, $MaximumBytes, $OutFile)
+    $script:asked++
+    if ($servedCase -eq 'hop') {
+        if ($script:asked -gt 1) { throw 'The connection was closed' }
+        return New-Object PSObject -Property @{ Status = 302; Location = 'https://release-assets.githubusercontent.com/a'; RateRemaining = $null; Bytes = $null }
+    }
+    if ($servedCase -eq 'network') { throw 'The connection was closed' }
+    $status = 200
+    if ($servedCase -eq 'status') { $status = 404 }
+    $archive = 'good.zip'
+    if ($servedCase -eq 'refused') { $archive = 'bad.zip' }
+    $bytes = [System.IO.File]::ReadAllBytes([System.IO.Path]::Combine($servedRoot, $archive))
+    if ($servedCase -eq 'notzip') { $bytes = [System.Text.Encoding]::ASCII.GetBytes('<html>') }
+    if ("$Address" -like '*SHA256SUMS.txt') {
+        $sha = [System.Security.Cryptography.SHA256]::Create()
+        $hash = ([System.BitConverter]::ToString($sha.ComputeHash($bytes)) -replace '-', '').ToLowerInvariant()
+        if ($servedCase -eq 'checksum') { $hash = '0' * 64 }
+        if ($servedCase -eq 'noline') { $hash = 'x' }
+        $bytes = [System.Text.Encoding]::ASCII.GetBytes("$hash  sweepr-1.2.3-x64.zip`n")
+    }
+    if ($OutFile) { [System.IO.File]::WriteAllBytes($OutFile, $bytes); $bytes = $null }
+    New-Object PSObject -Property @{ Status = $status; Location = $null; RateRemaining = $null; Bytes = $bytes }
+}
+$created = New-Object System.Collections.Generic.List[string]
+if ($Case -eq 'address') {
+    $content = Get-SwReleaseContent -Address 'https://evil.test/x' -MaximumBytes 100
+    'returned:' + $content
+    'asked:' + $script:asked
+}
+elseif ($Case -eq 'hop') {
+    $content = Get-SwReleaseContent -Address 'https://github.com/brummilab/sweepr/releases/download/V1.2.3-windows/SHA256SUMS.txt' -MaximumBytes 100
+    'returned:' + $content
+    'asked:' + $script:asked
+}
+elseif ($Case -eq 'quote' -or $Case -eq 'relative') {
+    $folder = [System.IO.Path]::Combine($servedRoot, 'files')
+    $arguments = @('-InstallDir', 'x" -Uninstall "')
+    if ($Case -eq 'relative') { $folder = 'files'; $arguments = @() }
+    $code = Start-SwReleaseInstaller -Folder $folder -Arguments $arguments
+    'returned:' + $code
+    'started:' + $script:started
+}
+else {
+    $assets = [string[]]@('SHA256SUMS.txt', 'sweepr-1.2.3-x64.zip')
+    if ($Case -eq 'asset') { $assets = [string[]]@('SHA256SUMS.txt') }
+    $release = New-Object PSObject -Property @{ Version = '1.2.3'; Tag = 'V1.2.3-windows'; Assets = $assets }
+    $files = Get-SwReleasePackage -Release $release -Created $created
+    if ($files) { 'returned:files' } else { 'returned:' }
+    'unpacked:' + @([System.IO.Directory]::GetFiles([System.IO.Path]::Combine($servedRoot, 'Local'), 'install.ps1', [System.IO.SearchOption]::AllDirectories)).Count
+    Remove-SwReleaseWork -Created $created
+    'left:' + @([System.IO.Directory]::GetFileSystemEntries([System.IO.Path]::Combine($servedRoot, 'Local', 'Temp'))).Count
+}
+'@
+        $script = P $folder 'caller.ps1'
+        [System.IO.File]::WriteAllText($script, $child.Replace('__PREAMBLE__', $Preamble))
+        $exe = [System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
+        @(& $exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $script $script:ReleaseFile $folder $Case) -join ' '
+    }
     function script:Set-Answer([string]$Address, [int]$Status = 200, [byte[]]$Bytes = (New-Object byte[] 0), [string]$Location) {
         $script:Net[(Get-Key $Address)] = @{ Status = $Status; Bytes = $Bytes; Location = $Location }
     }
@@ -199,6 +305,73 @@ Describe 'Get-SwReleasePackage' {
             [System.IO.Directory]::Exists($script:Temp) | Should -BeTrue
         }
 
+        It 'LE-10 enters a path only after it has made it' {
+            Publish (New-ZipBytes (Get-GoodEntries))
+            $script:Created = New-Object System.Collections.ObjectModel.ObservableCollection[string]
+            $script:Early = New-Object System.Collections.Generic.List[string]
+            $script:Created.add_CollectionChanged({
+                    param($source, $change)
+                    foreach ($path in $change.NewItems) {
+                        if (-not ([System.IO.File]::Exists($path) -or [System.IO.Directory]::Exists($path))) { $script:Early.Add($path) }
+                    }
+                })
+            (Get-Package).Error | Should -BeExactly ''
+            @($script:Created | Where-Object { $_ -like '*package.zip' }).Count | Should -Be 1
+            $script:Early -join ' ' | Should -BeExactly ''
+        }
+
+        It 'LE-10 S-1 leaves a <Label> named package.zip that it did not make' -ForEach @(
+            @{ Label = 'file'; Kind = 'file' }
+            @{ Label = 'folder'; Kind = 'folder' }
+        ) {
+            Publish (New-ZipBytes (Get-GoodEntries))
+            # The list tells when the work folder is there; somebody else is quicker with package.zip.
+            $script:Created = New-Object System.Collections.ObjectModel.ObservableCollection[string]
+            $script:Foreign = $null
+            $script:ForeignKind = $Kind
+            $script:Created.add_CollectionChanged({
+                    param($source, $change)
+                    foreach ($path in $change.NewItems) {
+                        if ($script:Foreign -or [System.IO.Path]::GetFileName($path) -notmatch '^sweepr-[0-9a-fA-F]{32}$') { continue }
+                        $script:Foreign = [System.IO.Path]::Combine($path, 'package.zip')
+                        if ($script:ForeignKind -eq 'file') { [System.IO.File]::WriteAllText($script:Foreign, 'foreign') }
+                        else { $null = [System.IO.Directory]::CreateDirectory($script:Foreign) }
+                    }
+                })
+            $result = Get-Package
+            $script:Foreign | Should -Not -BeNullOrEmpty
+            $result.Error | Should -Match ('^Cannot use ' + [regex]::Escape($script:Foreign) + ': .+\. Nothing was changed\.$')
+            $script:Asked | Should -Not -Contain (Get-Key $script:ZipAddress)
+            Remove-SwReleaseWork -Created $script:Created
+            if ($Kind -eq 'file') { [System.IO.File]::ReadAllText($script:Foreign) | Should -BeExactly 'foreign' }
+            else { [System.IO.Directory]::Exists($script:Foreign) | Should -BeTrue }
+        }
+
+        It 'LE-9 names package.zip when it cannot be opened after the download (<Label>)' -ForEach @(
+            @{ Label = 'held by another program'; Then = 'hold' }
+            @{ Label = 'removed by another program'; Then = 'delete' }
+        ) {
+            Publish (New-ZipBytes (Get-GoodEntries))
+            $script:Then = $Then
+            $script:Held = $null
+            $script:Package = $null
+            Mock Get-SwReleaseContent {
+                if (-not $OutFile) {
+                    return , [byte[]]$script:Net[(Get-Key ([string]$Address))].Bytes
+                }
+                $script:Package = [string]$OutFile
+                [System.IO.File]::WriteAllBytes($script:Package, $script:Net[(Get-Key ([string]$Address))].Bytes)
+                if ($script:Then -eq 'delete') { [System.IO.File]::Delete($script:Package) }
+                else { $script:Held = [System.IO.File]::Open($script:Package, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None) }
+            }
+            try { $result = Get-Package }
+            finally { if ($script:Held) { $script:Held.Dispose() } }
+            $result.Error | Should -Match ('^Cannot use ' + [regex]::Escape($script:Package) + ': .+\. Nothing was changed\.$')
+            Should -Invoke Start-SwReleaseProcess -Times 0 -Exactly
+            Remove-SwReleaseWork -Created $script:Created
+            @(Get-Entries $script:Temp).Count | Should -Be 0
+        }
+
         It 'LE-6 unpacks from the file that it checked, also when the path is given other content' {
             Publish (New-ZipBytes (Get-GoodEntries))
             $script:OtherZip = New-ZipBytes (Get-GoodEntries 'swapped')
@@ -326,6 +499,20 @@ Describe 'Get-SwReleasePackage' {
             Should -Invoke Start-SwReleaseProcess -Times 0 -Exactly
             Remove-SwReleaseWork -Created $script:Created
             @(Get-Entries $script:Temp).Count | Should -Be 0
+        }
+
+        It 'LE-7 S-11 writes no entry of an archive with the size <Size>' -ForEach @(
+            @{ Size = [long]-1 }, @{ Size = [long]-16 }
+        ) {
+            $entries = Get-GoodEntries
+            $entries['lib/neg'] = 'abc'
+            Publish (Set-NegativeSize (New-ZipBytes $entries) 'lib/neg' $Size)
+            Mock Expand-SwReleaseArchive { }
+            $result = Get-Package
+            $result.Error | Should -Match '^The release archive was refused: .+\. Nothing was changed\.$'
+            Should -Invoke Expand-SwReleaseArchive -Times 0 -Exactly
+            @(Get-Entries $script:Temp | Where-Object { [System.IO.File]::Exists($_) -and $_ -notlike '*package.zip' }).Count | Should -Be 0
+            Should -Invoke Start-SwReleaseProcess -Times 0 -Exactly
         }
 
         It 'LE-7 S-12 refuses a release archive with another version' {
@@ -457,6 +644,47 @@ finally { Remove-SwReleaseWork -Created $created }
             $output -join "`n" | Should -BeExactly 'content:install good'
             @(Get-Entries $script:Temp).Count | Should -Be 0
         }
+    }
+}
+
+Describe 'a caller that goes on after errors or uses strict mode' {
+    It 'S-12 fetches a release that is in order, with <Preamble>' -ForEach @(
+        @{ Preamble = '$ErrorActionPreference = ''SilentlyContinue''' }
+        @{ Preamble = 'Set-StrictMode -Version Latest; $ErrorActionPreference = ''Stop''' }
+    ) {
+        Invoke-SwCarelessCaller 'good' $Preamble | Should -BeExactly 'returned:files unpacked:1 left:0'
+    }
+
+    It 'S-12 returns no folder when <Label>' -ForEach @(
+        @{ Label = 'a file is not among the files of the release'; Case = 'asset' }
+        @{ Label = 'the checksum file has no line for the archive'; Case = 'noline' }
+        @{ Label = 'the download does not match the checksum'; Case = 'checksum' }
+        @{ Label = 'the archive is refused'; Case = 'refused' }
+        @{ Label = 'the download is not a ZIP archive'; Case = 'notzip' }
+        @{ Label = 'GitHub cannot be reached'; Case = 'network' }
+        @{ Label = 'GitHub answers with an error'; Case = 'status' }
+        @{ Label = 'the local folder is not known'; Case = 'local' }
+    ) {
+        Invoke-SwCarelessCaller $Case '$ErrorActionPreference = ''SilentlyContinue''' |
+            Should -BeExactly 'returned: unpacked:0 left:0'
+    }
+
+    It 'S-8 asks no address that is not allowed' {
+        Invoke-SwCarelessCaller 'address' '$ErrorActionPreference = ''SilentlyContinue''' |
+            Should -BeExactly 'returned: asked:0'
+    }
+
+    It 'S-12 asks nothing more after a request that failed behind a redirect' {
+        Invoke-SwCarelessCaller 'hop' '$ErrorActionPreference = ''SilentlyContinue''' |
+            Should -BeExactly 'returned: asked:2'
+    }
+
+    It 'S-12 starts no installer for <Label>' -ForEach @(
+        @{ Label = 'an argument with a quote'; Case = 'quote' }
+        @{ Label = 'a folder without an absolute path'; Case = 'relative' }
+    ) {
+        Invoke-SwCarelessCaller $Case '$ErrorActionPreference = ''SilentlyContinue''' |
+            Should -BeExactly 'returned: started:0'
     }
 }
 
