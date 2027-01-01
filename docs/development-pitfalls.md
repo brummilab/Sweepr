@@ -12,7 +12,7 @@ Git for Windows rejects `GIT_CONFIG_GLOBAL=NUL` in the tested configuration; the
 
 Do not turn paths or arguments into interpolated PowerShell source. The generated launcher uses `DisableDelayedExpansion` and native `-File` argument forwarding. Its `(goto)` transfer also supports removing the running batch file; changing that sequence can lose scoped environment variables, report a missing batch file or overwrite the child's exit status.
 
-Root and command-local flags have different PowerShell binding paths: a long root help flag may arrive in remaining arguments, while a short help flag may bind to the root switch even for a child command. Exercise both routing and the real generated launcher. [InstallLifecycle.Tests.ps1](../tests/InstallLifecycle.Tests.ps1) covers special characters, command-local flags and exit status after self-removal.
+Root and command-local flags have different PowerShell binding paths: a long root help flag may arrive in remaining arguments, while a short help flag may bind to the root switch even for a child command. Exercise both routing and the real generated launcher. [SwSetupLaunchers.Tests.ps1](../tests/SwSetupLaunchers.Tests.ps1) covers the content of the launchers, special characters, command-local flags and exit status after self-removal.
 
 When checking decoded JSON argument arrays in PowerShell 5.1, assign the decoded value before asserting its elements. Wrapping the conversion pipeline in an array can count one emitted array object rather than its individual arguments, falsely suggesting argument loss.
 
@@ -20,7 +20,7 @@ PowerShell pipelines unwrap a single result to a scalar. Keep a collection-shape
 
 ## Test isolation and false success
 
-A global `git` function left by one Pester file can intercept later tests that need the real executable. A passing isolated file does not prove suite isolation. Pester callbacks can also inherit the caller's local variables: a fixture named `$Health` resolved to `Main`'s health hashtable instead of its expected status string. Use a uniquely named, explicitly scoped fixture and inspect the runtime value before changing production logic. Keep mocks file-scoped, restore modified process environment in `finally` or teardown, and run the full suite after changes to shared mocks. [GitProxy.Tests.ps1](../tests/GitProxy.Tests.ps1) uses a local stub with Pester-managed mocks.
+A global `git` function left by one Pester file can intercept later tests that need the real executable. A passing isolated file does not prove suite isolation. Pester callbacks can also inherit the caller's local variables: a fixture named `$Health` resolved to `Main`'s health hashtable instead of its expected status string. Use a uniquely named, explicitly scoped fixture and inspect the runtime value before changing production logic. Keep mocks file-scoped, restore modified process environment in `finally` or teardown, and run the full suite after changes to shared mocks.
 
 For process-tree timeout fixtures, have the parent record the spawned child PID immediately. Waiting for a cold child PowerShell to write its own PID can fail on CI even when cancellation works. Keep a positive child-existence assertion, verify termination, and bound fixture cleanup by both PID and start time; do not change production timeouts to accommodate the harness.
 
@@ -30,9 +30,9 @@ Use the runner's result and exit status, not a count of matching output lines. [
 
 For Windows VM tests launched as SYSTEM, create a private fixture profile before starting jobs, and set process-local `USERPROFILE`, `APPDATA` and `LOCALAPPDATA`. Set `SystemTemp`, `TEMP` and `TMP` together to an unprotected fixture directory outside Windows and other protected roots. Setting only `TEMP` and `TMP` can leave Pester or .NET using the system temp directory. Do not change the host's permanent environment or weaken production protection for test fixtures. If Pester is installed outside standard module locations, prepend that directory to process-local `PSModulePath` so child PowerShell processes can find it too.
 
-A long `prlctl exec` encoded command can report a guest-session error while a short command still succeeds. Confirm guest availability with a short read-only command, then stage the fixture script in the shared folder and invoke it with a short encoded wrapper. Keep the runner and its baseline files outside the source directory, or install-inventory tests will correctly reject them.
+A long `prlctl exec` encoded command can report a guest-session error while a short command still succeeds. Confirm guest availability with a short read-only command, then stage the fixture script in the shared folder and invoke it with a short encoded wrapper. Keep the runner and its baseline files outside the source directory, so that they are neither discovered as tests nor shipped.
 
-When copying a source archive from macOS, exclude AppleDouble `._*` files and extended attributes at export. Those metadata files can be discovered as tests or install entries on Windows. Inspect the extracted inventory before interpreting a new parse or discovery failure as a product bug. Keep machine-specific runners and temporary paths outside tracked documentation.
+When copying a source archive from macOS, exclude AppleDouble `._*` files and extended attributes at export. Those metadata files can be discovered as tests or shipped files on Windows. Inspect the extracted inventory before interpreting a new parse or discovery failure as a product bug. Keep machine-specific runners and temporary paths outside tracked documentation.
 
 On physical Windows, keep the isolated temporary root short: fixture GUIDs plus realistic application paths can exceed Windows PowerShell 5.1 path limits before the test reaches production code. File symbolic-link fixtures separately require the creation privilege; do not count a fixture setup refusal as a passed protection test. Record it separately from the privileged VM/CI run. Keep Go deletion fixtures out of the protected Public tree as well: an intended positive fixture there is correctly refused before its target assertion. Never weaken production policy to make that fixture pass.
 
@@ -46,11 +46,19 @@ Cross-compilation proves the Go source builds for Windows; it does not exercise 
 
 A passing CI run and pushed source do not establish delivery in a published release. Keep source, native validation and release evidence separate in the development record, and verify the actual release channel before telling users an update contains a fix.
 
-## Installer inventory and shared directories
+## Replacing a running installation
 
-A documentation-only change can still change uninstall behavior: the October 13 development notes were initially missing from the install inventory, and both PowerShell CI jobs failed. Every shipped nested file belongs in `Get-SweeprInstallNestedFiles`; its inventory test is a required check even for docs. A familiar directory name such as `bin` or `scripts` does not establish ownership of all its contents. Merge installation files and remove exact known files, preserving unknown entries and nonempty Git metadata. Test a shared directory, a pre-created empty directory and a linked ancestor independently.
+Windows refuses to rename a folder while a file in it or in a subfolder is open, and a file while it is open itself. A terminal whose current folder is the program folder is enough to block the folder. Exchange its parts instead of the folder, and expect each rename to fail: a virus scanner can hold a file for a moment. Replacing a file also fails when the target is read-only or is a running program.
 
-Release-source equivalence needs the release tag locally. A shallow branch clone may omit it even when the native source is unchanged; missing evidence must not silently select an older binary. Fetch tags through the existing install/update path and test unrelated source changes separately from native source changes.
+`File.Replace` is not a safe single step. When it fails with error 1176 and no backup name was given, the replaced file no longer exists under its name. Rename over the target, or pass a backup name and restore from it.
+
+On Ctrl+C PowerShell runs `finally` but not `catch`. A way back that stands only in `catch` is skipped, so put it in `finally` and decide there by a flag whether the work was finished. This was observed with `Stop()` on PowerShell 7.4 on Linux; Windows PowerShell 5.1 and a real console are not verified yet.
+
+A familiar directory name such as `bin` or `lib` does not establish ownership of its contents. Delete only files that the file list names with the same hash, and test a changed file, a foreign file in a shared folder and a linked ancestor independently.
+
+## Release source and native tools
+
+A clone uses the release files of `analyze` and `status` only when the native source matches the release tag. A shallow clone may lack the tag even when the source is unchanged; missing evidence must not silently select an older binary. Test unrelated source changes separately from native source changes.
 
 ## Parent selections and accounting
 

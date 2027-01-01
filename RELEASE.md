@@ -15,10 +15,10 @@ A release goes through two steps: CI builds the assets into a draft release, and
 
 | File | Purpose |
 |---|---|
-| `sweepr-<version>-x64.zip` | The install archive; `sw.exe` at its root is the command that goes on PATH |
+| `sweepr-<version>-x64.zip` | The install archive, used by `quick-install.ps1`, `sw update` and by hand with its `install.ps1`. `sw.exe` at its root is the command for package managers; the installer leaves it out and writes `sw.cmd` and `sweepr.cmd` |
 | `sweepr-<version>-x64-portable.zip` | The same tree plus the `sweepr.portable` marker: unzip and run `sw.exe`, all data in its `data` folder |
-| `analyze-windows-x64.exe`, `status-windows-x64.exe` | TUIs that source installs download on first use |
-| `SHA256SUMS.txt` | Checksums of the four files above; the TUI download refuses a file that does not match |
+| `analyze-windows-x64.exe`, `status-windows-x64.exe` | TUIs, downloaded when a program folder has none |
+| `SHA256SUMS.txt` | Checksums of the four files above; installation, update and the TUI download refuse a file that does not match |
 
 ## 1. Prepare
 
@@ -40,4 +40,4 @@ git push origin V0.2.0-windows
 gh release edit V0.2.0-windows --repo brummilab/sweepr --title "V0.2.0-windows" --draft=false
 ```
 
-Then check that a downloaded asset matches `SHA256SUMS.txt`. Releases are not code-signed; the checksums protect the TUI downloads.
+Then check that a downloaded asset matches `SHA256SUMS.txt`. Releases are not code-signed; the checksums show that a download is intact, they are not a signature.
