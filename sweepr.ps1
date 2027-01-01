@@ -5,6 +5,9 @@
 # it does not understand before anything starts, prepares the data folder, the run for the operations log
 # and the debug session, starts the script and hands its exit code on.
 #
+# Before it loads a module it holds lib\core\base.ps1 open, so that an update cannot exchange lib under a
+# running command, and it brings an interrupted update to an end.
+#
 # The file has no param block and no [CmdletBinding()] on purpose. Windows PowerShell binds words such as
 # -s, -w, -p, -v, -Debug and --verbose to parameters of its own as soon as a script declares any, and
 # the installed launchers start the router with -File. Every word arrives in $args as data and is
@@ -88,13 +91,64 @@ function Get-SwModulePath {
     return $path
 }
 
+function Open-SwProgramHold {
+    # lib\core\base.ps1 open for reading while a command runs: Windows does not rename a folder with an open
+    # file, so an update cannot exchange lib under the command. $null in a folder without a file list, such
+    # as a clone, where git pull must be able to replace the file.
+    if (-not [System.IO.File]::Exists([System.IO.Path]::Combine($script:SWEEPR_ROOT, 'sweepr-files.txt'))) { return $null }
+    $path = [System.IO.Path]::Combine($script:SWEEPR_CORE, 'base.ps1')
+    for ($attempt = 1; $attempt -le 4; $attempt++) {
+        try { return [System.IO.FileStream]::new($path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::Read) }
+        catch [System.IO.FileNotFoundException] { break }
+        catch [System.IO.DirectoryNotFoundException] { break }
+        # An update that is about to start opens the file for a moment without sharing.
+        catch { if ($attempt -lt 4) { Start-Sleep -Milliseconds 100 } }
+    }
+    return $null
+}
+
+$script:SwHold = $null
+$swLoaded = $false
 try {
+    if (-not $script:SwDotSourced) {
+        # update and remove exchange or delete lib themselves.
+        $swWords = @($args | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) })
+        $swWord = ''
+        if ($swWords.Count -gt 0) { $swWord = [string]$swWords[0] }
+        if ($swWords.Count -gt 1 -and $swWord -imatch '\A-{1,2}debug\z') { $swWord = [string]$swWords[1] }
+        $swHolds = [System.Array]::IndexOf([string[]]@('update', 'remove'), $swWord.ToLowerInvariant()) -lt 0
+        if ($swHolds) { $script:SwHold = Open-SwProgramHold }
+
+        # The journal of an update that did not end. Its copy of the recovery runs before any module is
+        # loaded, because lib may be half exchanged, and without the hold, because it may have to move lib.
+        $swWork = [System.IO.Path]::Combine($script:SWEEPR_ROOT, '.sweepr-update')
+        $swJournals = @('swap.txt', 'undo.txt', 'cleanup.txt' | Where-Object { [System.IO.File]::Exists([System.IO.Path]::Combine($swWork, $_)) })
+        if ($swJournals.Count -gt 0) {
+            if ($script:SwHold) { $script:SwHold.Dispose() }
+            $swRecovery = [System.IO.Path]::Combine($swWork, 'recover.ps1')
+            if ([System.IO.File]::Exists($swRecovery)) {
+                Assert-SwPathUsable -Path $swRecovery
+                $global:LASTEXITCODE = 0
+                & $swRecovery -SetupRoot $script:SWEEPR_ROOT
+                if ($LASTEXITCODE -ne 0) { exit 1 }
+            }
+            # Without it only an update that was complete but not yet tidied up may be left as it is.
+            elseif (@($swJournals | Where-Object { $_ -cne 'cleanup.txt' }).Count -gt 0) {
+                [Console]::Error.WriteLine([regex]::Replace("Sweepr cannot repair an interrupted update in $($script:SWEEPR_ROOT): recover.ps1 is missing. " +
+                        'Rename this folder, install again, then copy your own files back. Look for them in .sweepr-update\old and kept-* too.', '\p{Cc}', ' '))
+                exit 1
+            }
+            if ($swHolds) { $script:SwHold = Open-SwProgramHold }
+        }
+    }
+
     . (Get-SwModulePath 'version.ps1')
     # Before common.ps1: the modules loaded there must not come from pwsh 7 module folders.
     Repair-SwModuleSearchPath
     $script:SWEEPR_VER = Get-SwInstalledVersion -RootDir $script:SWEEPR_ROOT
     . (Get-SwModulePath 'common.ps1')
     . (Get-SwModulePath 'update_check.ps1')
+    $swLoaded = $true
 }
 catch {
     if ($script:SwDotSourced) { throw }
@@ -102,6 +156,9 @@ catch {
     # a folder name with an escape character must not be able to send a terminal sequence.
     [Console]::Error.WriteLine([regex]::Replace('Sweepr cannot start: ' + $_.Exception.Message, '[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F]', ' '))
     exit 1
+}
+finally {
+    if (-not $swLoaded -and $script:SwHold) { $script:SwHold.Dispose() }
 }
 
 # The commands the router starts, in the order the hints name them.
@@ -935,7 +992,10 @@ function Invoke-SwMain {
 }
 
 if (-not $script:SwDotSourced) {
-    Invoke-SwRouter -Arguments $args
-    $swCode = [int]$script:SweeprExitCode
-    if ($swCode -ne 0) { exit $swCode }
+    try {
+        Invoke-SwRouter -Arguments $args
+        $swCode = [int]$script:SweeprExitCode
+        if ($swCode -ne 0) { exit $swCode }
+    }
+    finally { if ($script:SwHold) { $script:SwHold.Dispose() } }
 }
