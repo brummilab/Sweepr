@@ -1560,7 +1560,10 @@ function Get-SwUninstallFolderReport {
                 $other = [string]$outcome.Program.InstallLocation
                 if (-not $other -or (Test-SwUninstallSameFolder -Left $other -Right $folder)) { continue }
                 $otherFinal = Resolve-SwUninstallFolder -Path $other
-                if ($null -eq $otherFinal -and (Test-SwUninstallPresent -Path $other)) { $reason = 'another installation inside or above' }
+                # Windows may never let the folder of a store package be resolved; it then counts as typed.
+                if ($null -eq $otherFinal -and $outcome.Program.Source -ne 'WindowsStore' -and (Test-SwUninstallPresent -Path $other)) {
+                    $reason = 'another installation inside or above'
+                }
                 foreach ($theirs in @(@($other, $otherFinal) | Where-Object { $_ })) {
                     foreach ($spelling in $spellings) {
                         if ((Test-SwUninstallUnder -Path $theirs -Folder $spelling) -or (Test-SwUninstallUnder -Path $spelling -Folder $theirs)) {

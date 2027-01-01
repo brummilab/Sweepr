@@ -519,3 +519,49 @@ Describe 'Uninstall inventory: claims on folders (UB-20)' {
         }
     }
 }
+
+Describe 'Uninstall inventory: another installation of the run whose folder cannot be resolved' {
+    BeforeEach {
+        $script:Config = @{ ConfigPath = (Join-Path $TestDrive 'config'); CachePath = (Join-Path $TestDrive 'cache'); WhitelistFile = '' }
+        $script:Folder = Join-Path $TestDrive 'left'
+        $script:Other = Join-Path $TestDrive 'other'
+        foreach ($file in (Join-Path $script:Folder 'uninstall.exe'), (Join-Path $script:Other 'log.txt'), (Join-Path (Join-Path $script:Folder 'plugin') 'log.txt')) {
+            [void][System.IO.Directory]::CreateDirectory([System.IO.Path]::GetDirectoryName($file))
+            [System.IO.File]::WriteAllText($file, 'x')
+        }
+        Mock Get-SwUninstallEntryState { 'Gone' }
+        Mock Get-SwUninstallOwnership { [pscustomobject]@{ Complete = $true; HasUnknownLocation = $false; Entries = @() } }
+        Mock Get-SwUninstallProcessTable { [pscustomobject]@{ ProcessId = 1; ParentProcessId = 0; CreationDate = [datetime]::Now; Name = 'idle.exe'; ExecutablePath = 'C:\Windows\idle.exe' } }
+        # TestDrive lies under AppData on Windows and would not be a candidate.
+        Mock Test-SwUninstallFolderName { 'Candidate' }
+        Mock Test-SwUninstallFixedDrive { $true }
+        Mock Resolve-SwSafePath { if ($Path -ne $script:Unresolvable) { $Path } }
+
+        # The row for a removed program, next to a program of the same run that stays installed.
+        function script:Get-RowBeside([string]$Source, [string]$Location) {
+            $script:Unresolvable = $Location
+            $removed = [pscustomobject]@{ Name = 'App'; Source = 'Registry'; InstallLocation = $script:Folder; MergedKeys = @('HKEY_LOCAL_MACHINE\App'); OwnsFolder = $true }
+            $other = [pscustomobject]@{ Name = 'Other'; Source = $Source; InstallLocation = $Location; MergedKeys = @(); OwnsFolder = $false }
+            Get-SwUninstallFolderReport -Outcomes @(
+                [pscustomobject]@{ Program = $removed; Result = [pscustomobject]@{ Result = 'Removed'; RestartNeeded = $false } }
+                [pscustomobject]@{ Program = $other; Result = [pscustomobject]@{ Result = 'StillInstalled'; RestartNeeded = $false } })
+        }
+    }
+
+    It 'still names the folder as left behind when a store package lies elsewhere' {
+        $row = Get-RowBeside 'WindowsStore' $script:Other
+        $row.Status | Should -BeExactly 'LeftBehind'
+        $row.Reason | Should -BeExactly ''
+    }
+
+    It 'compares the folder of a store package as typed' {
+        $row = Get-RowBeside 'WindowsStore' (Join-Path $script:Folder 'plugin')
+        $row.Reason | Should -BeExactly 'another installation inside or above'
+    }
+
+    It 'holds the folder back when the other program is a registry program' {
+        $row = Get-RowBeside 'Registry' $script:Other
+        $row.Status | Should -BeExactly 'CheckYourself'
+        $row.Reason | Should -BeExactly 'another installation inside or above'
+    }
+}
