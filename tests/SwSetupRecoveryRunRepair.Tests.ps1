@@ -422,6 +422,21 @@ Describe 'What Repair-SwSetup does (LB-9)' {
         Get-Program $root | Should -Be (Get-Expected $script:OldFiles)
     }
 
+    It 'Is Undone while the new file list cannot be read and nothing is swapped yet, with <Journal> (LB-7)' -ForEach @(
+        @{ Journal = 'swap.txt' }
+        @{ Journal = 'undo.txt' }
+    ) {
+        $root = New-MidSwap -Done 0 -JournalName $Journal
+        $list = Join-Parts $root '.sweepr-update' 'new' 'sweepr-files.txt'
+        $stream = [System.IO.File]::Open($list, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::None)
+        try { $result = Repair-SwSetup -Root $root }
+        finally { $stream.Dispose() }
+        $result.State | Should -BeExactly 'Undone' -Because $result.Message
+        @($result.Kept) | Should -BeNullOrEmpty
+        Assert-NoJournal $root
+        Get-Program $root | Should -Be (Get-Expected $script:OldFiles)
+    }
+
     It 'Names the active version after a way back that replaced the router only for a caller that goes on: <Case> (LB-9)' -ForEach @(
         @{ Case = 'with Continues'; Continues = $true }
         @{ Case = 'without it'; Continues = $false }
@@ -487,6 +502,33 @@ Describe 'What Repair-SwSetup does (LB-9)' {
         (Repair-SwSetup -Root $root).State | Should -BeExactly 'Pending'
         [System.IO.File]::Exists((Join-Parts $root '.sweepr-update' 'cleanup.txt')) | Should -BeTrue
         Assert-Unlocked $root
+    }
+
+    It 'Waits for held rests, but no longer than SwSetupRetrySeconds in all, when <Function> is called (LB-8)' -ForEach @(
+        @{ Function = 'Repair-SwSetup' }
+        @{ Function = 'Invoke-SwSetupRecovery' }
+    ) {
+        $root = New-Swapped
+        foreach ($name in 'bin/mein.ps1', 'lib/mein.txt', 'mein.txt') { Write-Text (Join-Relative (Join-Parts $root '.sweepr-update' 'old') $name) 'mine' }
+        $script:Asked = New-Object System.Collections.Generic.List[double]
+        $script:RealMove = (Get-Command -Name Move-SwSetupEntry -CommandType Function).ScriptBlock
+        # What the real call does with a held entry: wait for the given time, then fail.
+        Mock Move-SwSetupEntry {
+            if ($Source -like '*mein*') {
+                $script:Asked.Add([double]$Seconds)
+                Start-Sleep -Milliseconds ([int]([double]$Seconds * 1000))
+                throw (New-Object System.IO.IOException('the file is in use'))
+            }
+            & $script:RealMove -Source $Source -Destination $Destination -Seconds $Seconds
+        }
+        $script:SwSetupRetrySeconds = 2
+        $watch = [System.Diagnostics.Stopwatch]::StartNew()
+        try { $null = & $Function -Root $root }
+        finally { $script:SwSetupRetrySeconds = 1 }
+        $watch.Elapsed.TotalSeconds | Should -BeLessThan 5
+        $script:Asked.Count | Should -BeGreaterOrEqual 3
+        $script:Asked[0] | Should -BeGreaterThan 0
+        ($script:Asked | Measure-Object -Sum).Sum | Should -BeLessOrEqual 2.5
     }
 
     It 'Is Undone, naming the active version, from <File> before the router was replaced (LB-9)' -ForEach @(
