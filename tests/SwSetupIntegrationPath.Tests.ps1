@@ -1,10 +1,14 @@
 # Sweepr - tests for the PATH side of lib\setup\integration.ps1: reading the user PATH, adding and removing one folder.
 # The shortcut is tested in SwSetupIntegrationShortcut.
 #
-# The user PATH is never written: Set-SwSetupUserPath is mocked in every test that could reach it, and
-# Get-SwSetupUserPath gets either a stand-in or a mocked Read-SwRegistryKey.
+# The user PATH is never written: Set-SwSetupUserPath is mocked, and Get-SwSetupUserPath gets either a stand-in or a
+# mocked Read-SwRegistryKey. The one exception runs only on Windows: there $script:SwSetupEnvironmentKey points both
+# functions at a key of its own below HKCU, which is deleted again. Before any write the test checks that they use that
+# variable, and that HKCU\Environment is the same afterwards.
 
 BeforeDiscovery {
+    $script:OnWindows = [System.Environment]::OSVersion.Platform -eq [System.PlatformID]::Win32NT
+
     $script:Functions = @(
         @{ Name = 'Get-SwSetupUserPath'; Parameters = @() }
         @{ Name = 'Set-SwSetupUserPath'; Parameters = @('Value', 'Kind') }
@@ -61,6 +65,29 @@ BeforeAll {
 
     $script:SavedTestDrive = [System.Environment]::GetEnvironmentVariable('SWEEPR_TEST_DRIVE')
     [System.Environment]::SetEnvironmentVariable('SWEEPR_TEST_DRIVE', 'D:')
+
+    # Whether a function, with the functions of the module that it calls, takes the key from the variable, and whether
+    # it also names the key Environment itself. The change notice names it for another purpose and is left out.
+    function script:Get-KeyUse([string]$Name) {
+        $null = Get-Command $Name -CommandType Function -ErrorAction Stop
+        $use = [pscustomobject]@{ Reads = $false; Fixed = $false }
+        $seen = @{}
+        $queue = [System.Collections.Generic.Queue[string]]::new()
+        $queue.Enqueue($Name)
+        while ($queue.Count -gt 0) {
+            $next = $queue.Dequeue()
+            if ($seen.ContainsKey($next) -or $next -eq 'Send-SwSetupEnvironmentChange') { continue }
+            $seen[$next] = $true
+            $command = Get-Command $next -CommandType Function -ErrorAction SilentlyContinue
+            if ($null -eq $command -or $command.ScriptBlock.File -ne $script:Module) { continue }
+            foreach ($node in $command.ScriptBlock.Ast.FindAll({ param($n) $true }, $true)) {
+                if ($node -is [System.Management.Automation.Language.VariableExpressionAst] -and $node.VariablePath.UserPath -match '(^|:)SwSetupEnvironmentKey$') { $use.Reads = $true }
+                if ($node -is [System.Management.Automation.Language.StringConstantExpressionAst] -and $node.Value -match '(^|\\)Environment\\?$') { $use.Fixed = $true }
+                if ($node -is [System.Management.Automation.Language.CommandAst] -and $null -ne $node.GetCommandName()) { $queue.Enqueue($node.GetCommandName()) }
+            }
+        }
+        return $use
+    }
 }
 
 AfterAll {
@@ -299,5 +326,107 @@ Describe 'Setup integration: adding and removing a folder' {
         $null = Remove-SwSetupPathEntry -Folder 'D:\s'
         [System.Environment]::GetEnvironmentVariable('PATH') | Should -BeExactly $upper
         [System.Environment]::GetEnvironmentVariable('Path') | Should -BeExactly $mixed
+    }
+}
+
+Describe 'Setup integration: the registry key of the PATH' {
+    AfterEach { $script:SwSetupEnvironmentKey = 'Environment' }
+
+    It 'LC-5 uses the key Environment unless the variable is changed' {
+        $script:SwSetupEnvironmentKey | Should -BeExactly 'Environment'
+    }
+
+    It 'LC-5 reads the key that the variable names at the time of the call' {
+        $script:Asked = [System.Collections.Generic.List[string]]::new()
+        Mock Read-SwRegistryKey {
+            $script:Asked.Add($Hive + '|' + $Path)
+            [pscustomobject]@{ Values = @([pscustomobject]@{ Name = 'Path'; Kind = 'String'; Data = 'C:\x' }); SubKeyNames = [string[]]@() }
+        }
+        $script:SwSetupEnvironmentKey = 'Software\SweeprTest-first'
+        $null = Get-SwSetupUserPath
+        $script:SwSetupEnvironmentKey = 'Software\SweeprTest-second'
+        $null = Get-SwSetupUserPath
+        @($script:Asked) | Should -Be @('CurrentUser|Software\SweeprTest-first', 'CurrentUser|Software\SweeprTest-second')
+    }
+
+    It 'LC-5 takes the key of <Name> from the variable only' -ForEach @(@{ Name = 'Get-SwSetupUserPath' }, @{ Name = 'Set-SwSetupUserPath' }) {
+        $use = Get-KeyUse $Name
+        $use.Reads | Should -BeTrue
+        $use.Fixed | Should -BeFalse
+    }
+}
+
+Describe 'Setup integration: the PATH in a test key' {
+    BeforeAll {
+        function script:Get-UserHive { [Microsoft.Win32.Registry]::CurrentUser }
+
+        # Every value of a key as one line with name, type and unexpanded data.
+        function script:Read-RawKey([string]$KeyName) {
+            $key = (Get-UserHive).OpenSubKey($KeyName)
+            if ($null -eq $key) { return @() }
+            try {
+                @($key.GetValueNames() | Sort-Object | ForEach-Object {
+                        $_ + '|' + $key.GetValueKind($_) + '|' + $key.GetValue($_, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+                    })
+            }
+            finally { $key.Dispose() }
+        }
+        function script:Write-TestValue([string]$Data, [string]$Kind) {
+            $key = (Get-UserHive).OpenSubKey($script:TestKey, $true)
+            try { $key.SetValue('Path', $Data, [Microsoft.Win32.RegistryValueKind]$Kind) }
+            finally { $key.Dispose() }
+        }
+        # Nothing is written before it is certain that the functions use the test key.
+        function script:Assert-Redirected {
+            foreach ($name in 'Get-SwSetupUserPath', 'Set-SwSetupUserPath') {
+                $use = Get-KeyUse $name
+                if (-not $use.Reads -or $use.Fixed) { throw "$name does not take the key from the variable only; nothing was called" }
+            }
+        }
+    }
+    BeforeEach {
+        if ([System.Environment]::OSVersion.Platform -eq [System.PlatformID]::Win32NT) {
+            $script:TestKey = 'Software\SweeprTest-' + [guid]::NewGuid().ToString()
+            (Get-UserHive).CreateSubKey($script:TestKey).Dispose()
+            $script:Before = @(Read-RawKey 'Environment')
+            $script:SwSetupEnvironmentKey = $script:TestKey
+            Mock Send-SwSetupEnvironmentChange { }
+        }
+    }
+    AfterEach {
+        if ([System.Environment]::OSVersion.Platform -eq [System.PlatformID]::Win32NT) {
+            $script:SwSetupEnvironmentKey = 'Environment'
+            (Get-UserHive).DeleteSubKeyTree($script:TestKey, $false)
+            # Compared as a whole and without printing the values.
+            $same = (@(Read-RawKey 'Environment') -join "`n") -ceq ($script:Before -join "`n")
+            $same | Should -BeTrue -Because 'HKCU\Environment must be left as it was'
+        }
+    }
+
+    It 'LC-5 writes a value of the type <Kind> and reads it back unexpanded' -Skip:(-not $script:OnWindows) -ForEach @(@{ Kind = 'String' }, @{ Kind = 'ExpandString' }) {
+        Assert-Redirected
+        Set-SwSetupUserPath -Value '%USERPROFILE%\bin;;C:\a' -Kind $Kind
+        @(Read-RawKey $script:TestKey) | Should -BeExactly @('Path|' + $Kind + '|%USERPROFILE%\bin;;C:\a')
+        $result = Get-SwSetupUserPath
+        $result.Value | Should -BeExactly '%USERPROFILE%\bin;;C:\a'
+        [string]$result.Kind | Should -BeExactly $Kind
+    }
+
+    It 'LC-5 adds and removes a folder in a value of the type <Kind> and keeps the other text' -Skip:(-not $script:OnWindows) -ForEach @(@{ Kind = 'String' }, @{ Kind = 'ExpandString' }) {
+        Assert-Redirected
+        Write-TestValue '%USERPROFILE%\bin;;C:\a' $Kind
+        Add-SwSetupPathEntry -Folder 'C:\sweepr-test' | Should -BeExactly 'Added'
+        @(Read-RawKey $script:TestKey) | Should -BeExactly @('Path|' + $Kind + '|%USERPROFILE%\bin;;C:\a;C:\sweepr-test')
+        Remove-SwSetupPathEntry -Folder 'C:\sweepr-test' | Should -BeExactly 'Removed'
+        @(Read-RawKey $script:TestKey) | Should -BeExactly @('Path|' + $Kind + '|%USERPROFILE%\bin;;C:\a')
+    }
+
+    It 'LC-5 creates a missing value as ExpandString and empties it without removing it' -Skip:(-not $script:OnWindows) {
+        Assert-Redirected
+        [string](Get-SwSetupUserPath).Kind | Should -BeExactly 'Missing'
+        Add-SwSetupPathEntry -Folder 'C:\sweepr-test' | Should -BeExactly 'Added'
+        @(Read-RawKey $script:TestKey) | Should -BeExactly @('Path|ExpandString|C:\sweepr-test')
+        Remove-SwSetupPathEntry -Folder 'C:\sweepr-test' | Should -BeExactly 'Removed'
+        @(Read-RawKey $script:TestKey) | Should -BeExactly @('Path|ExpandString|')
     }
 }
