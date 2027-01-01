@@ -61,8 +61,6 @@ Base Module.Test-IsAdmin.Should return a boolean
 Bounded developer cache scans.Does not walk the Maven repository the default whitelist protects
 Bounded developer cache scans.Keeps the Stack candidate set while bounding the scan
 Bounded local Windows Update inspection.Queries the local catalog and counts a single important result
-Bounded owner process execution.Bounds a slow owner and terminates its sleeping child
-Bounded owner process execution.Captures an actual read-only owner response with a spaced executable path
 CA-9 CA-10 S-10 which files are chosen, with the real search.CA-9 CA-10 [W] does not deliver a cloud placeholder file, which has the reparse point attribute
 CA-9 CA-10 S-10 which files are chosen, with the real search.CA-9 [W] does not choose a file that was written 120 days ago and created yesterday: the newer of the two times counts
 CA-9 the condition that checks the age again right before the removal.CA-9 [W] answers $false when the creation time changed to now between the search and the removal: the newer of both times counts
@@ -96,7 +94,6 @@ Clear-SwUserTempFiles.CL-21a [W] leaves out a known folder (Documents, Desktop) 
 Conservative cleanup targets.Keeps Spotify offline stores during automatic cleanup
 Conservative cleanup targets.Keeps Teams blob_storage while still cleaning its exact cache leaves
 Conservative cleanup targets.Keeps Teams tmp while still cleaning its exact cache leaves
-Copied installation ownership.Refuses a linked destination ancestor without modifying its target
 Data folder below a cleanup target.Clear-DirectoryContents still clears a prefix sibling of the data folder
 Data folder below a cleanup target.Remove-OldFiles still removes old files in the cleanup target itself
 Data folder below a cleanup target.Remove-SafeItem still removes a prefix sibling of the data folder
@@ -154,8 +151,6 @@ File Operations Module.Test-SafePath.Should return false for empty paths
 File Operations Module.Test-SafePath.Should return false for protected paths
 File Operations Module.Test-SafePath.Should return false for the user profile root
 File Operations Module.Test-SafePath.Should return true for safe paths
-Generated cmd launchers.Preserves apostrophes, exclamation marks, spaces, metacharacters and long flags
-Generated cmd launchers.Returns the script exit code when removal deletes its running batch file
 Get-SwCacheProfiles with real identities.CL-25 [W] gives the profiles of an ordinary root when identities are real
 Get-SwCacheProfiles with real identities.CL-25 [W] leaves out a junction as a profile, keeps the others and the files behind the junction
 Get-SwFolderFiles.HE-10 [W] marks a system file as System
@@ -211,8 +206,6 @@ Main Entry Point.sweepr.ps1.Renders the full menu before waiting for input
 Main Entry Point.sweepr.ps1.Should list available commands in help
 Main Entry Point.sweepr.ps1.Should show help without error
 Main Entry Point.sweepr.ps1.Should show version without error
-Native optimization outcomes.Counts a successful native ARP operation
-Native optimization outcomes.Does not count a failing native ARP operation as applied
 Optimize Command.Help Display.Should mention optimization options in help
 Optimize Command.Help Display.Should show help without error
 Owner cache accounting.Does not assume an unmeasurable post-cleanup tree is empty
@@ -223,7 +216,6 @@ Owner cache accounting.Measures only the space removed by a successful partial p
 Owner cache cleanup whitelist.Reads the whitelist once for the boundary recheck, not once per cache entry
 Owner cache cleanup whitelist.Runs an owner for a known unprotected ordinary cache
 Owner process timeout.Says when it stops an owner process tree that ran past its timeout
-Package manager update without Git.Prints the winget command before requiring Git
 Path snapshots.F-7 [W] accepts a complete path written with forward slashes and gives the path in its normalized form
 Path snapshots.F-7 [W] also binds a file
 Path snapshots.F-7 [W] closes its handles: the entry can be renamed and removed right after the snapshot
@@ -232,7 +224,6 @@ Path snapshots.F-7 [W] holds Path, Entries and AllowLeafLink for an existing fol
 Path snapshots.F-7 [W] mirrors the AllowLeafLink switch
 Path snapshots.F-7 [W] treats brackets and wildcard characters of the name literally
 Path snapshots.F-9 [W] gives a snapshot for a link as the entry with -AllowLeafLink, and never follows it
-Portable update without Git.Prints the portable message with an empty PATH
 Profile mode stays unchanged.Protects the profile data and cache folders the same way
 Profile mode stays unchanged.Still cleans an ordinary temp folder that is not the data folder
 Protected system cleanup does not disturb services.Never stops, starts or restarts FontCache or Windows Update during system cleanup
@@ -257,7 +248,6 @@ Read-SwRegistryKey.HE-9 [W] gives $null for a key that does not exist
 Read-SwRegistryKey.HE-9 [W] gives only the kinds String, ExpandString, Binary, DWord, QWord, MultiString and Unknown
 Read-SwRegistryKey.HE-9 [W] gives values with Name, Kind and Data, and the names of the subkeys as strings
 Read-SwRegistryKey.HE-9 [W] reads a key of the current user
-Read-only system health queries.Collects health metrics in the current PowerShell host without query mocks
 Removal with real identities [W].F-19 [W] stops at a locked file with a real lock and leaves the rest
 Removal with real identities [W].F-22 [W] does not remove a file that was replaced during the measurement
 Removal with real identities [W].F-22 [W] does not remove a folder that was replaced during the measurement: the replacement and the original stay
@@ -267,8 +257,6 @@ Removal with real identities [W].F-34 [W] removes old files with real identities
 Removal with real identities [W].S-10 [W] never recycles a folder that gained a whitelisted entry before the shell call, and keeps its content
 Removal with real identities [W].S-3 [W] removes a junction as a link and not what it points to, with Remove-SwItem and as a child of a cleared folder
 Removal with real identities [W].S-9 [W] keeps a folder whose whitelist line uses the 8.3 spelling of the folder
-Remove Command.Help Display.Should mention uninstall behavior
-Remove Command.Help Display.Should show help without error
 Remove-SwItem removes and previews.F-22 [W] removes a file and a folder with their real identity
 Remove-SwItem removes and previews.F-27 [W] moves a folder of the test drive to the Recycle Bin: true, the folder is gone, RECYCLED, no kilobytes
 Remove-SwItem removes and previews.F-27 [W] moves a single file of the test drive to the Recycle Bin: true, the file is gone, RECYCLED, no kilobytes
@@ -281,8 +269,6 @@ Resolve-SwSafePath.B-13 [W] gives the on-disk spelling of the case of an existin
 Restore-SwTuiRelease.download, verification and installation (TB-9, S5, S8).[W] Returns unavailable and keeps the old program when the destination is locked
 Safety invariants of the removal paths.S-14 [W] never removes a file inside the data folders
 Size measurement.F-16 [W] gives the sum of all files below a folder with real identities
-Start menu shortcut removal.Removes a 1.30.0 Sweepr.lnk that starts this install
-Start menu shortcut removal.Removes this install's shortcut and keeps another app's
 Status Command.Help Display.Should mention system metrics in help
 Status Command.Help Display.Should show help without error
 Sweepr.SwSpinner.LG-39 [W] writes the Braille characters to the standard output handle of a real console buffer and keeps the code page
@@ -311,11 +297,6 @@ Tree walk snapshots.Binds the root once and each child from its parent instead o
 Tree walk snapshots.Fails the recheck when a directory is replaced after the walk
 Tree walk snapshots.Lists a junction as a link and does not walk into it
 Uninstall Command.Help Display.Should show help without error
-Update Command.Help Display.Should explain the source channel
-Update Command.Help Display.Should show help without error
-Update Command.Installation Refresh.Should pass the source directory to the installer by name
-Update Command.Installation Refresh.Should recover the legacy updater PATH intent without creating a shortcut
-Update Command.Installation Refresh.Should refresh the source directory on the first update from v1.30.0
 User Cleanup Module.Clear-UserTempFiles.Should run without error in dry-run mode
 Whitelist canonical pattern associations.Keeps mixed junction wildcard and literal rules associated in every position
 Whitelist canonical pattern associations.Retains a final wildcard at the removal sink after an expanded junction
@@ -328,11 +309,6 @@ Write-SwOperation: two processes append at the same time.S-8 [W] keeps every rec
 Write-SwOperation: two processes append at the same time.S-8 [W] leaves only whole lines in the file
 bin\purge.ps1 as a file in a child process.PU-1 [W] shows the JSON of -List under Windows PowerShell 5.1 with exit 0
 bin\purge.ps1 as a file in a child process.PU-30 [W] ends with 1 for a run in a pipeline (input redirected), and leaves the artifacts as they are
-install.ps1 -Uninstall.Keeps a linked install directory and the files outside it
-install.ps1 -Uninstall.Keeps config behind a junction at .config
-install.ps1 -Uninstall.Keeps config behind a junction at sweepr
-install.ps1 -Uninstall.Knows every top-level entry and docs file the repository ships
-install.ps1 -Uninstall.Records the cache removal in the operation log
 loading health.ps1 in a child process.HE-1 [W] loads alone under Windows PowerShell 5.1 without output on either stream
 loading the script in a child process.OP-1 [W] shows the help under PowerShell 7 as a file, with exit 0
 loading the script in a child process.OP-1 [W] shows the help under Windows PowerShell 5.1 as a file, with exit 0
@@ -356,10 +332,6 @@ sw optimize steps.Still checks the target disk when physical inventory fails: Un
 sw optimize steps.Still checks the target disk when physical inventory fails: Warning
 sw optimize steps.Uses the singular noun when a non-admin dry run has one step
 sw purge accounting.Counts each removed artifact's size once
-sw remove.Asks with the install path and removes on y
-sw remove.Removes nothing when the answer is not y
-sw remove.Sends a Scoop install to its package manager instead of removing files
-sw remove.Sends a winget install to its package manager instead of removing files
 sweepr.ps1 command router.Preserves native TUI exit codes and resets stale results for help
 the content check of a candidate.PU-21 [W] offers a node_modules that holds a junction, never enters it and counts nothing of its target
 the real drive type of a path.PU-8 [W] names the type of the system drive Fixed

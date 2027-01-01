@@ -5,7 +5,7 @@
 # browser opener is a mock, the child process of the integration test has a private profile and temp folder.
 #
 # Interface fixed by these tests (the implementer builds exactly this in lib\core\report.ps1, plain ASCII,
-# loaded by bin\check.ps1 after core\ui.ps1, listed in install.ps1):
+# loaded by bin\check.ps1 after core\ui.ps1):
 #
 #   ConvertTo-SweeprCheckHtml -Result <object>          pure: returns ONE string, the whole HTML document. It
 #       depends only on -Result (no clock, no environment, no file access): same input, same output. Sizes are
@@ -50,7 +50,6 @@ BeforeAll {
     $script:ReportFile = Join-Path $script:LibDir 'core\report.ps1'
     $script:BinFile = Join-Path $script:WindowsDir 'bin\check.ps1'
     $script:SweeprFile = Join-Path $script:WindowsDir 'sweepr.ps1'
-    $script:InstallFile = Join-Path $script:WindowsDir 'install.ps1'
 
     foreach ($module in @('core\base', 'core\log', 'core\ui', 'core\file_ops')) { . (Join-Path $script:LibDir "$module.ps1") }
     if (Test-Path -LiteralPath $script:ReportFile) { . $script:ReportFile }
@@ -791,12 +790,6 @@ Describe 'sw check --report wiring' {
         $code | Should -Match 'core\\+report\.ps1'
         $code.IndexOf('core\ui.ps1') | Should -BeLessThan ($code.IndexOf('report.ps1'))
         $code | Should -Not -Match 'update_check'
-    }
-
-    It 'Lists the report module and this test file for the installer' {
-        $text = Get-Content -LiteralPath $script:InstallFile -Raw
-        $text.Contains('"lib\core\report.ps1"') | Should -BeTrue -Because 'lib\core\report.ps1 belongs in Get-SweeprInstallNestedFiles'
-        $text.Contains('"tests\CheckReport.Tests.ps1"') | Should -BeTrue -Because 'tests\CheckReport.Tests.ps1 belongs in Get-SweeprInstallNestedFiles'
     }
 
     It 'Runs sw check --report --no-open in a child process and leaves one safe report in the temp folder' {

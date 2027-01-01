@@ -90,7 +90,6 @@ BeforeAll {
     $script:LibDir = Join-Path $script:WindowsDir "lib"
     $script:BinFile = Join-Path $script:WindowsDir "bin\features.ps1"
     $script:SweeprFile = Join-Path $script:WindowsDir "sweepr.ps1"
-    $script:InstallFile = Join-Path $script:WindowsDir "install.ps1"
 
     # Dot-sourcing the router loads its functions and modules and returns without running a command.
     . $script:SweeprFile
@@ -1435,18 +1434,5 @@ Describe "sw history counts the features actions" {
         $actions.removed | Should -Be 1
         $actions.skipped | Should -Be 1
         $actions.disabled | Should -Be 0
-    }
-}
-
-Describe "sw features shipping" {
-    It "Lists this test file and the new command file for the installer inventory" {
-        $install = Get-Content -LiteralPath $script:InstallFile -Raw
-        $install | Should -Match ([regex]::Escape('"tests\FeaturesCommand.Tests.ps1"'))
-        $install | Should -Match ([regex]::Escape('"lib\core\features.ps1"'))
-    }
-
-    It "Lists bin/features.ps1 for the installer inventory (sw remove removes only listed files)" {
-        $install = Get-Content -LiteralPath $script:InstallFile -Raw
-        $install | Should -Match ([regex]::Escape('"bin\features.ps1"'))
     }
 }

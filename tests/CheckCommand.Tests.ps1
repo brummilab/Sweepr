@@ -8,8 +8,7 @@
 # Get-SwHealth, Get-SweeprFeatureInventory) are mocks, every changing cmdlet is a mock that
 # throws, the profile is a fake one (C:\Users\Alice), nothing real is read or changed.
 #
-# Interface fixed by these tests (the implementer builds exactly this in bin\check.ps1, sweepr.ps1,
-# install.ps1):
+# Interface fixed by these tests (the implementer builds exactly this in bin\check.ps1, sweepr.ps1):
 #
 #   bin\check.ps1 param block ([CmdletBinding()], plain ASCII):
 #       [switch]$Json, [switch]$Report, [Alias('no-open')] [switch]$NoOpen, [Alias('dry-run')] [switch]$DryRun,
@@ -127,7 +126,6 @@ BeforeAll {
     $script:LibDir = Join-Path $script:WindowsDir 'lib'
     $script:BinFile = Join-Path $script:WindowsDir 'bin\check.ps1'
     $script:SweeprFile = Join-Path $script:WindowsDir 'sweepr.ps1'
-    $script:InstallFile = Join-Path $script:WindowsDir 'install.ps1'
 
     # Dot-sourcing the router loads its functions and modules and returns without running a command.
     . $script:SweeprFile
@@ -584,12 +582,6 @@ Describe 'sw check files and interface' {
         $code | Should -Not -Match '(?i)\b(Remove-Item|Set-Content|Add-Content|Out-File|New-Item|Move-Item|Copy-Item)\b'
         $code | Should -Not -Match '(?i)\b(Invoke-RestMethod|Invoke-WebRequest|Start-BitsTransfer)\b'
         $code | Should -Not -Match '(?i)\b(Remove-SafeItem|Remove-SafeItems|Remove-SafeDirectoryTree|Clear-DirectoryContents)\b'
-    }
-
-    It 'Lists this test file and bin/check.ps1 for the installer inventory (sw remove removes only listed files)' {
-        $install = Get-Content -LiteralPath $script:InstallFile -Raw
-        $install.Contains('"tests\CheckCommand.Tests.ps1"') | Should -BeTrue
-        $install.Contains('"bin\check.ps1"') | Should -BeTrue
     }
 }
 

@@ -1,5 +1,5 @@
 # Sweepr Windows - release tooling tests
-# Covers the checksum writer, the release zip and the package-manager update hint.
+# Covers the checksum writer and the release zip.
 
 BeforeAll {
     $script:WindowsDir = Split-Path -Parent $PSScriptRoot
@@ -29,29 +29,6 @@ Describe "write-checksums.ps1" {
         $dir = Join-Path $TestDrive "missing"
         New-Item -ItemType Directory -Path $dir -Force | Out-Null
         { & (Join-Path $script:ScriptsDir "write-checksums.ps1") -Directory $dir -Files @("absent.zip") } | Should -Throw "*absent.zip*"
-    }
-}
-
-Describe "sw update for package-manager installs" {
-    BeforeAll {
-        $updateScript = Join-Path $script:WindowsDir "bin\update.ps1"
-        $ast = [System.Management.Automation.Language.Parser]::ParseFile($updateScript, [ref]$null, [ref]$null)
-        $function = $ast.Find({
-                param($node)
-                $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq "Get-PackageManagerUpgradeCommand"
-            }, $true)
-        . ([scriptblock]::Create($function.Extent.Text))
-    }
-
-    It "Names the upgrade command for <Manager>" -ForEach @(
-        @{ Manager = "winget"; Dir = "C:\Users\me\AppData\Local\Microsoft\WinGet\Packages\brummilab.Sweepr_Microsoft.Winget.Source_8wekyb3d8bbwe"; Expected = "winget upgrade brummilab.Sweepr" },
-        @{ Manager = "Scoop"; Dir = "C:\Users\me\scoop\apps\sweepr\1.31.0"; Expected = "scoop update sweepr" }
-    ) {
-        Get-PackageManagerUpgradeCommand -InstallDir $Dir | Should -Be $Expected
-    }
-
-    It "Returns nothing for a plain folder" {
-        Get-PackageManagerUpgradeCommand -InstallDir "C:\Users\me\AppData\Local\Sweepr" | Should -BeNullOrEmpty
     }
 }
 

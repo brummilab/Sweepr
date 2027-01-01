@@ -8,8 +8,9 @@
 # router's behavior; each testable rule and invariant has at least one test.
 #
 # Method: the real scripts run in a child PowerShell (the one that runs the tests) in a fake installation
-# in $TestDrive. The fake installation has no install.ps1 and no .git folder, so a real update cannot
-# start: its first step reports that the installer is missing. For features --restore the real script runs
+# in $TestDrive. The fake installation has no file list (sweepr-files.txt), so a real update refuses the
+# folder before its first request, or the session before that. Every refusal ends with the same sentence,
+# which shows here that the real script ran. For features --restore the real script runs
 # with the replaced console and winget functions described below; nothing real is changed: the saved list
 # of removed apps is a file in $TestDrive, winget is a function that returns a code, and there is no
 # network. USERPROFILE and SWEEPR_DATA_DIR of the child point into $TestDrive.
@@ -120,11 +121,11 @@ BeforeAll {
 Describe 'bin\update.ps1' {
     BeforeAll {
         $script:UpdateFile = Join-Path (Join-Path $script:RepoRoot 'bin') 'update.ps1'
-        # No install.ps1 and no .git: a real update cannot start here.
+        # No file list: a real update refuses this folder and asks for no release.
         $script:Install = New-Install -WithRouter
         Copy-Item -LiteralPath $script:UpdateFile -Destination $script:Install.Bin
         $script:Parameters = (Get-Command -Name (Join-Path $script:Install.Bin 'update.ps1') -CommandType ExternalScript).Parameters
-        $script:InstallerMessage = 'Installer not found'
+        $script:RefusalMessage = 'Nothing was changed\.'
     }
 
     It 'Declares [CmdletBinding()]' {
@@ -151,11 +152,11 @@ Describe 'bin\update.ps1' {
         $positions.Count | Should -Be 0
     }
 
-    It 'Reports the missing installer as the first step of a real update, which the next tests rely on' {
+    It 'Refuses a real update of the fake installation, which the next tests rely on' {
         $line = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File ' + (ConvertTo-WinArgument (Join-Path $script:Install.Bin 'update.ps1'))
         $run = Invoke-Process -Arguments $line -Install $script:Install
         $run.ExitCode | Should -Be 1
-        $run.All | Should -Match $script:InstallerMessage
+        $run.All | Should -Match $script:RefusalMessage
     }
 
     It 'Rejects a stray word when it is run directly: <Word>' -ForEach @(
@@ -167,7 +168,7 @@ Describe 'bin\update.ps1' {
         $line = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File ' + (ConvertTo-WinArgument (Join-Path $script:Install.Bin 'update.ps1')) + ' ' + (ConvertTo-WinArgument $Word)
         $run = Invoke-Process -Arguments $line -Install $script:Install
         $run.ExitCode | Should -Not -Be 0
-        $run.All | Should -Not -Match $script:InstallerMessage
+        $run.All | Should -Not -Match $script:RefusalMessage
     }
 
     It 'Shows its help for -ShowHelp and changes nothing' {
@@ -175,7 +176,7 @@ Describe 'bin\update.ps1' {
         $run = Invoke-Process -Arguments $line -Install $script:Install
         $run.ExitCode | Should -Be 0
         $run.Out | Should -Match 'Usage'
-        $run.All | Should -Not -Match $script:InstallerMessage
+        $run.All | Should -Not -Match $script:RefusalMessage
     }
 
     It 'Is not run by sw update <Word> in the form <Form>: exit 2, the message, nothing of a real update' -ForEach @(
@@ -187,8 +188,8 @@ Describe 'bin\update.ps1' {
         $run.ExitCode | Should -Be 2
         $run.All | Should -Match ('Unexpected argument for sw update: ' + [regex]::Escape($Word))
         $run.All | Should -Match 'sw update --help'
-        $run.All | Should -Not -Match $script:InstallerMessage
-        $run.All | Should -Not -Match '(?i)not a git-based|git is not installed|updating source|refreshing local'
+        $run.All | Should -Not -Match $script:RefusalMessage
+        $run.All | Should -Not -Match '(?i)updating sweepr|up to date'
     }
 
     It 'Shows its help for sw update --help in the form <Form>' -ForEach @(
@@ -198,7 +199,7 @@ Describe 'bin\update.ps1' {
         $run = Invoke-Router $script:Install $Form @('update', '--help')
         $run.ExitCode | Should -Be 0
         $run.Out | Should -Match 'Usage'
-        $run.All | Should -Not -Match $script:InstallerMessage
+        $run.All | Should -Not -Match $script:RefusalMessage
     }
 
     It 'Reaches the real script with sw update <Option>, which sets the debug mode, in the form <Form>' -ForEach @(
@@ -208,7 +209,7 @@ Describe 'bin\update.ps1' {
     ) {
         $run = Invoke-Router $script:Install $Form @('update', $Option)
         $run.ExitCode | Should -Be 1
-        $run.All | Should -Match $script:InstallerMessage
+        $run.All | Should -Match $script:RefusalMessage
         $file = [System.IO.Path]::Combine($script:Install.Data, 'config', 'sweepr_debug_session.log')
         [System.IO.File]::Exists($file) | Should -BeTrue
         [System.IO.File]::ReadAllText($file) | Should -Match ('Command: sw update ' + [regex]::Escape($Option))
@@ -221,7 +222,7 @@ Describe 'bin\update.ps1' {
     ) {
         $run = Invoke-Router $script:Install $Form @('update')
         $run.ExitCode | Should -Be 1
-        $run.All | Should -Match $script:InstallerMessage
+        $run.All | Should -Match $script:RefusalMessage
     }
 }
 

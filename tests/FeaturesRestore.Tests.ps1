@@ -17,8 +17,7 @@
 #     "sw features --restore".
 #   lib\core\history.ps1: RESTORED is counted as its own action `restored` ("restored N" in the text,
 #     sessions[].actions.restored in JSON), not under `other`.
-#   install.ps1: Get-SweeprInstallNestedFiles lists tests\FeaturesRestore.Tests.ps1; the uninstall keeps
-#     features-removed.json next to operations.log (see tests\Install.Tests.ps1).
+#   sw remove keeps features-removed.json next to operations.log (see tests\SwSetupRemoval*.Tests.ps1).
 #
 # The restore list (file name features-removed.json):
 #   Path: Join-Path $script:Config.ConfigPath 'features-removed.json' (Get-ConfigPath; so Profile,
@@ -92,7 +91,6 @@ BeforeAll {
     $script:BinFile = Join-Path $script:WindowsDir "bin\features.ps1"
     $script:LibFile = Join-Path $script:LibDir "core\features.ps1"
     $script:SweeprFile = Join-Path $script:WindowsDir "sweepr.ps1"
-    $script:InstallFile = Join-Path $script:WindowsDir "install.ps1"
 
     # Dot-sourcing the router loads its functions and modules and returns without running a command.
     . $script:SweeprFile
@@ -518,14 +516,6 @@ Describe "sw features --restore files, router and help" {
         $result = Invoke-SweeprChild -Arguments @('features', '--help')
         $result.ExitCode | Should -Be 0
         $result.Text | Should -Match '--restore'
-    }
-
-    It "Lists this test file for the installer inventory" {
-        (Get-Content -LiteralPath $script:InstallFile -Raw) | Should -Match ([regex]::Escape('"tests\FeaturesRestore.Tests.ps1"'))
-    }
-
-    It "Names features-removed.json in install.ps1 so the uninstall can keep it" {
-        (Get-Content -LiteralPath $script:InstallFile -Raw) | Should -Match ([regex]::Escape('features-removed.json'))
     }
 
     It "Builds the list path from the configured data folder, never from the user profile" {
