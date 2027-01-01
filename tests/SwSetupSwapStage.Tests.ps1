@@ -130,6 +130,11 @@ Describe 'Staging the new version (LB-3)' {
         $listed.Count | Should -Be $Expected.Count
     }
 
+    It 'Fails and names a selected tool that the source does not have (LC-3)' {
+        [System.IO.File]::Delete((Join-Relative $script:Source 'bin/status.exe'))
+        { New-SwSetupStage -Source $script:Source -Root $script:Root -Tools @('analyze', 'status') } | Should -Throw -ExpectedMessage '*status*'
+    }
+
     It 'Works without the optional files (LA-7)' {
         foreach ($name in 'LICENSE', 'NOTICE.md', 'README.md', 'README.de.md') { [System.IO.File]::Delete((Join-Parts $script:Source $name)) }
         New-SwSetupStage -Source $script:Source -Root $script:Root -Tools @()

@@ -246,7 +246,12 @@ Describe 'A swap that works (LB-3)' {
         Write-Text (Join-Parts $root 'lib' 'core' 'ui.ps1') 'my change'
         $result = Invoke-Swap $root
         $result.Success | Should -BeTrue
-        @($result.Kept | Where-Object { $_ -match 'ui\.ps1$' }).Count | Should -Be 1
+        # Kept holds full paths.
+        @($result.Kept).Count | Should -Be 1
+        $path = [string]$result.Kept[0]
+        $path.StartsWith($root + [System.IO.Path]::DirectorySeparatorChar, [System.StringComparison]::OrdinalIgnoreCase) | Should -BeTrue
+        $path.Substring($root.Length + 1).Replace('\', '/') | Should -Match '^kept-\d{8}-\d{6}(-\d+)?/lib/core/ui\.ps1$'
+        Read-Text $path | Should -BeExactly 'my change'
         Get-Kept $root | Should -Be @('lib/core/ui.ps1=my change')
         Assert-NewVersion $root
     }
@@ -341,7 +346,7 @@ Describe 'A swap that works (LB-3)' {
             & $script:RealMove -Source $Source -Destination $Destination -Seconds $Seconds
         }
         (Invoke-Swap $root -Kind 'Missing' -Version 'unknown').Success | Should -BeTrue
-        $script:Seen | Should -Match '^sweepr-swap 1\nfrom (-|unknown)\nto 2\.0\.0\nroot new\nadd lib\nadd bin\n'
+        $script:Seen | Should -Match '^sweepr-swap 1\nfrom -\nto 2\.0\.0\nroot new\nadd lib\nadd bin\n'
         $script:Seen | Should -Match '\nfirst sweepr\.ps1\n$'
     }
 }
@@ -565,6 +570,14 @@ Describe 'A swap that fails (LB-3)' {
         $result.Success | Should -BeFalse
         $result.Message | Should -Match $script:MsgFailed
         $result.Message | Should -Match 'VERSION'
+        Get-Program $script:Root | Should -Be $script:Before
+    }
+
+    It 'Says the update failed when a selected tool is missing in the source (LC-3)' {
+        $result = Invoke-Swap $script:Root -Tools @('analyze', 'status')
+        $result.Success | Should -BeFalse
+        $result.Message | Should -Match $script:MsgFailed
+        $result.Message | Should -Match 'status'
         Get-Program $script:Root | Should -Be $script:Before
     }
 

@@ -145,6 +145,18 @@ BeforeAll {
                 [pscustomobject]@{ Folder = $_.Split('/')[0]; Path = $_.Substring($_.IndexOf('/') + 1); Content = (Get-Content2 (Join-Relative $Root $_)) }
             })
     }
+    # Kept holds full paths: each one a file in a kept folder of the program folder. Returns the paths
+    # below the kept folder, sorted.
+    function script:Get-KeptNames([string]$Root, $Kept) {
+        $names = foreach ($path in @($Kept)) {
+            $path.StartsWith($Root + [System.IO.Path]::DirectorySeparatorChar, [System.StringComparison]::OrdinalIgnoreCase) | Should -BeTrue -Because "$path is a full path"
+            [System.IO.File]::Exists($path) | Should -BeTrue -Because "$path is the kept file"
+            $below = $path.Substring($Root.Length + 1).Replace('\', '/')
+            $below | Should -Match '^kept-\d{8}-\d{6}(-\d+)?/'
+            $below.Substring($below.IndexOf('/') + 1)
+        }
+        return @($names | Sort-Object)
+    }
     function script:Get-Snapshot([string]$Root) {
         return @(Get-Files $Root | Where-Object { $_ -ne '.sweepr-update/lock' } | ForEach-Object { $_ + '=' + (Get-Content2 (Join-Relative $Root $_)) })
     }
@@ -219,10 +231,85 @@ Describe 'The way back from every point of the swap (LB-7)' {
         $kept = @(Get-Kept $root)
         @($kept | ForEach-Object { $_.Path + '=' + $_.Content } | Sort-Object) | Should -Be @('lib/core/ui.ps1=my change', 'lib/neu.txt=my file')
         foreach ($item in $kept) { $item.Folder | Should -Match '^kept-\d{8}-\d{6}(-\d+)?$' }
-        @($result.Kept | Where-Object { $_ -match 'ui\.ps1$' }).Count | Should -Be 1
-        @($result.Kept | Where-Object { $_ -match 'neu\.txt$' }).Count | Should -Be 1
+        Get-KeptNames $root $result.Kept | Should -Be @('lib/core/ui.ps1', 'lib/neu.txt')
         $stamp = [datetime]::ParseExact($kept[0].Folder.Substring(5, 15), 'yyyyMMdd-HHmmss', [System.Globalization.CultureInfo]::InvariantCulture)
         [Math]::Abs(($stamp - [datetime]::UtcNow).TotalMinutes) | Should -BeLessThan 5
+    }
+
+    It 'Keeps a copy of <Name> that was changed by hand after <Done> units, with <Journal> (LB-7, S-1)' -ForEach @(
+        @{ Name = 'sweepr.ps1'; Done = 10; Journal = 'swap.txt' }
+        @{ Name = 'sweepr.ps1'; Done = 10; Journal = 'undo.txt' }
+        @{ Name = 'sw.cmd'; Done = 8; Journal = 'swap.txt' }
+        @{ Name = 'sw.cmd'; Done = 10; Journal = 'undo.txt' }
+        @{ Name = 'sweepr.cmd'; Done = 9; Journal = 'swap.txt' }
+    ) {
+        $root = New-MidSwap -Done $Done -JournalName $Journal
+        Write-Text (Join-Parts $root $Name) 'my change'
+        $result = Invoke-Undo $root
+        $result.Success | Should -BeTrue -Because $result.Message
+        Get-Program $root | Should -Be (Get-Expected $script:OldFiles)
+        @(Get-Kept $root | ForEach-Object { $_.Path + '=' + $_.Content }) | Should -Be @("$Name=my change")
+        Get-KeptNames $root $result.Kept | Should -Be @($Name)
+        Assert-NoRest $root
+    }
+
+    It 'Has the copy of a changed <Name> before it replaces the file, and finishes after a stop there (LB-7)' -ForEach @(
+        @{ Name = 'sweepr.ps1' }
+        @{ Name = 'sw.cmd' }
+        @{ Name = 'sweepr.cmd' }
+    ) {
+        $root = New-MidSwap -Done 10
+        $script:Target = Join-Parts $root $Name
+        Write-Text $script:Target 'my change'
+        $script:RealOver = (Get-Command -Name Move-SwSetupFileOver -CommandType Function).ScriptBlock
+        Mock Move-SwSetupFileOver {
+            if ($Destination -eq $script:Target) { throw (New-Object System.IO.IOException('the process has ended')) }
+            & $script:RealOver -Source $Source -Destination $Destination -Seconds $Seconds
+        }
+        (Invoke-Undo $root).Success | Should -BeFalse
+        Read-Text $script:Target | Should -BeExactly 'my change'
+        @(Get-Kept $root | Where-Object { $_.Path -eq $Name -and $_.Content -eq 'my change' }).Count | Should -Be 1
+
+        $script:Target = ''
+        $result = Invoke-Undo $root
+        $result.Success | Should -BeTrue -Because $result.Message
+        Get-Program $root | Should -Be (Get-Expected $script:OldFiles)
+        @(Get-Kept $root | Where-Object { $_.Path -eq $Name -and $_.Content -eq 'my change' }).Count | Should -BeGreaterThan 0
+        Assert-NoRest $root
+    }
+
+    # The file is held without any sharing: it cannot be copied. Linux would still rename over it.
+    It 'Stops and overwrites nothing while a changed <Name> cannot be copied (LB-7, S-18)' -ForEach @(
+        @{ Name = 'sweepr.ps1'; Old = 'old router' }
+        @{ Name = 'sw.cmd'; Old = 'old launcher' }
+    ) {
+        $root = New-MidSwap -Done 10
+        $file = Join-Parts $root $Name
+        Write-Text $file 'my change'
+        $stream = [System.IO.File]::Open($file, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::None)
+        try { $result = Repair-SwSetup -Root $root }
+        finally { $stream.Dispose() }
+        $result.State | Should -BeExactly 'Stuck'
+        Read-Text $file | Should -BeExactly 'my change'
+        Read-Text (Join-Parts $root '.sweepr-update' 'copy' $Name) | Should -BeExactly $Old
+        [System.IO.File]::Exists((Join-Parts $root '.sweepr-update' 'undo.txt')) | Should -BeTrue
+
+        (Repair-SwSetup -Root $root).State | Should -BeExactly 'Undone'
+        Get-Program $root | Should -Be (Get-Expected $script:OldFiles)
+        @(Get-Kept $root | Where-Object { $_.Path -eq $Name -and $_.Content -eq 'my change' }).Count | Should -BeGreaterThan 0
+    }
+
+    It 'Puts back a <Name> that was deleted after it was replaced (LB-7)' -ForEach @(
+        @{ Name = 'sweepr.ps1' }
+        @{ Name = 'sw.cmd' }
+    ) {
+        $root = New-MidSwap -Done 10
+        [System.IO.File]::Delete((Join-Parts $root $Name))
+        $result = Invoke-Undo $root
+        $result.Success | Should -BeTrue -Because $result.Message
+        @($result.Kept) | Should -BeNullOrEmpty
+        Get-Program $root | Should -Be (Get-Expected $script:OldFiles)
+        Assert-NoRest $root
     }
 
     It 'Never writes into a kept folder that already holds the name (S-1)' {
@@ -345,7 +432,7 @@ Describe 'Tidying up after an update (LB-8)' {
         $result.Finished | Should -BeTrue
         Get-Program $root | Should -Be (Get-Expected $script:NewFiles)
         @(Get-Kept $root | ForEach-Object { $_.Path + '=' + $_.Content } | Sort-Object) | Should -Be @('lib/core/ui.ps1=my ui', 'sweepr.ps1=my router')
-        @($result.Kept).Count | Should -Be 2
+        Get-KeptNames $root $result.Kept | Should -Be @('lib/core/ui.ps1', 'sweepr.ps1')
     }
 
     It 'Puts a file of your own back where it was (LB-8)' {
@@ -364,7 +451,7 @@ Describe 'Tidying up after an update (LB-8)' {
         $result.Finished | Should -BeTrue
         Read-Text (Join-Parts $root 'bin' 'mein.ps1') | Should -BeExactly 'shipped'
         @(Get-Kept $root | ForEach-Object { $_.Path + '=' + $_.Content }) | Should -Be @('bin/mein.ps1=mine')
-        @($result.Kept | Where-Object { $_ -match 'mein\.ps1$' }).Count | Should -Be 1
+        Get-KeptNames $root $result.Kept | Should -Be @('bin/mein.ps1')
     }
 
     It 'Moves a folder without program files back as a whole (LB-8)' {
