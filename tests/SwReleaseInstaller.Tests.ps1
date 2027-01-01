@@ -15,6 +15,7 @@
 
 BeforeDiscovery {
     $script:HostIsWindows = [System.IO.Path]::DirectorySeparatorChar -eq '\'
+    $script:IsCore = $PSVersionTable.PSEdition -eq 'Core'
 }
 
 BeforeAll {
@@ -37,6 +38,27 @@ BeforeAll {
         [void][System.IO.Directory]::CreateDirectory($folder)
         $folder
     }
+    $script:HostIsWindows = [System.IO.Path]::DirectorySeparatorChar -eq '\'
+    # A harmless program that ends with 7 when it has a PSModulePath and with 0 when it has none.
+    function script:Get-EnvironmentProbe {
+        if ($script:HostIsWindows) {
+            return @{
+                FilePath    = [System.IO.Path]::Combine([System.Environment]::SystemDirectory, 'cmd.exe')
+                CommandLine = '/d /c "if defined PSModulePath (exit 7) else (exit 0)"'
+            }
+        }
+        @{ FilePath = '/bin/sh'; CommandLine = '-c "test -z ${PSModulePath+x} && exit 0; exit 7"' }
+    }
+    # The text of the error of a call, or '' when it went through.
+    function script:Get-CallError([scriptblock]$Call) {
+        try { $null = & $Call }
+        catch [System.Management.Automation.CommandNotFoundException] { throw }
+        catch { return [string]$_.Exception.Message }
+        ''
+    }
+    function script:Get-UnusablePattern([string]$Path) {
+        '^Cannot use ' + [regex]::Escape($Path) + ': .+\. Nothing was changed\.$'
+    }
     function script:Get-ProcessAst {
         $tokens = $null
         $errors = $null
@@ -57,6 +79,8 @@ Describe 'ConvertTo-SwReleaseArgument' {
         @{ Value = "a&b'c"; Expected = "`"a&b'c`"" }
         @{ Value = 'a|b<c>d^e%PATH%!x;$(y)'; Expected = '"a|b<c>d^e%PATH%!x;$(y)"' }
         @{ Value = ''; Expected = '""' }
+        # Backslashes in front of a line break are not in front of the closing quote.
+        @{ Value = "a\`n"; Expected = "`"a\`n`"" }
     ) {
         ConvertTo-SwReleaseArgument -Value $Value | Should -BeExactly $Expected
     }
@@ -66,6 +90,8 @@ Describe 'ConvertTo-SwReleaseArgument' {
         @{ Value = 'a"b' }
         @{ Value = 'D:\x\"' }
         @{ Value = 'D:\x" -Uninstall "' }
+        # Windows ends a command line at a null character.
+        @{ Value = "a`0b" }
     ) {
         ConvertTo-SwReleaseArgument -Value 'a' | Should -BeExactly '"a"'
         { ConvertTo-SwReleaseArgument -Value $Value } | Should -Throw
@@ -138,10 +164,85 @@ Describe 'Start-SwReleaseProcess' {
         $output -join "`n" | Should -Match 'from the installer'
     }
 
-    It 'LE-9 throws when the program does not exist' {
+    It 'LE-9 names the program that does not exist' {
         $missing = [System.IO.Path]::Combine($TestDrive, 'no', 'powershell.exe')
-        $null = Get-Command Start-SwReleaseProcess -CommandType Function -ErrorAction Stop
-        { Start-SwReleaseProcess -FilePath $missing -CommandLine '-NoLogo' } | Should -Throw
+        Get-CallError { Start-SwReleaseProcess -FilePath $missing -CommandLine '-NoLogo' } |
+            Should -Match (Get-UnusablePattern $missing)
+    }
+
+    It 'LE-9 names a file that cannot be started' {
+        $file = New-Script 'powershell.exe' 'this is not a program'
+        Get-CallError { Start-SwReleaseProcess -FilePath $file -CommandLine '-NoLogo' } |
+            Should -Match (Get-UnusablePattern $file)
+    }
+
+    It 'S-13 starts nothing for a program without an absolute path' {
+        $script = New-Script 'mark.ps1' '[System.IO.File]::WriteAllText($args[0], ''started'')'
+        $out = [System.IO.Path]::Combine($TestDrive, 'mark-' + [guid]::NewGuid().ToString('N'))
+        # The name alone: Windows and .NET would look for it, also beside the running PowerShell.
+        $name = [System.IO.Path]::GetFileName($script:Host1)
+        $line = $script:Plain + '"' + $script + '" "' + $out + '"'
+        Get-CallError { Start-SwReleaseProcess -FilePath $name -CommandLine $line } | Should -Match (Get-UnusablePattern $name)
+        [System.IO.File]::Exists($out) | Should -BeFalse
+    }
+
+    # Only a script without any try shows whether the function stops by itself.
+    It 'S-13 starts nothing for such a program, also for a caller that goes on after errors' {
+        $child = @'
+param($ReleaseFile, $Out)
+$ErrorActionPreference = 'SilentlyContinue'
+. $ReleaseFile
+function Get-SwReleaseSystemFolder { $PSScriptRoot }
+$name = [System.IO.Path]::GetFileName([System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName)
+$mark = [System.IO.Path]::Combine($PSScriptRoot, 'mark.ps1')
+$line = '-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}" "{1}"' -f $mark, $Out
+$code = Start-SwReleaseProcess -FilePath $name -CommandLine $line
+"returned:$code"
+'@
+        $caller = New-Script 'careless.ps1' $child
+        $null = [System.IO.File]::WriteAllText([System.IO.Path]::Combine([System.IO.Path]::GetDirectoryName($caller), 'mark.ps1'),
+            '[System.IO.File]::WriteAllText($args[0], ''started'')')
+        $out = [System.IO.Path]::Combine($TestDrive, 'careless-' + [guid]::NewGuid().ToString('N'))
+        $output = @(& $script:Host1 -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $caller $script:ReleaseFile $out)
+        $output -join ' ' | Should -BeExactly 'returned:'
+        [System.IO.File]::Exists($out) | Should -BeFalse
+    }
+
+    It 'LE-9 takes PSModulePath from the program in PowerShell 7 and keeps its own' -Skip:(-not $script:IsCore) {
+        $saved = $env:PSModulePath
+        $marker = $saved + [System.IO.Path]::PathSeparator + [System.IO.Path]::Combine($TestDrive, 'modules')
+        $probe = Get-EnvironmentProbe
+        try {
+            $env:PSModulePath = $marker
+            $code = Start-SwReleaseProcess @probe
+            $after = $env:PSModulePath
+        }
+        finally { $env:PSModulePath = $saved }
+        $code | Should -Be 0
+        $after | Should -BeExactly $marker
+    }
+
+    It 'LE-9 keeps its own PSModulePath when the program does not start' {
+        $saved = $env:PSModulePath
+        $missing = [System.IO.Path]::Combine($TestDrive, 'no', 'powershell.exe')
+        try {
+            $text = Get-CallError { Start-SwReleaseProcess -FilePath $missing -CommandLine '-NoLogo' }
+            $after = $env:PSModulePath
+        }
+        finally { $env:PSModulePath = $saved }
+        $text | Should -Not -BeNullOrEmpty
+        $after | Should -BeExactly $saved
+    }
+
+    It 'LE-9 passes the rest of the environment on' {
+        $probe = Get-EnvironmentProbe
+        $probe.CommandLine = $probe.CommandLine.Replace('PSModulePath', 'SWEEPR_TEST_MARK')
+        try {
+            $env:SWEEPR_TEST_MARK = '1'
+            $code = Start-SwReleaseProcess @probe
+        }
+        finally { Remove-Item -LiteralPath 'env:SWEEPR_TEST_MARK' -ErrorAction SilentlyContinue }
+        $code | Should -Be 7
     }
 
     It 'LE-9 waits for the program in a finally block' {
@@ -211,6 +312,24 @@ Describe 'Start-SwReleaseInstaller' {
         $script:Calls[0].CommandLine | Should -BeExactly ($script:Fixed + '"' + $script:Installer + '"')
     }
 
+    It 'LE-9 takes no arguments at all as an empty list' {
+        $null = Start-SwReleaseInstaller -Folder $script:Folder -Arguments $null
+        $script:Calls.Count | Should -Be 1
+        $script:Calls[0].CommandLine | Should -BeExactly ($script:Fixed + '"' + $script:Installer + '"')
+    }
+
+    It 'S-13 starts nothing for a folder without an absolute path' {
+        $text = Get-CallError { Start-SwReleaseInstaller -Folder 'files' -Arguments @() }
+        $text | Should -Match '^Cannot use files: .+\. Nothing was changed\.$'
+        $script:Calls.Count | Should -Be 0
+    }
+
+    It 'LE-9 starts nothing for an argument with a null character' {
+        Get-CallError { Start-SwReleaseInstaller -Folder $script:Folder -Arguments @('-InstallDir', "D:\x`0y") } |
+            Should -Not -BeNullOrEmpty
+        $script:Calls.Count | Should -Be 0
+    }
+
     It 'LE-9 returns the exit code <Code>' -ForEach @(
         @{ Code = 0 }, @{ Code = 1 }, @{ Code = 2 }, @{ Code = 3 }
     ) {
@@ -246,6 +365,16 @@ Describe 'Start-SwReleaseInstaller' {
     }
 }
 
+Describe 'Start-SwReleaseInstaller when Windows PowerShell does not start' {
+    It 'LE-9 names the program in the system folder' {
+        $script:SystemFolder = New-SystemFolder
+        Mock Get-SwReleaseSystemFolder { $script:SystemFolder }
+        $program = [System.IO.Path]::Combine($script:SystemFolder, 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+        $folder = [System.IO.Path]::Combine($TestDrive, 'files')
+        Get-CallError { Start-SwReleaseInstaller -Folder $folder -Arguments @() } | Should -Match (Get-UnusablePattern $program)
+    }
+}
+
 Describe 'Start-SwReleaseInstaller with the system folder of Windows' {
     It 'S-13 [W] names powershell.exe of Windows' -Skip:(-not $script:HostIsWindows) {
         $script:Started = $null
@@ -276,6 +405,101 @@ exit 3
         $code = Start-SwReleaseInstaller -Folder $script:Folder -Arguments @('-InstallDir', $Value, '-NoPrompt')
         $code | Should -Be 3
         [System.IO.File]::ReadAllText($script:Out, [System.Text.Encoding]::UTF8) | Should -BeExactly "$Value|True"
+    }
+
+    It 'LE-9 [W] lets install.ps1 use Get-FileHash, also when PowerShell 7 starts it' -Skip:(-not $script:HostIsWindows) {
+        $installer = @'
+try {
+    if ((Get-FileHash -LiteralPath $PSCommandPath -ErrorAction Stop).Hash.Length -eq 64) { exit 0 }
+}
+catch { $null = $_ }
+exit 9
+'@
+        [System.IO.File]::WriteAllText([System.IO.Path]::Combine($script:Folder, 'install.ps1'), $installer)
+        $before = $env:PSModulePath
+        Start-SwReleaseInstaller -Folder $script:Folder -Arguments @() | Should -Be 0
+        $env:PSModulePath | Should -BeExactly $before
+    }
+
+    # A parent process can hand over Path and PATH; PowerShell and cmd cannot make such an environment,
+    # so the test calls CreateProcess with a block of its own.
+    It 'LE-9 [W] starts the installer from Windows PowerShell with Path and PATH in the environment' -Skip:(-not $script:HostIsWindows) {
+        if (-not ('SweeprTest.RawProcess' -as [type])) {
+            Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+namespace SweeprTest {
+    public static class RawProcess {
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private struct StartupInfo {
+            public int cb; public string reserved; public string desktop; public string title;
+            public int x; public int y; public int xSize; public int ySize; public int xChars; public int yChars;
+            public int fill; public int flags; public short show; public short reserved2; public IntPtr reserved3;
+            public IntPtr input; public IntPtr output; public IntPtr error;
+        }
+        [StructLayout(LayoutKind.Sequential)]
+        private struct ProcessInformation { public IntPtr process; public IntPtr thread; public int processId; public int threadId; }
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern bool CreateProcessW(string application, System.Text.StringBuilder commandLine, IntPtr processAttributes,
+            IntPtr threadAttributes, bool inheritHandles, int flags, IntPtr environment, string currentDirectory,
+            ref StartupInfo startupInfo, out ProcessInformation information);
+        [DllImport("kernel32.dll")] private static extern int WaitForSingleObject(IntPtr handle, int milliseconds);
+        [DllImport("kernel32.dll")] private static extern bool GetExitCodeProcess(IntPtr process, out int code);
+        [DllImport("kernel32.dll")] private static extern bool CloseHandle(IntPtr handle);
+        public static int Run(string application, string commandLine, string environmentBlock) {
+            StartupInfo startup = new StartupInfo();
+            startup.cb = Marshal.SizeOf(typeof(StartupInfo));
+            ProcessInformation information;
+            IntPtr block = Marshal.StringToHGlobalUni(environmentBlock);
+            try {
+                // CREATE_UNICODE_ENVIRONMENT and CREATE_NO_WINDOW
+                if (!CreateProcessW(application, new System.Text.StringBuilder(commandLine), IntPtr.Zero, IntPtr.Zero, false,
+                        0x400 | 0x08000000, block, null, ref startup, out information)) {
+                    throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+                }
+                WaitForSingleObject(information.process, 60000);
+                int code;
+                GetExitCodeProcess(information.process, out code);
+                CloseHandle(information.thread);
+                CloseHandle(information.process);
+                return code;
+            }
+            finally { Marshal.FreeHGlobal(block); }
+        }
+    }
+}
+'@
+        }
+        $child = @'
+param($ReleaseFile, $Out)
+try {
+    . $ReleaseFile
+    # Without both spellings in the environment .NET can list it, and the test would show nothing.
+    $twice = $false
+    # PowerShell hides an exception of a property, not one of the method behind it.
+    try { $null = (New-Object System.Diagnostics.ProcessStartInfo).get_EnvironmentVariables() }
+    catch { $twice = $true }
+    $cmd = [System.IO.Path]::Combine([System.Environment]::SystemDirectory, 'cmd.exe')
+    $text = '{0}|{1}' -f $twice, (Start-SwReleaseProcess -FilePath $cmd -CommandLine '/d /c exit 5')
+}
+catch { $text = '{0}|{1}' -f $twice, $_.Exception.Message }
+[System.IO.File]::WriteAllText($Out, $text)
+'@
+        $script = [System.IO.Path]::Combine($script:Folder, 'twice.ps1')
+        $out = [System.IO.Path]::Combine($script:Folder, 'twice.txt')
+        [System.IO.File]::WriteAllText($script, $child)
+        $block = New-Object System.Text.StringBuilder
+        foreach ($entry in [System.Environment]::GetEnvironmentVariables().GetEnumerator()) {
+            if ($entry.Key -eq 'Path' -or $entry.Key -eq 'PSModulePath') { continue }
+            $null = $block.Append($entry.Key + '=' + $entry.Value + [char]0)
+        }
+        $null = $block.Append('Path=' + $env:PATH + [char]0)
+        $null = $block.Append('PATH=' + $env:PATH + [char]0)
+        $null = $block.Append([char]0)
+        $program = [System.IO.Path]::Combine([System.Environment]::SystemDirectory, 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+        $line = '"{0}" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{1}" "{2}" "{3}"' -f $program, $script, $script:ReleaseFile, $out
+        $null = [SweeprTest.RawProcess]::Run($program, $line, $block.ToString())
+        [System.IO.File]::ReadAllText($out) | Should -BeExactly 'True|5'
     }
 
     It 'S-13 [W] does not start a powershell.exe of the current folder or of PATH' -Skip:(-not $script:HostIsWindows) {
