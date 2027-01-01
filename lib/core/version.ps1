@@ -90,12 +90,3 @@ function Repair-SwModuleSearchPath {
 
     $env:PSModulePath = [string]::Join(';', $kept.ToArray())
 }
-
-# Old name, kept as a forwarding function (not an alias, so test mocks of either name behave).
-function Repair-SweeprModulePath {
-    param(
-        [ValidateSet('Desktop', 'Core')]
-        [string]$Edition
-    )
-    Repair-SwModuleSearchPath @PSBoundParameters
-}

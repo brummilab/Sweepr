@@ -1,13 +1,11 @@
 # Sweepr - tests for lib\core\version.ps1
 #
-# Written from the spec only. Covers rules V-1 to V-12, the load contract (2.1) and the transition
-# name (L7-1: the old name stays as a forwarding function, not an alias).
+# Written from the spec only. Covers rules V-1 to V-12 and the load contract (2.1).
 #
 # Interface pinned here (spec 2.2, L7):
 #   Get-SwInstalledVersion -RootDir <path> [-DefaultVersion <text>]   version string (V-1 to V-6)
 #   Repair-SwModuleSearchPath [-Edition <Desktop|Core>]               cleans $env:PSModulePath (V-7 to V-12)
 #   $script:SwFallbackVersion                                          built-in fallback = repo VERSION (V-5)
-#   Repair-SweeprModulePath                                            old name, forwarding function
 #   L7-5: an unreadable VERSION stays an error; without SystemRoot C:\Windows is used; loading the file
 #   does not switch on strict mode in the caller's scope.
 #
@@ -32,21 +30,20 @@ BeforeAll {
         return $root
     }
 
-    # Runs Repair-SwModuleSearchPath (or the old name) with a given PSModulePath and SystemRoot and puts both
+    # Runs Repair-SwModuleSearchPath with a given PSModulePath and SystemRoot and puts both
     # back before returning the result, so the test process keeps a working module path.
     function script:Invoke-ModulePathRepair {
         param(
             [AllowNull()][string]$ModulePath,
             [AllowNull()][string]$SystemRoot = 'C:\Windows',
-            [string]$Edition,
-            [string]$Command = 'Repair-SwModuleSearchPath'
+            [string]$Edition
         )
         $savedPath = $env:PSModulePath
         $savedRoot = $env:SystemRoot
         try {
             $env:PSModulePath = $ModulePath
             $env:SystemRoot = $SystemRoot
-            $output = if ($Edition) { & $Command -Edition $Edition } else { & $Command }
+            $output = if ($Edition) { Repair-SwModuleSearchPath -Edition $Edition } else { Repair-SwModuleSearchPath }
             return [pscustomobject]@{ Path = $env:PSModulePath; Output = @($output) }
         }
         finally {
@@ -305,31 +302,5 @@ Describe 'Repair-SwModuleSearchPath' {
             $after = try { [Environment]::GetEnvironmentVariable('PSModulePath', $target) } catch { '<unavailable>' }
             $after | Should -Be $before[$target]
         }
-    }
-}
-
-Describe 'Sw version transition names (L7-1)' {
-    It 'Keeps <Name> as a function, not an alias' -ForEach @(
-        @{ Name = 'Repair-SweeprModulePath' }
-    ) {
-        $command = Get-Command -Name $Name -ErrorAction Stop
-        $command.CommandType | Should -Be 'Function'
-        Get-Alias -Name $Name -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
-    }
-
-    It 'Repair-SweeprModulePath gives the same result as Repair-SwModuleSearchPath for <Edition>' -ForEach @(
-        @{ Edition = 'Desktop' }
-        @{ Edition = 'Core' }
-    ) {
-        $in = 'C:\Program Files\PowerShell\7\Modules;D:\a;;D:\b'
-        $old = Invoke-ModulePathRepair -ModulePath $in -Edition $Edition -Command 'Repair-SweeprModulePath'
-        $new = Invoke-ModulePathRepair -ModulePath $in -Edition $Edition
-        $old.Path | Should -BeExactly $new.Path
-    }
-
-    It 'Repair-SweeprModulePath forwards to Repair-SwModuleSearchPath' {
-        Mock Repair-SwModuleSearchPath { }
-        Repair-SweeprModulePath -Edition Core
-        Should -Invoke Repair-SwModuleSearchPath -Times 1 -Exactly -ParameterFilter { $Edition -eq 'Core' }
     }
 }
