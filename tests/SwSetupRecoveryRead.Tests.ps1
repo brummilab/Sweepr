@@ -531,7 +531,7 @@ Describe 'Setup recovery: what belongs to Sweepr' {
         [System.IO.Directory]::Delete((Get-Item2 $root 'lib/core'), $true)
         New-Link (Get-Item2 $root 'lib/core') $elsewhere
         $content = Get-Content2 $root
-        @(@($content.Foreign) | Where-Object { $_ -match '^lib/(core/?)?$' }).Count | Should -Be 1
+        @(@($content.Foreign) | Where-Object { $_ -match '^lib/(core)?$' }).Count | Should -Be 1
         @(@($content.Own) + @($content.Changed) | Where-Object { $_ -like 'lib/*' }).Count | Should -Be 0
         @(@($content.Foreign) | Where-Object { $_ -like 'lib/core/?*' }).Count | Should -Be 0
     }
@@ -544,8 +544,34 @@ Describe 'Setup recovery: what belongs to Sweepr' {
         [System.IO.Directory]::Delete((Get-Item2 $root 'bin'), $true)
         New-Link (Get-Item2 $root 'bin') $elsewhere
         $content = Get-Content2 $root
-        @(@($content.Foreign) | Where-Object { $_ -match '^bin/?$' }).Count | Should -Be 1
+        @(@($content.Foreign) | Where-Object { $_ -like 'bin*' }) | Should -BeExactly @('bin')
         @(@($content.Own) + @($content.Changed) | Where-Object { $_ -like 'bin*' }).Count | Should -Be 0
+    }
+
+    It 'LA-9 names a linked folder beside own files without a slash' {
+        $root = New-Work
+        $elsewhere = New-Work
+        Add-File $elsewhere 'base.ps1'
+        Add-File $root 'sweepr.ps1'
+        Add-File $root 'lib/own.ps1'
+        New-Link (Get-Item2 $root 'lib/core') $elsewhere
+        $content = Get-SwSetupContent -Folder $root -FileList (New-Table @('lib/core/base.ps1', 'lib/own.ps1', 'sweepr.ps1'))
+        @($content.Foreign) | Should -BeExactly @('lib/core')
+        @($content.Missing) | Should -BeExactly @('lib/core/base.ps1')
+        Get-Sorted $content.Own | Should -Be (Get-Sorted @('lib/own.ps1', 'sweepr.ps1'))
+    }
+
+    It 'LA-9 counts listed files behind the linked folder <Relative> as missing' -ForEach @(
+        @{ Relative = 'bin'; Behind = @('bin/analyze.exe', 'bin/clean.ps1') }
+        @{ Relative = 'lib/core'; Behind = @('lib/core/base.ps1') }
+    ) {
+        $root = New-Installation
+        $moved = Join-Path (New-Work) 'moved'
+        [System.IO.Directory]::Move((Get-Item2 $root $Relative), $moved)
+        New-Link (Get-Item2 $root $Relative) $moved
+        $content = Get-Content2 $root
+        Get-Sorted $content.Missing | Should -Be (Get-Sorted $Behind)
+        @(@($content.Own) + @($content.Changed) | Where-Object { $Behind -contains $_ }).Count | Should -Be 0
     }
 
     It 'S-4 names a link with the name of a program as foreign' {
@@ -553,7 +579,7 @@ Describe 'Setup recovery: what belongs to Sweepr' {
         $elsewhere = New-Work
         New-Link (Get-Item2 $root 'bin/status.exe') $elsewhere
         $content = Get-Content2 $root
-        @(@($content.Foreign) | Where-Object { $_ -match '^bin/status\.exe/?$' }).Count | Should -Be 1
+        @($content.Foreign) | Should -BeExactly @('bin/status.exe')
         @(@($content.Own) | Where-Object { $_ -like 'bin/status.exe*' }).Count | Should -Be 0
     }
 
@@ -693,6 +719,25 @@ Describe 'Setup recovery: removing one entry' {
         Add-File $script:Work $Relative
         { Remove-SwSetupEntry -Path (Join-Path $script:Work 'folder') } | Should -Throw
         [System.IO.File]::ReadAllText((Get-Item2 $script:Work $Relative)) | Should -BeExactly 'content'
+    }
+
+    It 'S-5 takes <Label> for done' -ForEach @(
+        @{ Label = 'a file that is not there'; Relative = 'gone.txt' }
+        @{ Label = 'an entry in a folder that is not there'; Relative = 'gone/deeper/a.txt' }
+        @{ Label = 'a missing name with brackets that another name would match'; Relative = 'a[1].txt' }
+    ) {
+        Add-File $script:Work 'a1.txt'
+        $output = @(Remove-SwSetupEntry -Path (Get-Item2 $script:Work $Relative))
+        $output.Count | Should -Be 0
+        @([System.IO.Directory]::GetFileSystemEntries($script:Work)).Count | Should -Be 1
+        [System.IO.File]::ReadAllText((Join-Path $script:Work 'a1.txt')) | Should -BeExactly 'content'
+    }
+
+    It 'S-5 removes the same entry twice without an error' {
+        Add-File $script:Work 'a.txt'
+        Remove-SwSetupEntry -Path (Join-Path $script:Work 'a.txt')
+        Remove-SwSetupEntry -Path (Join-Path $script:Work 'a.txt')
+        Test-Entry (Join-Path $script:Work 'a.txt') | Should -BeFalse
     }
 
     It 'S-5 clears the write protection of a file before it removes it' {
