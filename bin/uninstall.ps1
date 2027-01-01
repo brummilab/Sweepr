@@ -751,7 +751,7 @@ function Invoke-SwUninstallMain {
     catch {
         # After an exception nothing may reach standard output, not even a list that was already built.
         $script:SwUninstallListJson = $null
-        $message = 'sw uninstall failed: ' + [regex]::Replace([string]$_.Exception.Message, '[\x00-\x1F\x7F-\x9F]', ' ')
+        $message = 'sw uninstall failed: ' + (ConvertTo-SwUninstallText -Text ([string]$_.Exception.Message))
         if ($asJson) { Write-SwDiagnosticLine -Message $message }
         else { Write-SwError $message }
         return 1
