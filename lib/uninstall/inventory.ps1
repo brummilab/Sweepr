@@ -639,6 +639,23 @@ function Get-SwUninstallSystemFolder {
     return [string][System.Environment]::SystemDirectory
 }
 
+function Get-SwUninstallProgramData {
+    # The registered ProgramData folder, or nothing. GetFolderPath builds this one folder from variables
+    # of the process.
+    try {
+        $key = Read-SwRegistryKey -Hive 'LocalMachine' -Path 'SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList'
+        if ($null -eq $key) { return }
+        $found = @($key.Values | Where-Object { $_.Name -eq 'ProgramData' -and $_.Kind -in 'String', 'ExpandString' })
+        if ($found.Count -ne 1) { return }
+        $text = [string]$found[0].Data
+        $marker = '%SystemDrive%'
+        $drive = Get-SwUninstallMachineVariable -Name 'SystemDrive'
+        if ($drive -and $text.StartsWith($marker, [System.StringComparison]::OrdinalIgnoreCase)) { $text = $drive + $text.Substring($marker.Length) }
+        if ($text -match '^[A-Za-z]:\\' -and $text.IndexOf('%') -lt 0) { return $text }
+    }
+    catch { Write-SwDebug ('the ProgramData folder cannot be read: ' + $_.Exception.Message) }
+}
+
 function Get-SwUninstallMachineVariable {
     <#
     .SYNOPSIS
@@ -660,7 +677,7 @@ function Get-SwUninstallMachineVariable {
         'ProgramW6432' { if ([System.Environment]::Is64BitProcess) { $value = [System.Environment]::GetFolderPath('ProgramFiles') } }
         'CommonProgramFiles' { $value = [System.Environment]::GetFolderPath('CommonProgramFiles') }
         'CommonProgramFiles(x86)' { $value = [System.Environment]::GetFolderPath('CommonProgramFilesX86') }
-        'ProgramData' { $value = [System.Environment]::GetFolderPath('CommonApplicationData') }
+        'ProgramData' { $value = Get-SwUninstallProgramData }
     }
     if ([string]::IsNullOrEmpty($value)) { return $null }
     return $value

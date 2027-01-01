@@ -2,7 +2,8 @@
 # (-Machine and Get-SwUninstallMachineVariable) and an unquoted command with two possible programs. The product code of a
 # machine entry in lib\uninstall\removal.ps1 follows the same rule and is tested here too.
 #
-# Seams used with Mock: Get-SwUninstallMachineVariable, Get-SwUninstallSystemFolder, Test-SwUninstallFixedDrive.
+# Seams used with Mock: Get-SwUninstallMachineVariable, Get-SwUninstallSystemFolder, Test-SwUninstallFixedDrive and
+# Read-SwRegistryKey.
 #
 # Platform notes:
 #   - No test needs real Windows. Paths are built below TestDrive with the separator of the host.
@@ -163,6 +164,80 @@ Describe 'Uninstall inventory: machine values (UB-1a)' {
     It 'UB-1a has no machine value for <_>' -ForEach @('LOCALAPPDATA', 'USERPROFILE', 'APPDATA', 'TEMP', 'SWTEST_DIR') {
         Set-TestVariable $_ $script:Foreign
         Get-SwUninstallMachineVariable -Name $_ | Should -BeNullOrEmpty
+    }
+}
+
+# The registered value stands in for the registry of the host.
+Describe 'Uninstall inventory: the ProgramData folder of the machine' {
+    BeforeEach {
+        $script:Data = '%SystemDrive%\ProgramData'
+        $script:Kind = 'ExpandString'
+        Mock Get-SwUninstallSystemFolder { 'E:\Windows\System32' }
+        Mock Read-SwRegistryKey { [pscustomobject]@{ Values = @([pscustomobject]@{ Name = 'ProgramData'; Kind = $script:Kind; Data = $script:Data }); SubKeyNames = @() } }
+        Set-TestVariable 'SystemDrive' 'X:'
+        Set-TestVariable 'ProgramData' 'X:\foreign'
+    }
+    AfterEach { Restore-TestVariables }
+
+    It 'writes the drive of Windows for a leading %SystemDrive% in <Data>' -ForEach @(
+        @{ Data = '%SystemDrive%\ProgramData' }
+        @{ Data = '%systemdrive%\ProgramData' }
+    ) {
+        $script:Data = $Data
+        Get-SwUninstallMachineVariable -Name 'ProgramData' | Should -BeExactly 'E:\ProgramData'
+    }
+
+    It 'takes a fixed path as it is registered, as <Kind>' -ForEach @(@{ Kind = 'String' }, @{ Kind = 'ExpandString' }) {
+        $script:Kind = $Kind
+        $script:Data = 'D:\ProgramData'
+        Get-SwUninstallMachineVariable -Name 'ProgramData' | Should -BeExactly 'D:\ProgramData'
+    }
+
+    It 'reads the profile list of the machine' {
+        [void](Get-SwUninstallMachineVariable -Name 'ProgramData')
+        Should -Invoke Read-SwRegistryKey -Times 1 -Exactly -ParameterFilter {
+            $Hive -ceq 'LocalMachine' -and $Path -eq 'SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList'
+        }
+    }
+
+    It 'has no value when the key does not exist' {
+        Mock Read-SwRegistryKey { $null }
+        Get-SwUninstallMachineVariable -Name 'ProgramData' | Should -BeNullOrEmpty
+    }
+
+    It 'has no value when the key has no such value' {
+        Mock Read-SwRegistryKey { [pscustomobject]@{ Values = @(); SubKeyNames = @() } }
+        Get-SwUninstallMachineVariable -Name 'ProgramData' | Should -BeNullOrEmpty
+    }
+
+    It 'has no value when the key cannot be read' {
+        Mock Read-SwRegistryKey { throw 'access denied' }
+        Get-SwUninstallMachineVariable -Name 'ProgramData' | Should -BeNullOrEmpty
+    }
+
+    It 'has no value for <Data>' -ForEach @(
+        @{ Data = '%SWTEST_DIR%\ProgramData' }
+        @{ Data = '%ProgramData%' }
+        @{ Data = '%SystemDrive%\%SWTEST_DIR%' }
+        @{ Data = 'D:\%SystemDrive%\ProgramData' }
+        @{ Data = '%SystemDrive%ProgramData' }
+        @{ Data = 'ProgramData' }
+        @{ Data = '\\server\share\ProgramData' }
+        @{ Data = '' }
+    ) {
+        Set-TestVariable 'SWTEST_DIR' 'D:\foreign'
+        $script:Data = $Data
+        Get-SwUninstallMachineVariable -Name 'ProgramData' | Should -BeNullOrEmpty
+    }
+
+    It 'has no value when the registered value is no text but <Kind>' -ForEach @(
+        @{ Kind = 'MultiString'; Data = @('D:\ProgramData') }
+        @{ Kind = 'Binary'; Data = [byte[]](68, 58, 92) }
+        @{ Kind = 'DWord'; Data = 1 }
+    ) {
+        $script:Kind = $Kind
+        $script:Data = $Data
+        Get-SwUninstallMachineVariable -Name 'ProgramData' | Should -BeNullOrEmpty
     }
 }
 
