@@ -821,8 +821,9 @@ function Complete-SwSetupSwap {
 function Repair-SwSetup {
     # Brings an interrupted update to an end, forward or back. Takes the lock itself, never throws and
     # writes nothing. It does not ask for the kind of session: it only takes files of the program folder to
-    # an earlier or complete state, and refusing would leave no way out.
-    param([string]$Root)
+    # an earlier or complete state, and refusing would leave no way out. Continues is for a caller that
+    # goes on after a way back, even when the router was replaced: it is told which version is active.
+    param([string]$Root, [switch]$Continues)
 
     $ErrorActionPreference = 'Stop'
     $result = [pscustomobject]@{ State = 'Idle'; Message = $null; RouterReplaced = $false; Kept = [string[]]@() }
@@ -904,7 +905,7 @@ function Repair-SwSetup {
             $result.State = 'Undone'
             $removeRoot = $journal.NewRoot
             # The running router is the one of the new version, so the command has to start again.
-            if ($undone.RouterReplaced) { $result.Message = 'An interrupted update was undone. Run the command again.' }
+            if ($undone.RouterReplaced -and -not $Continues) { $result.Message = 'An interrupted update was undone. Run the command again.' }
             elseif (-not [string]::Equals($journal.From, '-', [System.StringComparison]::Ordinal)) {
                 $result.Message = "An interrupted update was undone. Sweepr $($journal.From) is active."
             }
