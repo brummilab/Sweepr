@@ -173,6 +173,13 @@ BeforeAll {
         @(Get-Files (Join-Parts $work 'old')) | Should -BeNullOrEmpty
         @(Get-Files (Join-Parts $work 'back')) | Should -BeNullOrEmpty
     }
+    # A link at Path: to an existing folder, or to a folder that is gone again.
+    function script:New-FolderLink([string]$Path, [string]$Target, [switch]$Dangling) {
+        $kind = 'SymbolicLink'
+        if ($script:IsWindowsHost) { $kind = 'Junction' }
+        [void](New-Item -ItemType $kind -Path $Path -Target $Target)
+        if ($Dangling) { [System.IO.Directory]::Delete($Target) }
+    }
     $script:RealMove = $null
 }
 
@@ -839,5 +846,207 @@ Describe 'The tools of the new version on the way back (LB-7)' {
         @([System.IO.Directory]::GetFileSystemEntries($target)).Count | Should -Be 1
         Get-Program $root | Should -Be (Get-Expected $script:OldFiles)
         Assert-NoRest $root
+    }
+}
+
+Describe 'Something that appears where a folder belongs, after a stop on the way back (LB-7, LB-8)' {
+    BeforeAll {
+        # The way back has moved the new folder to back\ and ends before the old one is back. That folder
+        # holds a file of your own by then, and something else appears where it belongs.
+        function script:New-Between([string]$Folder, [string]$Kind) {
+            $done = 1
+            if ($Folder -eq 'bin') { $done = 2 }
+            $root = New-MidSwap -Done $done -JournalName 'undo.txt'
+            $place = Join-Parts $root $Folder
+            Move-Any $place (Join-Parts $root '.sweepr-update' 'back' $Folder)
+            Write-Text (Join-Parts $root '.sweepr-update' 'back' $Folder 'mein.txt') 'my own'
+            $outside = New-TestFolder
+            Write-Text (Join-Parts $outside 'there.txt') 'outside'
+            $content = '<link>'
+            switch ($Kind) {
+                'a file' { Write-Text $place 'my file'; $content = 'my file' }
+                'a link to a folder' { New-FolderLink $place $outside }
+                'a link without a target' { New-FolderLink $place (New-TestFolder) -Dangling }
+            }
+            return [pscustomobject]@{ Root = $root; Outside = $outside; Entry = "$Folder=$content" }
+        }
+        function script:Assert-Outside([string]$Outside) {
+            @(Get-Files $Outside) | Should -Be @('there.txt') -Because 'nothing goes through the link'
+            Read-Text (Join-Parts $Outside 'there.txt') | Should -BeExactly 'outside'
+        }
+        function script:Assert-AllThere($Case, [string]$Folder, [string]$Kind) {
+            $root = $Case.Root
+            Get-Program $root | Should -Be (Get-Expected $script:OldFiles)
+            Assert-NoRest $root
+            Assert-Outside $Case.Outside
+            $kept = @(Get-Kept $root)
+            @($kept | ForEach-Object { $_.Path + '=' + $_.Content } | Sort-Object) | Should -Be @(@($Case.Entry, "$Folder/mein.txt=my own") | Sort-Object)
+            if ($Kind -eq 'a link to a folder') {
+                $link = Join-Parts $root @($kept | Where-Object { $_.Path -eq $Folder })[0].Folder $Folder
+                Read-Text (Join-Parts $link 'there.txt') | Should -BeExactly 'outside' -Because 'it is still that link'
+            }
+        }
+    }
+
+    It 'Loses nothing when <Kind> stands where <Folder> belongs (LB-7, LB-8, S-1, S-4)' -ForEach @(
+        @{ Folder = 'lib'; Kind = 'a file' }
+        @{ Folder = 'lib'; Kind = 'a link without a target' }
+        @{ Folder = 'lib'; Kind = 'a link to a folder' }
+        @{ Folder = 'bin'; Kind = 'a file' }
+        @{ Folder = 'bin'; Kind = 'a link without a target' }
+        @{ Folder = 'bin'; Kind = 'a link to a folder' }
+    ) {
+        $case = New-Between $Folder $Kind
+        $result = Repair-SwSetup -Root $case.Root
+        if ($result.State -ne 'Undone') { $result = Repair-SwSetup -Root $case.Root }
+        $result.State | Should -BeExactly 'Undone' -Because $result.Message
+        Assert-AllThere $case $Folder $Kind
+    }
+
+    It 'Leaves <Kind> in its kept folder when the move after it fails, and finishes later (LB-8, S-1, S-4)' -ForEach @(
+        @{ Kind = 'a file' }
+        @{ Kind = 'a link without a target' }
+        @{ Kind = 'a link to a folder' }
+    ) {
+        $case = New-Between 'lib' $Kind
+        $script:RealMove = (Get-Command -Name Move-SwSetupEntry -CommandType Function).ScriptBlock
+        $script:Refuse = $true
+        Mock Move-SwSetupEntry {
+            if ($script:Refuse -and $Source -like '*mein.txt') { throw (New-Object System.IO.IOException('the file is in use')) }
+            & $script:RealMove -Source $Source -Destination $Destination -Seconds $Seconds
+        }
+        (Repair-SwSetup -Root $case.Root).State | Should -BeExactly 'Stuck'
+        @(Get-Kept $case.Root | ForEach-Object { $_.Path + '=' + $_.Content }) | Should -Be @($case.Entry)
+        Read-Text (Join-Parts $case.Root '.sweepr-update' 'back' 'lib' 'mein.txt') | Should -BeExactly 'my own'
+        Assert-Outside $case.Outside
+
+        $script:Refuse = $false
+        $result = Repair-SwSetup -Root $case.Root
+        $result.State | Should -BeExactly 'Undone' -Because $result.Message
+        Assert-AllThere $case 'lib' $Kind
+    }
+}
+
+Describe 'A file list that is a link (LB-7, LB-8)' {
+    BeforeAll {
+        # Replaces the list at Path by a link. What a link to a file points to is a correct list, and it is
+        # held without any sharing while the repair runs: whoever opens it does not get past it.
+        function script:Set-ListLink([string]$Path, [string]$Kind) {
+            $outside = New-TestFolder
+            $target = Join-Parts $outside 'list.txt'
+            [System.IO.File]::Move($Path, $target)
+            $case = [pscustomobject]@{ Outside = $outside; Target = $target; Text = (Read-Text $target); Made = $true }
+            switch ($Kind) {
+                'a link to a correct list' {
+                    try { [void](New-Item -ItemType SymbolicLink -Path $Path -Target $target -ErrorAction Stop) }
+                    catch { if (-not $script:IsWindowsHost) { throw }; $case.Made = $false }
+                }
+                'a link to a folder' { New-FolderLink $Path $outside }
+                'a link without a target' { New-FolderLink $Path (New-TestFolder) -Dangling }
+            }
+            return $case
+        }
+        function script:Invoke-Held($Case, [string]$Root) {
+            $stream = [System.IO.File]::Open($Case.Target, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::None)
+            try { return (Repair-SwSetup -Root $Root) }
+            finally { $stream.Dispose() }
+        }
+    }
+
+    It 'Deletes nothing and finishes the tidying when the old list is <Kind> (LB-8, S-2, S-4)' -ForEach @(
+        @{ Kind = 'a link to a correct list' }
+        @{ Kind = 'a link to a folder' }
+        @{ Kind = 'a link without a target' }
+    ) {
+        $root = New-Swapped
+        $case = Set-ListLink (Join-Parts $root '.sweepr-update' 'old' 'sweepr-files.txt') $Kind
+        if (-not $case.Made) { Set-ItResult -Skipped -Because 'this account cannot create a link to a file'; return }
+        $result = Invoke-Held $case $root
+        $result.State | Should -BeExactly 'Finished' -Because $result.Message
+        Get-Program $root | Should -Be (Get-Expected $script:NewFiles)
+        Assert-NoRest $root
+        $kept = @(Get-Kept $root | ForEach-Object { $_.Path + '=' + $_.Content })
+        foreach ($name in $script:OldFiles.Keys) { $kept | Should -Contain ($name + '=' + $script:OldFiles[$name]) }
+        $kept | Should -Contain 'sweepr-files.txt=<link>'
+        Read-Text $case.Target | Should -BeExactly $case.Text
+        @(Get-Files $case.Outside) | Should -Be @('list.txt')
+    }
+
+    It 'Takes the update back and deletes nothing on the word of a new list that is <Kind> (LB-7, S-2, S-4)' -ForEach @(
+        @{ Kind = 'a link to a correct list' }
+        @{ Kind = 'a link to a folder' }
+        @{ Kind = 'a link without a target' }
+    ) {
+        $root = New-MidSwap -Done 10 -JournalName 'undo.txt'
+        $case = Set-ListLink (Join-Parts $root 'sweepr-files.txt') $Kind
+        if (-not $case.Made) { Set-ItResult -Skipped -Because 'this account cannot create a link to a file'; return }
+        $result = Invoke-Held $case $root
+        $result.State | Should -BeExactly 'Undone' -Because $result.Message
+        Get-Program $root | Should -Be (Get-Expected $script:OldFiles)
+        Assert-NoRest $root
+        $kept = @(Get-Kept $root | ForEach-Object { $_.Path + '=' + $_.Content })
+        foreach ($name in 'VERSION', 'install.ps1', 'LICENSE', 'bin/clean.ps1', 'lib/core/base.ps1', 'lib/core/ui.ps1') {
+            $kept | Should -Contain ($name + '=' + $script:NewFiles[$name])
+        }
+        $kept | Should -Contain 'sweepr-files.txt=<link>'
+        Read-Text $case.Target | Should -BeExactly $case.Text
+        @(Get-Files $case.Outside) | Should -Be @('list.txt')
+    }
+}
+
+Describe 'A journal that cannot be read on the way back (LB-7, LB-9)' {
+    BeforeAll {
+        # A reason that names the journal, as part of the message of an update that could not be undone yet.
+        function script:Get-StuckPattern([string]$Root) {
+            return '^The update failed and could not be undone yet: .*(swap|undo)\.txt.*\. Close other programs that use ' + [regex]::Escape($Root) + ' and run sw again\.$'
+        }
+    }
+    AfterEach {
+        if ($script:Held) { $script:Held.Dispose(); $script:Held = $null }
+    }
+
+    It 'Says which file it could not read and changes nothing with <Journal> (LB-7)' -ForEach @(
+        @{ Journal = 'swap.txt' }
+        @{ Journal = 'undo.txt' }
+    ) {
+        $root = New-MidSwap -Done 10 -JournalName $Journal
+        $before = Get-Snapshot $root
+        $script:Held = [System.IO.File]::Open((Join-Parts $root '.sweepr-update' $Journal), [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::None)
+        $result = Invoke-Undo $root
+        $script:Held.Dispose()
+        $script:Held = $null
+        $result.Success | Should -BeFalse
+        $result.Message | Should -Match (Get-StuckPattern $root)
+        @($result.Kept) | Should -BeNullOrEmpty
+        Get-Snapshot $root | Should -Be $before
+    }
+
+    It 'Is Stuck with a reason, or done, when the journal is held from its reading number <_> on (LB-9)' -ForEach @(1, 2, 3, 4, 5, 6) {
+        $script:Held = $null
+        # Everything but the router is swapped: the update can only go back.
+        $root = New-MidSwap -Done 9
+        $before = Get-Snapshot $root
+        $script:RealRead = (Get-Command -Name Read-SwSetupJournal -CommandType Function).ScriptBlock
+        $script:Reads = 0
+        $script:From = $_
+        Mock Read-SwSetupJournal {
+            $script:Reads++
+            $file = Join-Parts $Root '.sweepr-update' 'swap.txt'
+            if ($script:Reads -ge $script:From -and -not $script:Held -and [System.IO.File]::Exists($file)) {
+                $script:Held = [System.IO.File]::Open($file, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::None)
+            }
+            & $script:RealRead -Root $Root
+        }
+        $result = Repair-SwSetup -Root $root
+        if ($script:Held) { $script:Held.Dispose(); $script:Held = $null }
+        if ($result.State -eq 'Undone') {
+            Get-Program $root | Should -Be (Get-Expected $script:OldFiles)
+            Assert-NoRest $root
+        }
+        else {
+            $result.State | Should -BeExactly 'Stuck'
+            $result.Message | Should -Match (Get-StuckPattern $root)
+            Get-Snapshot $root | Should -Be $before
+        }
     }
 }
