@@ -145,7 +145,7 @@ function Test-SwSetupOwnShortcut {
 }
 
 function New-SwSetupShortcut {
-    # Created or Failed. A shortcut of another folder is left as it is.
+    # Created, Unchanged or Failed. A shortcut of another folder is left as it is.
     param([Parameter(Mandatory = $true)][string]$Folder)
 
     try {
@@ -154,19 +154,22 @@ function New-SwSetupShortcut {
         $userProfile = Get-SwSetupKnownFolder -Name Profile
         if ($null -eq $path -or $null -eq $system -or $null -eq $userProfile) { return 'Failed' }
         if (-not (Test-SwSetupUnlinked -Path $path)) { return 'Failed' }
-        if ([System.IO.File]::Exists($path) -and -not (Test-SwSetupOwnShortcut -Shortcut (Get-SwSetupShortcut) -Folder $Folder)) { return 'Failed' }
-        $target = [System.IO.Path]::Combine($system, 'WindowsPowerShell', 'v1.0', 'powershell.exe')
         $arguments = '-NoExit -ExecutionPolicy Bypass -File "' + [System.IO.Path]::Combine($Folder, 'sweepr.ps1') + '"'
+        if ([System.IO.File]::Exists($path)) {
+            $present = Get-SwSetupShortcut
+            if (-not (Test-SwSetupOwnShortcut -Shortcut $present -Folder $Folder)) { return 'Failed' }
+            if ([string]::Equals($present.Arguments, $arguments, [System.StringComparison]::OrdinalIgnoreCase)) { return 'Unchanged' }
+        }
+        $target = [System.IO.Path]::Combine($system, 'WindowsPowerShell', 'v1.0', 'powershell.exe')
         # The profile as working folder, so that the window does not hold the program folder open.
         Write-SwSetupShortcutFile -Path $path -Target $target -Arguments $arguments -WorkingDirectory $userProfile
 
-        # Characters outside the code page of Windows are stored as others: such a shortcut is taken back.
-        $written = $null
-        try { $written = Get-SwSetupShortcut }
-        catch { Write-SwDebug ('the new shortcut cannot be read: ' + $_.Exception.Message) }
-        if ($null -ne $written -and
-            [string]::Equals($written.Target, $target, [System.StringComparison]::OrdinalIgnoreCase) -and
-            [string]::Equals($written.Arguments, $arguments, [System.StringComparison]::OrdinalIgnoreCase)) { return 'Created' }
+        # Characters outside the code page of Windows are stored as others: such a shortcut is taken back. The
+        # target is not compared, because Windows may spell it differently. A file that cannot be read right
+        # after writing may well be correct and stays.
+        $written = Get-SwSetupShortcut
+        if ($null -eq $written) { return 'Failed' }
+        if ([string]::Equals($written.Arguments, $arguments, [System.StringComparison]::OrdinalIgnoreCase)) { return 'Created' }
         Remove-SwSetupEntry -Path $path
         return 'Failed'
     }
