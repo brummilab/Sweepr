@@ -135,7 +135,7 @@ function Get-SwUninstallSpellings {
     $Path
     if ([System.IO.Directory]::Exists($Path) -or [System.IO.File]::Exists($Path)) {
         $final = Resolve-SwSafePath -Path $Path
-        if ($final) { $final }
+        if ($final -and -not [string]::Equals($final, $Path, [System.StringComparison]::OrdinalIgnoreCase)) { $final }
     }
 }
 
@@ -218,9 +218,14 @@ function Get-SwUninstallValueText {
 }
 
 function ConvertTo-SwUninstallInstallFolder {
-    # InstallLocation as registered, cleaned, or $null when it names no usable folder.
-    param([string]$Value)
+    # InstallLocation as registered, cleaned, or $null when it names no usable folder. Machine: as in
+    # Get-SwUninstallIconFile.
+    param([string]$Value, [switch]$Machine)
 
+    if ($Machine) {
+        $Value = Expand-SwUninstallMachineText -Text $Value
+        if ($Value -match '%[^%]+%') { return $null }
+    }
     return (Get-SwUninstallValidFolder -Path (Get-SwUninstallValueText -Value $Value))
 }
 
@@ -621,7 +626,13 @@ function Get-SwUninstallHostPaths {
 }
 
 function Get-SwUninstallHostSpellings {
-    foreach ($path in @(Get-SwUninstallHostPaths)) { Get-SwUninstallSpellings -Path $path }
+    # The own program file is listed twice, and a parent may run the same one.
+    $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($path in @(Get-SwUninstallHostPaths)) {
+        foreach ($spelling in @(Get-SwUninstallSpellings -Path $path)) {
+            if ($seen.Add($spelling)) { $spelling }
+        }
+    }
 }
 
 function Get-SwUninstallSystemFolder {
@@ -896,7 +907,8 @@ function ConvertTo-SwUninstallCandidate {
     param($Entry)
 
     $values = $Entry.Values
-    $folder = ConvertTo-SwUninstallInstallFolder -Value (Get-SwUninstallText -Values $values -Name 'InstallLocation')
+    $folder = ConvertTo-SwUninstallInstallFolder -Value (Get-SwUninstallText -Values $values -Name 'InstallLocation') `
+        -Machine:($Entry.KeyPath -like 'HKEY_LOCAL_MACHINE\*')
     $kilobytes = Get-SwUninstallEstimatedKilobytes -Values $values
     $score = 0
     if ($null -ne $folder) { $score += 4 }
@@ -987,13 +999,14 @@ function Test-SwUninstallHostsSweepr {
     # holds the host paths in all their spellings.
     param([object[]]$Members, [string[]]$HostPaths)
 
+    $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     foreach ($member in @($Members)) {
         $folders = @($member.Folder)
         $icon = Get-SwUninstallIconFile -Value (Get-SwUninstallText -Values $member.Entry.Values -Name 'DisplayIcon') `
             -Machine:($member.Entry.KeyPath -like 'HKEY_LOCAL_MACHINE\*')
         if ($null -ne $icon) { $folders += Get-SwUninstallValidFolder -Path (Get-SwUninstallParent -Path $icon) }
         foreach ($folder in $folders) {
-            if ([string]::IsNullOrEmpty($folder)) { continue }
+            if ([string]::IsNullOrEmpty($folder) -or -not $seen.Add($folder)) { continue }
             foreach ($spelling in @(Get-SwUninstallSpellings -Path $folder)) {
                 # A blocked folder such as the system folder would claim the shell that lies below it.
                 if ((Test-SwUninstallFolderName -Path $spelling) -eq 'Blocked') { continue }
@@ -1021,7 +1034,8 @@ function Test-SwUninstallRegistration {
     foreach ($field in 'UninstallString', 'QuietUninstallString') {
         if (-not [string]::Equals((Get-SwUninstallText -Values $values -Name $field), $Program.$field, $ordinal)) { return $false }
     }
-    $folder = ConvertTo-SwUninstallInstallFolder -Value (Get-SwUninstallText -Values $values -Name 'InstallLocation')
+    $folder = ConvertTo-SwUninstallInstallFolder -Value (Get-SwUninstallText -Values $values -Name 'InstallLocation') `
+        -Machine:($found[0].KeyPath -like 'HKEY_LOCAL_MACHINE\*')
     if (-not [string]::Equals($folder, $Program.InstallLocation, $ordinal)) { return $false }
     if (((Get-SwUninstallNumber -Values $values -Name 'WindowsInstaller') -ne 0) -ne $Program.WindowsInstaller) { return $false }
     $member = ConvertTo-SwUninstallCandidate -Entry $found[0]
@@ -1342,7 +1356,8 @@ function Test-SwUninstallStrayLocation {
 
 function New-SwUninstallClaim {
     # What one registration claims: its texts and the folders, without the blocked ones. An existing
-    # folder stands there in both spellings; Complete turns $false when the final one cannot be told.
+    # folder stands there in both spellings; Complete, where given, turns $false when the final one
+    # cannot be told.
     param([string]$KeyPath, [string[]]$Texts, [string[]]$Folders, [ref]$Complete)
 
     $all = @($Folders) + @(foreach ($text in @($Texts)) { Get-SwUninstallTextFolders -Text $text })
@@ -1350,7 +1365,8 @@ function New-SwUninstallClaim {
             $spellings = @($folder)
             $final = Resolve-SwUninstallFolder -Path $folder
             if ($null -eq $final) {
-                if ((Test-SwUninstallPresent -Path $folder) -and (Test-SwUninstallFolderName -Path $folder) -ne 'Blocked') { $Complete.Value = $false }
+                if ($null -ne $Complete -and (Test-SwUninstallPresent -Path $folder) -and
+                    (Test-SwUninstallFolderName -Path $folder) -ne 'Blocked') { $Complete.Value = $false }
             }
             elseif ($final -ne $folder -and [System.IO.Directory]::Exists($folder)) { $spellings += $final }
             $spellings | Where-Object { (Test-SwUninstallFolderName -Path $_) -ne 'Blocked' }
@@ -1400,7 +1416,8 @@ function Get-SwUninstallOwnership {
         if (Test-SwUninstallStrayLocation -Value $location) { $complete = $false }
         $folder = ConvertTo-SwUninstallInstallFolder -Value $location
         $full = [string](Get-SwUninstallProperty -Object $package -Name 'PackageFullName')
-        $claims.Add((New-SwUninstallClaim -KeyPath ('package:' + $full) -Texts @() -Folders @($folder) -Complete ([ref]$complete)))
+        # Windows registers this folder in its full spelling and may never let it be resolved.
+        $claims.Add((New-SwUninstallClaim -KeyPath ('package:' + $full) -Texts @() -Folders @($folder)))
     }
 
     try {
