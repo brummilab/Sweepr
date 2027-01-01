@@ -111,11 +111,12 @@ BeforeAll {
     }
     # A new installation that stopped before sweepr.ps1.
     function script:New-HalfFirstInstall {
+        param([string]$RootKind = 'new')
         $root = New-TestFolder
         $work = Join-Parts $root '.sweepr-update'
         Write-Program (Join-Parts $work 'new') $script:NewFiles
         $units = @('add lib', 'add bin', 'add VERSION', 'add sweepr-files.txt', 'add sw.cmd', 'first sweepr.ps1')
-        Write-Journal $root $units 'swap.txt' 'new' '-'
+        Write-Journal $root $units 'swap.txt' $RootKind '-'
         foreach ($unit in $units[0..4]) { Invoke-Unit $root $unit }
         return $root
     }
@@ -304,6 +305,158 @@ Describe 'What Repair-SwSetup does (LB-9)' {
         Get-Entries $target | Should -Be $before
     }
 
+    It 'Is Blocked and changes nothing when <Name> is a <Shape> and <Journal> is there (LB-9, S-4)' -ForEach @(
+        foreach ($folder in 'new', 'old', 'back', 'copy') {
+            foreach ($journalName in 'swap.txt', 'undo.txt', 'cleanup.txt') {
+                foreach ($shape in 'link', 'file') { @{ Name = $folder; Shape = $shape; Journal = $journalName } }
+            }
+        }
+    ) {
+        $root = New-Swapped $Journal
+        $folder = Join-Parts $root '.sweepr-update' $Name
+        $target = Join-Parts (New-TestFolder) 'elsewhere'
+        if ([System.IO.Directory]::Exists($folder)) { [System.IO.Directory]::Move($folder, $target) }
+        Write-Text (Join-Parts $target 'important.txt') 'important'
+        if ($Shape -eq 'file') { Write-Text $folder 'mine' }
+        else {
+            $kind = 'SymbolicLink'
+            if ($script:IsWindowsHost) { $kind = 'Junction' }
+            [void](New-Item -ItemType $kind -Path $folder -Target $target)
+        }
+        $before = Get-Entries $root
+        $behind = Get-Entries $target
+        $result = Repair-SwSetup -Root $root
+        $result.State | Should -BeExactly 'Blocked'
+        $result.Message | Should -Match $script:MsgBlocked
+        Get-Entries $root | Should -Be $before
+        Get-Entries $target | Should -Be $behind
+    }
+
+    It 'Looks for links again once it has the lock: <Case> becomes one while it is taken (LB-2, S-4)' -ForEach @(
+        @{ Case = 'the work folder' }
+        @{ Case = 'the program folder' }
+    ) {
+        $root = New-MidSwap -Done 2
+        $script:Place = $root
+        if ($Case -eq 'the work folder') { $script:Place = Join-Parts $root '.sweepr-update' }
+        $script:Elsewhere = Join-Parts (New-TestFolder) 'elsewhere'
+        $script:Kind = 'SymbolicLink'
+        if ($script:IsWindowsHost) { $script:Kind = 'Junction' }
+        $before = Get-Entries $script:Place
+        $script:RealOpen = (Get-Command -Name Open-SwSetupLock -CommandType Function).ScriptBlock
+        Mock Open-SwSetupLock {
+            [System.IO.Directory]::Move($script:Place, $script:Elsewhere)
+            [void](New-Item -ItemType $script:Kind -Path $script:Place -Target $script:Elsewhere)
+            return (& $script:RealOpen -Root $Root)
+        }
+        $result = Repair-SwSetup -Root $root
+        $result.State | Should -BeExactly 'Blocked'
+        $result.Message | Should -Match $script:MsgBlocked
+        Get-Entries $script:Elsewhere | Should -Be $before
+    }
+
+    # A file that is held without sharing cannot be read, on Windows and elsewhere.
+    It 'Is <State> and changes nothing while <File> cannot be read (LB-9)' -ForEach @(
+        @{ File = 'swap.txt'; State = 'Stuck' }
+        @{ File = 'undo.txt'; State = 'Stuck' }
+        @{ File = 'cleanup.txt'; State = 'Pending' }
+    ) {
+        $root = New-Swapped $File
+        $before = Get-Entries $root
+        $stream = [System.IO.File]::Open((Join-Parts $root '.sweepr-update' $File), [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::None)
+        try { $result = Repair-SwSetup -Root $root }
+        finally { $stream.Dispose() }
+        $result.State | Should -BeExactly $State
+        if ($State -eq 'Stuck') { $result.Message | Should -Match $script:MsgStuck } else { [string]$result.Message | Should -BeNullOrEmpty }
+        Get-Entries $root | Should -Be $before
+    }
+
+    It 'Is Pending and changes nothing while the old file list cannot be read (LB-8)' {
+        $root = New-Swapped
+        Write-Text (Join-Parts $root '.sweepr-update' 'old' 'bin' 'mein.ps1') 'mine'
+        $before = Get-Entries $root
+        $stream = [System.IO.File]::Open((Join-Parts $root '.sweepr-update' 'old' 'sweepr-files.txt'), [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::None)
+        try { $result = Repair-SwSetup -Root $root }
+        finally { $stream.Dispose() }
+        $result.State | Should -BeExactly 'Pending'
+        @($result.Kept) | Should -BeNullOrEmpty
+        Get-Entries $root | Should -Be $before
+    }
+
+    It 'Leaves <Folder>/<Name> where it is while it cannot be read when tidying up, and does not keep it as your own (LB-8)' -ForEach @(
+        @{ Folder = 'old'; Name = 'lib/core/ui.ps1' }
+        @{ Folder = 'old'; Name = 'VERSION' }
+        @{ Folder = 'copy'; Name = 'sweepr.ps1' }
+    ) {
+        $root = New-Swapped
+        $file = Join-Relative (Join-Parts $root '.sweepr-update' $Folder) $Name
+        $text = Read-Text $file
+        $stream = [System.IO.File]::Open($file, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::None)
+        try { $result = Repair-SwSetup -Root $root }
+        finally { $stream.Dispose() }
+        $result.State | Should -BeExactly 'Pending'
+        @($result.Kept) | Should -BeNullOrEmpty
+        Read-Text $file | Should -BeExactly $text
+        @([System.IO.Directory]::GetDirectories($root, 'kept-*')) | Should -BeNullOrEmpty
+        [System.IO.File]::Exists((Join-Parts $root '.sweepr-update' 'cleanup.txt')) | Should -BeTrue
+
+        (Repair-SwSetup -Root $root).State | Should -BeExactly 'Finished'
+        Assert-NoJournal $root
+    }
+
+    It 'Is Stuck while <Name> cannot be read on the way back, and does not keep it as your own (LB-7)' -ForEach @(
+        @{ Name = 'lib/core/ui.ps1'; Done = 6 }
+        @{ Name = '.sweepr-update/new/sweepr-files.txt'; Done = 1 }
+    ) {
+        $root = New-MidSwap -Done $Done -JournalName 'undo.txt'
+        $stream = [System.IO.File]::Open((Join-Relative $root $Name), [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::None)
+        try { $result = Repair-SwSetup -Root $root }
+        finally { $stream.Dispose() }
+        $result.State | Should -BeExactly 'Stuck'
+        $result.Message | Should -Match $script:MsgStuck
+        @($result.Kept) | Should -BeNullOrEmpty
+        @([System.IO.Directory]::GetDirectories($root, 'kept-*')) | Should -BeNullOrEmpty
+        [System.IO.File]::Exists((Join-Parts $root '.sweepr-update' 'undo.txt')) | Should -BeTrue
+
+        (Repair-SwSetup -Root $root).State | Should -BeExactly 'Undone'
+        Get-Program $root | Should -Be (Get-Expected $script:OldFiles)
+    }
+
+    It 'Names the active version after a way back that replaced the router only for a caller that goes on: <Case> (LB-9)' -ForEach @(
+        @{ Case = 'with Continues'; Continues = $true }
+        @{ Case = 'without it'; Continues = $false }
+    ) {
+        $root = New-Swapped 'undo.txt'
+        $result = Repair-SwSetup -Root $root -Continues:$Continues
+        $result.State | Should -BeExactly 'Undone'
+        $result.RouterReplaced | Should -BeTrue
+        $expected = $script:MsgRunAgain
+        if ($Continues) { $expected = $script:MsgUndone }
+        $result.Message | Should -BeExactly $expected
+        Get-Program $root | Should -Be (Get-Expected $script:OldFiles)
+    }
+
+    It 'Is <State> with a link or a folder in the place of the lock file and <Journal> there (LB-2)' -ForEach @(
+        @{ Journal = 'swap.txt'; State = 'Stuck' }
+        @{ Journal = 'undo.txt'; State = 'Stuck' }
+        @{ Journal = 'cleanup.txt'; State = 'Pending' }
+    ) {
+        $root = New-Swapped $Journal
+        $target = New-TestFolder
+        Write-Text (Join-Parts $target 'important.txt') 'important'
+        $kind = 'SymbolicLink'
+        if ($script:IsWindowsHost) { $kind = 'Junction' }
+        [void](New-Item -ItemType $kind -Path (Join-Parts $root '.sweepr-update' 'lock') -Target $target)
+        $lock = Join-Parts $root '.sweepr-update' 'lock'
+        $before = Get-Entries $root
+        $result = Repair-SwSetup -Root $root
+        $result.State | Should -BeExactly $State
+        Get-Entries $root | Should -Be $before
+        ([System.IO.File]::GetAttributes($lock) -band [System.IO.FileAttributes]::ReparsePoint) | Should -Not -Be 0
+        Read-Text (Join-Parts $target 'important.txt') | Should -BeExactly 'important'
+        @([System.IO.Directory]::GetFileSystemEntries($target)).Count | Should -Be 1
+    }
+
     It 'Is Finished after tidying up (LB-9)' {
         $root = New-Swapped
         $result = Repair-SwSetup -Root $root
@@ -408,6 +561,13 @@ Describe 'What Repair-SwSetup does (LB-9)' {
         $root = New-HalfFirstInstall
         (Repair-SwSetup -Root $root).State | Should -BeExactly 'Undone'
         [System.IO.Directory]::Exists($root) | Should -BeFalse
+    }
+
+    It 'Keeps the emptied program folder that was there before the installation (LB-7)' {
+        $root = New-HalfFirstInstall -RootKind 'existing'
+        (Repair-SwSetup -Root $root).State | Should -BeExactly 'Undone'
+        [System.IO.Directory]::Exists($root) | Should -BeTrue
+        @(Get-Entries $root | Where-Object { $_ -notmatch '^\.sweepr-update/' }) | Should -BeNullOrEmpty
     }
 
     It 'Keeps that program folder when something else is in it (S-1)' {

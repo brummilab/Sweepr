@@ -8,7 +8,8 @@
 # $TestDrive: a copy of sweepr.ps1, VERSION and lib, stand-in command scripts in bin and, where needed, a
 # stand-in <root>\.sweepr-update\recover.ps1. The stand-ins report whether lib\core\base.ps1 is held: it
 # cannot be opened without sharing then. USERPROFILE and SWEEPR_DATA_DIR of the child point into
-# $TestDrive, the output is redirected, nothing runs a real update and there is no network.
+# $TestDrive, the output is redirected and there is no network. Only the last block swaps versions: a
+# real swap between two folders in $TestDrive, in a child that kills itself.
 #
 # Platform notes:
 #   - Linux lets a folder with an open file be renamed; the test for that is marked [W].
@@ -393,5 +394,108 @@ Describe 'A start after a real interruption (LB-13)' {
         $second = Invoke-Router $root 'clean'
         $second.ExitCode | Should -Be 0 -Because ($second.Out + $second.Err)
         $second.Out | Should -Match 'RAN'
+    }
+}
+
+Describe 'A process that is ended in the middle of a swap (LB-10, LB-13)' {
+    BeforeAll {
+        $script:SwapFile = Join-Parts $script:RepoRoot 'lib' 'setup' 'swap.ps1'
+
+        function script:Get-FileHashText([string]$Path) { return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant() }
+        # The program files of a folder as "path=hash": everything but the work folder, the kept folders,
+        # the file list and the file of your own.
+        function script:Get-ProgramFiles([string]$Root) {
+            return @([System.IO.Directory]::GetFiles($Root, '*', [System.IO.SearchOption]::AllDirectories) | ForEach-Object {
+                    $name = $_.Substring($Root.Length + 1).Replace('\', '/')
+                    if ($name -notmatch '^(\.sweepr-update|kept-[^/]+)/' -and $name -ne 'sweepr-files.txt' -and $name -ne 'bin/mein.ps1') { $name + '=' + (Get-FileHashText $_) }
+                } | Sort-Object)
+        }
+        # One version as a folder: the real router and modules, stand-ins for the rest.
+        function script:New-VersionFolder([string]$Tag, [string]$Number, [string]$Extra) {
+            $folder = Join-Parts ([string]$TestDrive) ([guid]::NewGuid().ToString('N').Substring(0, 10))
+            [void][System.IO.Directory]::CreateDirectory($folder)
+            Copy-Item -LiteralPath (Join-Parts $script:RepoRoot 'lib') -Destination $folder -Recurse
+            $router = [System.IO.File]::ReadAllText((Join-Parts $script:RepoRoot 'sweepr.ps1'))
+            Write-Text (Join-Parts $folder 'sweepr.ps1') ($router + "`n# $Tag`n")
+            [System.IO.File]::AppendAllText((Join-Parts $folder 'lib' 'core' 'version.ps1'), "`n# $Tag`n")
+            Write-Text (Join-Parts $folder 'VERSION') "$Number`r`n"
+            Write-Text (Join-Parts $folder 'install.ps1') "# $Tag"
+            Write-Text (Join-Parts $folder 'bin' 'clean.ps1') "# $Tag"
+            Write-Text (Join-Parts $folder $Extra) $Tag
+            return $folder
+        }
+        # An installation of the old version with a file of your own, as it is before the update.
+        function script:New-InstalledOld {
+            $root = New-VersionFolder 'one' '1.0.0' 'NOTICE.md'
+            Write-Text (Join-Parts $root 'sw.cmd') 'old launcher'
+            Write-Text (Join-Parts $root 'sweepr.cmd') 'old launcher'
+            $lines = @(Get-ProgramFiles $root | ForEach-Object { $_.Split('=')[1] + '  ' + $_.Split('=')[0] })
+            Write-Text (Join-Parts $root 'sweepr-files.txt') (($lines -join "`n") + "`n")
+            Write-Text (Join-Parts $root 'bin' 'mein.ps1') 'mine'
+            return $root
+        }
+        # The swap in its own process, which kills itself after the given rename or replacement.
+        function script:Invoke-KilledSwap([string]$Source, [string]$Root, [int]$After) {
+            $text = @'
+. SWAPFILE
+$script:SwSetupRetrySeconds = 1
+$script:Left = AFTER
+function Get-SwSetupKnownFolder { param([string]$Name) return [System.IO.Path]::Combine(MACHINE, $Name) }
+$script:InnerMove = (Get-Command -Name Move-SwSetupEntry -CommandType Function).ScriptBlock
+$script:InnerOver = (Get-Command -Name Move-SwSetupFileOver -CommandType Function).ScriptBlock
+function Step-Test {
+    $script:Left--
+    if ($script:Left -eq 0) { [System.Diagnostics.Process]::GetCurrentProcess().Kill(); Start-Sleep -Seconds 60 }
+}
+function Move-SwSetupEntry { param($Source, $Destination, $Seconds) & $script:InnerMove -Source $Source -Destination $Destination -Seconds $Seconds; Step-Test }
+function Move-SwSetupFileOver { param($Source, $Destination, $Seconds) & $script:InnerOver -Source $Source -Destination $Destination -Seconds $Seconds; Step-Test }
+$result = Invoke-SwSetupSwap -Source SOURCE -Root TARGET -Tools @() -Kind 'Installed' -Version '1.0.0'
+[Console]::Out.Write('RESULT=' + $result.Success + ' ' + $result.Message)
+'@
+            $machine = Join-Parts ([string]$TestDrive) 'machine'
+            $text = $text.Replace('SWAPFILE', (ConvertTo-TestLiteral $script:SwapFile)).Replace('AFTER', [string]$After).Replace('MACHINE', (ConvertTo-TestLiteral $machine))
+            $text = $text.Replace('SOURCE', (ConvertTo-TestLiteral $Source)).Replace('TARGET', (ConvertTo-TestLiteral $Root))
+            return Invoke-Script $text
+        }
+    }
+
+    It 'Runs exactly one complete version after it was killed at any point (LB-10, LB-13)' {
+        $source = New-VersionFolder 'two' '2.0.0' 'LICENSE'
+        $versions = @{ '1.0.0' = @(Get-ProgramFiles (New-InstalledOld)) }
+        $seen = @{}
+        $failures = New-Object System.Collections.Generic.List[string]
+        $finished = $null
+        for ($after = 1; $after -le 60; $after++) {
+            $root = New-InstalledOld
+            $swap = Invoke-KilledSwap $source $root $after
+            if ($swap.Out -match 'RESULT=') { $finished = $swap; break }
+
+            $run = Invoke-Router $root '--version'
+            # After the new router was in place, the first start only takes the update back.
+            if ($run.ExitCode -eq 1 -and $run.Err -match [regex]::Escape($script:MsgRunAgain)) { $run = Invoke-Router $root '--version' }
+            if ($run.ExitCode -ne 0 -or $run.Out -notmatch 'Sweepr version (\d\.\d\.\d)') {
+                $failures.Add("killed after ${after}: sw --version ends with $($run.ExitCode): $($run.Err)")
+                continue
+            }
+            $version = $Matches[1]
+            $seen[$version] = $true
+            $expected = $versions[$version]
+            if ($version -eq '2.0.0') {
+                # The launchers are written by the update; the list of the new version says what they hold.
+                $expected = @(@(Get-ProgramFiles $source) + @([System.IO.File]::ReadAllLines((Join-Parts $root 'sweepr-files.txt')) |
+                            Where-Object { $_ -match '  (sw|sweepr)\.cmd$' } | ForEach-Object { $_.Substring(66) + '=' + $_.Substring(0, 64) }) | Sort-Object)
+            }
+            $actual = @(Get-ProgramFiles $root)
+            if (($actual -join '|') -cne ($expected -join '|')) { $failures.Add("killed after ${after}: version $version is not complete: $($actual -join ' ')") }
+            $listed = @([System.IO.File]::ReadAllLines((Join-Parts $root 'sweepr-files.txt')) | ForEach-Object { $_.Substring(66) + '=' + $_.Substring(0, 64) } | Sort-Object)
+            if (($listed -join '|') -cne ($actual -join '|')) { $failures.Add("killed after ${after}: the file list does not fit version $version") }
+            if ([System.IO.File]::ReadAllText((Join-Parts $root 'bin' 'mein.ps1')) -cne 'mine') { $failures.Add("killed after ${after}: your file changed") }
+            if ([System.IO.Directory]::Exists((Join-Parts $root '.sweepr-update'))) { $failures.Add("killed after ${after}: the work folder is still there") }
+        }
+        $failures.ToArray() -join "`n" | Should -BeNullOrEmpty
+        # The run that nobody killed ends the series, and both outcomes were met on the way.
+        $finished.Out | Should -Match 'RESULT=True'
+        $after | Should -BeGreaterThan 8
+        @($seen.Keys | Sort-Object) | Should -Be @('1.0.0', '2.0.0')
     }
 }

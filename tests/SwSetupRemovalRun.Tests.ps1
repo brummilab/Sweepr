@@ -868,22 +868,44 @@ Describe 'A shortcut behind a linked folder (LD-3)' {
 Describe 'The current folder of the window (LD-7)' {
     BeforeEach { New-Install }
 
-    It 'Refuses before the questions while the window is in <Folder> below the program folder (LD-7)' -ForEach @(
-        @{ Folder = 'bin' }
-        @{ Folder = 'lib/core' }
-        @{ Folder = 'data' }
+    It 'Refuses before the questions while the window is in <Folder> below the program folder, <Mode> (LD-7)' -ForEach @(
+        @{ Folder = 'bin'; Mode = 'in a run'; Dry = $false }
+        @{ Folder = 'bin'; Mode = 'in the preview'; Dry = $true }
+        @{ Folder = 'lib/core'; Mode = 'in a run'; Dry = $false }
+        @{ Folder = 'lib/core'; Mode = 'in the preview'; Dry = $true }
+        @{ Folder = 'data'; Mode = 'in a run'; Dry = $false }
+        @{ Folder = 'data'; Mode = 'in the preview'; Dry = $true }
     ) {
         $current = Join-Relative $script:Root $Folder
         [void][System.IO.Directory]::CreateDirectory($current)
         $before = Get-Snapshot
         Push-Location -LiteralPath $current
-        try { $code = Invoke-Remove -Answer 'y', 'y' } finally { Pop-Location }
+        try { $code = Invoke-Remove -DryRun:$Dry -Answer 'y', 'y' } finally { Pop-Location }
         $code | Should -Be 1
         Get-Output | Should -Match ([regex]::Escape("This window is in $current. Change to another folder and run the command again. Nothing was changed."))
         $script:Asked.Count | Should -Be 0
         $script:Order.Count | Should -Be 0
         $script:Log.Count | Should -Be 0
+        Get-Output | Should -Not -Match 'Would remove|Dry run: nothing was changed'
         Get-Snapshot | Should -Be $before
+    }
+
+    It 'Only says that the folder is left when the window is in the program folder itself (LD-7)' {
+        # Windows does not remove the folder a window is in.
+        $script:Refused = @($script:Root)
+        Push-Location -LiteralPath $script:Root
+        try {
+            $preview = Invoke-Remove -DryRun
+            $previewText = Get-Output
+            $code = Invoke-Remove -Answer 'y', 'y'
+        }
+        finally { Pop-Location }
+        $preview | Should -Be 0
+        $previewText | Should -Not -Match 'This window is in'
+        $code | Should -Be 0
+        Get-Output | Should -Not -Match 'This window is in'
+        Get-Output | Should -Match ([regex]::Escape("The empty folder $($script:Root) is still open in another window. Delete it yourself."))
+        @([System.IO.Directory]::GetFileSystemEntries($script:Root)) | Should -BeNullOrEmpty
     }
 
     It 'Removes while the window is in a folder whose name only starts like the program folder (LD-7)' {
@@ -909,7 +931,7 @@ Describe 'The preview ends like the run (LD-3)' {
 
     It 'Ends with the same message and code when <Case> (LD-3)' -ForEach @(
         @{ Case = 'a program file cannot be read'; Name = 'bin/clean.ps1'; Rest = '' }
-        @{ Case = 'a program file is held'; Name = 'lib/core/ui.ps1'; Rest = '' }
+        @{ Case = 'a program file is held against reading'; Name = 'lib/core/ui.ps1'; Rest = '' }
         @{ Case = 'a changed listed file cannot be read'; Name = 'lib/core/base.ps1'; Rest = '' }
         @{ Case = 'old holds a file'; Name = ''; Rest = 'old' }
         @{ Case = 'back holds a file'; Name = ''; Rest = 'back' }
@@ -922,7 +944,7 @@ Describe 'The preview ends like the run (LD-3)' {
         else {
             $path = Join-Relative $script:Root $Name
             if ($Case -like 'a changed*') { Write-Text $path 'my module' }
-            if ($Case -like '*is held') { $script:Held[[System.IO.File]::ReadAllText($path)] = $true }
+            if ($Case -like '*is held against reading') { $script:Held[[System.IO.File]::ReadAllText($path)] = $true }
             else { $script:Unreadable = @($path) }
             $expected = [regex]::Escape("$path is in use. Close other Sweepr windows and try again. Nothing was changed.")
         }

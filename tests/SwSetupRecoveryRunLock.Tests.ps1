@@ -204,6 +204,38 @@ Describe 'The lock of a running setup (LB-2)' {
         $script:Held | Should -BeOfType ([System.IO.FileStream])
     }
 
+    It 'Opens nothing when <Case> stands where the lock file belongs (LB-2)' -ForEach @(
+        @{ Case = 'a link to a file'; Target = 'file' }
+        @{ Case = 'a link to a folder'; Target = 'folder' }
+        @{ Case = 'a link that leads nowhere'; Target = 'nothing' }
+        @{ Case = 'a folder'; Target = $null }
+    ) {
+        $elsewhere = New-TestFolder
+        $pointed = Join-Parts $elsewhere 'target'
+        if ($Target -eq 'file') { Write-Text $pointed 'important' }
+        elseif ($Target) { [void][System.IO.Directory]::CreateDirectory($pointed) }
+        [void][System.IO.Directory]::CreateDirectory($script:Work)
+        if ($Target) {
+            # Windows creates junctions without the right that a symbolic link needs.
+            $kind = 'SymbolicLink'
+            if ([System.Environment]::OSVersion.Platform -eq [System.PlatformID]::Win32NT -and $Target -ne 'file') { $kind = 'Junction' }
+            [void](New-Item -ItemType $kind -Path $script:LockFile -Target $pointed)
+            if ($Target -eq 'nothing') { [System.IO.Directory]::Delete($pointed) }
+            $expected = [System.IO.FileAttributes]::ReparsePoint
+        }
+        else {
+            [void][System.IO.Directory]::CreateDirectory($script:LockFile)
+            $expected = [System.IO.FileAttributes]::Directory
+        }
+        # A missing function would satisfy Should -Throw.
+        Get-Command -Name Open-SwSetupLock -CommandType Function -ErrorAction Stop | Out-Null
+        { $script:Held = Open-SwSetupLock -Root $script:Root } | Should -Throw
+        ([System.IO.File]::GetAttributes($script:LockFile) -band $expected) | Should -Not -Be 0
+        if ($Target -eq 'file') { Read-Text $pointed | Should -BeExactly 'important' }
+        if ($Target -eq 'folder') { @([System.IO.Directory]::GetFileSystemEntries($pointed)) | Should -BeNullOrEmpty }
+        if ($Target -eq 'nothing') { @([System.IO.Directory]::GetFileSystemEntries($elsewhere)) | Should -BeNullOrEmpty }
+    }
+
     It 'Throws any other error at once (LB-2)' {
         # A missing function would satisfy Should -Throw.
         Get-Command -Name Open-SwSetupLock -CommandType Function -ErrorAction Stop | Out-Null

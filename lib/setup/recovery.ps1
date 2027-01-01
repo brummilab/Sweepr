@@ -626,6 +626,8 @@ function Read-SwSetupNewList {
 
     $file = [System.IO.Path]::Combine($Work, 'back', 'sweepr-files.txt')
     if (-not (Test-SwSetupEntry -Path $file)) { $file = [System.IO.Path]::Combine($Work, 'new', 'sweepr-files.txt') }
+    # Thrown, because a list that cannot be read now is not a wrong one: nothing is judged without it.
+    if ([System.IO.File]::Exists($file)) { [System.IO.File]::OpenRead($file).Dispose() }
     return Read-SwSetupFileList -Path $file
 }
 
@@ -703,22 +705,29 @@ function Undo-SwSetupSwap {
             }
         }
 
-        # Of what came out of the program folder, only unchanged files of the new version are deleted.
+        # Of what came out of the program folder, only unchanged files of the new version and files that are
+        # from Sweepr by their name are deleted, and never a link.
+        $list = $null
+        $unread = $null
+        try { $list = Read-SwSetupNewList -Work $work }
+        catch { $unread = $_ }
         if (Test-SwSetupRealFolder -Path $back) {
-            $list = Read-SwSetupNewList -Work $work
-            # The list goes last, because an interrupted run needs it again.
-            $names = @(Get-SwSetupLeaf -Path $back -Prefix '' | Sort-Object { [string]::Equals($_, 'sweepr-files.txt', [System.StringComparison]::Ordinal) })
+            # The list goes last, although it is one of those names: an interrupted run needs it again.
+            $names = @(Get-SwSetupLeaf -Path $back -Prefix '' | Sort-Object { [string]::Equals($_, 'sweepr-files.txt', [System.StringComparison]::OrdinalIgnoreCase) })
             foreach ($name in $names) {
                 $entry = [System.IO.Path]::Combine($back, $name)
                 $own = $false
-                if ($null -ne $list -and ([System.IO.File]::GetAttributes($entry) -band [System.IO.FileAttributes]::ReparsePoint) -eq 0) {
-                    if ([string]::Equals($name, 'sweepr-files.txt', [System.StringComparison]::Ordinal)) { $own = $true }
-                    elseif ($list.Contains($name)) { $own = (Get-SwSetupHash -Path $entry) -ceq $list[$name] }
+                if (([System.IO.File]::GetAttributes($entry) -band [System.IO.FileAttributes]::ReparsePoint) -eq 0) {
+                    $own = Test-SwSetupOwnName -Name $name
+                    if (-not $own -and $null -ne $list -and $list.Contains($name)) { $own = (Get-SwSetupHash -Path $entry) -ceq $list[$name] }
                 }
+                # While the list cannot be read, it stays, and so does all that only it can judge.
+                if ($unread -and (-not $own -or [string]::Equals($name, 'sweepr-files.txt', [System.StringComparison]::OrdinalIgnoreCase))) { continue }
                 if ($own) { Remove-SwSetupEntry -Path $entry }
                 else { Move-SwSetupToKept -Root $Root -Source $entry -Relative $name -Kept $kept -Seconds (Get-SwSetupStepSeconds -Watch $watch) }
             }
         }
+        if ($unread) { throw $unread }
 
         # Folders must be gone before the journal: anything left in back\ would stand in the way of the
         # next update.
