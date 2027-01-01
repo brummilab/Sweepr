@@ -246,7 +246,7 @@ Describe 'sw update' {
     }
 
     Context 'the order of the checks' {
-        It '2.3 shows help before anything else' {
+        It 'shows help before anything else' {
             $env:SWEEPR_DRY_RUN = '1'
             $script:Session = 'ElevatedByUac'
             $result = Invoke-Update -ShowHelp
@@ -256,7 +256,7 @@ Describe 'sw update' {
             $script:Asked.Count | Should -Be 0
         }
 
-        It '2.3 S-17 answers SWEEPR_DRY_RUN = <Value> with M-3 before the first request' -ForEach @(
+        It 'S-17 answers SWEEPR_DRY_RUN = <Value> with M-3 before the first request' -ForEach @(
             @{ Value = '1' }, @{ Value = 'vielleicht' }, @{ Value = ' 1 ' }, @{ Value = 'false' }
         ) {
             Journal 'swap.txt'
@@ -272,7 +272,7 @@ Describe 'sw update' {
             Get-Tree $script:Base | Should -BeExactly $before
         }
 
-        It '2.2 takes SWEEPR_DRY_RUN = "<Value>" as not set' -ForEach @(
+        It 'takes SWEEPR_DRY_RUN = "<Value>" as not set' -ForEach @(
             @{ Value = '0' }, @{ Value = ' 0 ' }, @{ Value = '' }, @{ Value = '   ' }
         ) {
             [System.Environment]::SetEnvironmentVariable('SWEEPR_DRY_RUN', $Value)
@@ -281,7 +281,7 @@ Describe 'sw update' {
             $script:Starts.Count | Should -Be 1
         }
 
-        It '2.3 answers a dry run with M-3 also in an elevated session and a portable folder' {
+        It 'answers a dry run with M-3 also in an elevated session and a portable folder' {
             Set-File (P $script:Root 'sweepr.portable') ''
             $script:Session = 'ElevatedByUac'
             $env:SWEEPR_DRY_RUN = '1'
@@ -313,7 +313,7 @@ Describe 'sw update' {
             $script:Starts.Count | Should -Be 1
         }
 
-        It '2.3 asks for the session before the kind of folder' {
+        It 'asks for the session before the kind of folder' {
             Set-File (P $script:Root 'sweepr.portable') ''
             $script:Session = 'ElevatedByUac'
             $result = Invoke-Update
@@ -321,7 +321,7 @@ Describe 'sw update' {
             $result.Text | Should -Not -Match 'portable copy'
         }
 
-        It '2.3 names the package manager by the typed path before it looks at links' {
+        It 'names the package manager by the typed path before it looks at links' {
             $scoop = New-Dir (P $script:Base 'scoop/apps/sweepr')
             $version = New-Dir (P $script:Base 'scoop/apps/sweepr/1.0.0')
             New-Installation $version '1.0.0'
@@ -337,7 +337,7 @@ Describe 'sw update' {
             finally { [System.IO.Directory]::Delete($script:Root, $false) }
         }
 
-        It '2.3 LA-3 refuses an installation below a linked folder with M-29 and repairs nothing' {
+        It 'LA-3 refuses an installation below a linked folder with M-29 and repairs nothing' {
             $real = New-Dir (P $script:Base 'real')
             $link = P $script:Base 'link'
             New-Link $link $real
@@ -373,7 +373,7 @@ Describe 'sw update' {
             Get-Tree $script:Root | Should -BeExactly $before
         }
 
-        It '2.3 does not refuse a Git clone for its folder' {
+        It 'does not refuse a Git clone for its folder' {
             $real = New-Dir (P $script:Base 'real')
             $link = P $script:Base 'link'
             New-Link $link $real
@@ -509,7 +509,7 @@ Describe 'sw update' {
             }
         }
 
-        It '2.3 repairs before it judges the kind of folder' {
+        It 'repairs before it judges the kind of folder' {
             # Half swapped: no file list, so the folder looks damaged until it is repaired.
             [System.IO.File]::Move((P $script:Root 'sweepr-files.txt'), (P $script:Base 'list'))
             $script:Repair.Message = $null
@@ -657,7 +657,7 @@ Describe 'sw update' {
             Get-Tree $script:Root | Should -BeExactly $before
         }
 
-        It '2.6 returns the exit code as its only result' {
+        It 'returns the exit code as its only result' {
             $result = @(Invoke-SwUpdateMain -Root $script:Root -DebugMode:$false -ShowHelp:$false 3>$null 6>$null)
             $result.Count | Should -Be 1
             $result[0] | Should -BeOfType [int]

@@ -918,7 +918,7 @@ Describe 'S-1 S-3 S-4 S-5 S-13 the forbidden list over <Name>' -ForEach $script:
         $cwd.Count | Should -Be 0
     }
 
-    It 'CD-2 2.1 reads only USERPROFILE, LOCALAPPDATA, APPDATA, PROGRAMDATA and PATH from the environment: no SystemRoot, no ProgramFiles(x86), no variable of a tool' {
+    It 'CD-2 reads only USERPROFILE, LOCALAPPDATA, APPDATA, PROGRAMDATA and PATH from the environment: no SystemRoot, no ProgramFiles(x86), no variable of a tool' {
         $allowed = @('USERPROFILE', 'LOCALAPPDATA', 'APPDATA', 'PROGRAMDATA', 'PATH')
         $reads = @($script:Ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -and $n.Member.Extent.Text -eq 'GetEnvironmentVariable' }, $true))
         foreach ($read in $reads) {

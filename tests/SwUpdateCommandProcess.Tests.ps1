@@ -190,7 +190,7 @@ Describe 'bin/update.ps1 as a file' {
     }
 
     Context 'loading and running' {
-        It '2.6 only defines functions when it is loaded' {
+        It 'only defines functions when it is loaded' {
             $copy = New-Copy
             $driver = P $copy.Base 'load.ps1'
             Set-File $driver (". " + (Quote $copy.Update) + "`n'loaded ' + [bool](Get-Command Invoke-SwUpdateMain -CommandType Function)`n")
@@ -212,7 +212,7 @@ Describe 'bin/update.ps1 as a file' {
             @(Get-Left $copy).Count | Should -Be 0
         }
 
-        It '2.4 ends with exit code 0 when <Label>' -ForEach @(
+        It 'ends with exit code 0 when <Label>' -ForEach @(
             @{ Label = 'help is asked for'; Switch = '-ShowHelp'; DryRun = ''; Latest = '2.0.0' }
             @{ Label = 'help is asked for with -h'; Switch = '-h'; DryRun = ''; Latest = '2.0.0' }
             @{ Label = 'SWEEPR_DRY_RUN is set'; Switch = ''; DryRun = '1'; Latest = '2.0.0' }
@@ -228,14 +228,14 @@ Describe 'bin/update.ps1 as a file' {
             if ($Switch -or $DryRun) { Get-Log $copy | Should -BeExactly '' }
         }
 
-        It '2.4 ends with exit code 1 when the installer ends with 3' {
+        It 'ends with exit code 1 when the installer ends with 3' {
             $copy = New-Copy -Installer '3'
             $run = Invoke-Host '-File', $copy.Update
             $run.Code | Should -Be 1 -Because $run.Text
             Get-Log $copy | Should -Match '(?m)^start '
         }
 
-        It '2.4 ends with exit code 1 on an unexpected error and leaves no download' {
+        It 'ends with exit code 1 on an unexpected error and leaves no download' {
             $copy = New-Copy -Extra "function Start-SwReleaseInstaller { param(`$Folder, `$Arguments) throw 'boom' }"
             $run = Invoke-Host '-File', $copy.Update
             $run.Code | Should -Be 1 -Because $run.Text
@@ -251,7 +251,7 @@ Describe 'bin/update.ps1 as a file' {
             $run.Text | Should -Match '\[DEBUG\]'
         }
 
-        It '2.1 takes no stray word' {
+        It 'takes no stray word' {
             $copy = New-Copy
             $run = Invoke-Host '-File', $copy.Update, 'now'
             $run.Code | Should -Not -Be 0
@@ -303,7 +303,7 @@ Describe 'bin/update.ps1 as a file' {
             $script:Own = @($script:Ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true) | ForEach-Object { $_.Name })
         }
 
-        It '2.1 takes DebugMode (d) and ShowHelp (h) as switches, and no other parameter' {
+        It 'takes DebugMode (d) and ShowHelp (h) as switches, and no other parameter' {
             $block = $script:Ast.ParamBlock
             $binding = @($block.Attributes | Where-Object { $_.TypeName.Name -eq 'CmdletBinding' })
             $binding.Count | Should -Be 1
@@ -315,7 +315,7 @@ Describe 'bin/update.ps1 as a file' {
             @($found | Sort-Object) -join ' ' | Should -BeExactly 'DebugMode:SwitchParameter:d ShowHelp:SwitchParameter:h'
         }
 
-        It '2.6 defines Invoke-SwUpdateMain with Root, DebugMode and ShowHelp' {
+        It 'defines Invoke-SwUpdateMain with Root, DebugMode and ShowHelp' {
             $main = $script:Ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Invoke-SwUpdateMain' }, $true)
             $parameters = $main.Parameters
             if (-not $parameters) { $parameters = $main.Body.ParamBlock.Parameters }
@@ -369,7 +369,7 @@ Describe 'bin/update.ps1 as a file' {
             $script:Ast.Extent.Text | Should -Not -Match '(?i)\benv:(?![A-Za-z_])|Get-SwBaseEnv'
         }
 
-        It '2.6 is ASCII, or UTF-8 with a byte order mark' {
+        It 'is ASCII, or UTF-8 with a byte order mark' {
             $bytes = [System.IO.File]::ReadAllBytes($script:UpdateFile)
             $marked = $bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF
             if (-not $marked) { @($bytes | Where-Object { $_ -gt 127 }).Count | Should -Be 0 }
