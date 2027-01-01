@@ -329,6 +329,10 @@ AfterAll {
 BeforeAll {
     $script:CoreFiles = @('bin/remove.ps1', 'lib/core/base.ps1', 'lib/core/ui.ps1', 'lib/setup/recovery.ps1', 'lib/setup/removal.ps1', 'sw.cmd', 'sweepr.cmd', 'install.ps1', 'sweepr.ps1')
     $script:RealOpen = (Get-Command -Name Open-SwSetupLock -CommandType Function -ErrorAction Stop).ScriptBlock
+    # The modules as they were loaded above, for a run that loads them again later.
+    $script:CodeCopy = [System.IO.Path]::Combine([string]$TestDrive, 'code')
+    [void][System.IO.Directory]::CreateDirectory($script:CodeCopy)
+    Copy-Item -LiteralPath ([System.IO.Path]::Combine($script:RepoRoot, 'lib')) -Destination $script:CodeCopy -Recurse
 
     function Invoke-Removal([bool]$RemoveSettings = $true) {
         $plan = Get-SwSetupRemovalPlan -Root $script:Root
@@ -1141,7 +1145,7 @@ Describe 'A removal stopped with Ctrl+C (LD-8)' {
             function Get-SwUninstallSessionType { return 'Normal' }
             function Test-SwInteractiveOutput { return $true }
             function Read-Host { return 'y' }
-            function Write-Host { }
+            function Write-Host { param($Object) [void]$script:Log.Add("output: $Object") }
             function Write-SwOperation { param($Action, $Path, $Detail) [void]$script:Log.Add("$Action|$Path|$Detail") }
             function Remove-SwSetupEntry {
                 param($Path)
@@ -1149,7 +1153,7 @@ Describe 'A removal stopped with Ctrl+C (LD-8)' {
                 # After the second one there, so that the first is certainly noted as deleted.
                 if (([string]$Path).StartsWith($script:Pause, [System.StringComparison]::OrdinalIgnoreCase) -and ++$script:Matched -eq 2) {
                     [System.IO.File]::WriteAllText($script:Signal, '')
-                    Start-Sleep -Seconds 60
+                    Start-Sleep -Seconds 600
                 }
             }
             [void](Invoke-SwSetupRemoveMain -Root $Root -DryRun $false)
@@ -1157,13 +1161,18 @@ Describe 'A removal stopped with Ctrl+C (LD-8)' {
         $shell = [powershell]::Create()
         try {
             [void]$shell.AddScript($run.ToString())
-            foreach ($argument in $script:RemovalFile, $script:Root, $script:Known, $log, $signal, $pause) { [void]$shell.AddArgument($argument) }
+            $code = [System.IO.Path]::Combine($script:CodeCopy, 'lib', 'setup', 'removal.ps1')
+            foreach ($argument in $code, $script:Root, $script:Known, $log, $signal, $pause) { [void]$shell.AddArgument($argument) }
             $handle = $shell.BeginInvoke()
             $watch = [System.Diagnostics.Stopwatch]::StartNew()
-            while (-not [System.IO.File]::Exists($signal) -and -not $handle.IsCompleted -and $watch.Elapsed.TotalSeconds -lt 60) { Start-Sleep -Milliseconds 50 }
-            # Enumerating the error stream would wait for the end of the run, so read it by index.
-            $errors = for ($i = 0; $i -lt $shell.Streams.Error.Count; $i++) { [string]$shell.Streams.Error[$i] }
-            [System.IO.File]::Exists($signal) | Should -BeTrue -Because (@($errors) -join '; ')
+            # A run that ends early leaves the loop at once; the limit only has to suit a slow, busy machine.
+            while (-not [System.IO.File]::Exists($signal) -and -not $handle.IsCompleted -and $watch.Elapsed.TotalSeconds -lt 300) { Start-Sleep -Milliseconds 50 }
+            if (-not [System.IO.File]::Exists($signal)) {
+                # Enumerating the error stream would wait for the end of the run, so read it by index.
+                $errors = for ($i = 0; $i -lt $shell.Streams.Error.Count; $i++) { [string]$shell.Streams.Error[$i] }
+                $said = @($log.ToArray()) -join '; '
+                throw "the run did not reach the stop point: ended=$($handle.IsCompleted) after $([int]$watch.Elapsed.TotalSeconds) s; errors: $(@($errors) -join '; '); log and output: $said"
+            }
             $shell.Stop()
         }
         finally { $shell.Dispose() }
