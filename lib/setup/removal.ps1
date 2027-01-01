@@ -52,6 +52,25 @@ function Get-SwSetupDataFolder {
     return [pscustomobject]@{ Path = $expected; Problem = $problem }
 }
 
+function Get-SwSetupClosedProblem {
+    # The refusal for a folder below Root that cannot be listed, or nothing. Links are not entered.
+    param([string]$Root)
+
+    $pending = [System.Collections.Generic.Stack[string]]::new()
+    $pending.Push($Root)
+    while ($pending.Count -gt 0) {
+        $folder = $pending.Pop()
+        try {
+            foreach ($entry in [System.IO.Directory]::GetFileSystemEntries($folder)) {
+                # The work area of an update is not part of the content.
+                if ([string]::Equals($entry, [System.IO.Path]::Combine($Root, '.sweepr-update'), [System.StringComparison]::OrdinalIgnoreCase)) { continue }
+                if (Test-SwSetupRealFolder -Path $entry) { $pending.Push($entry) }
+            }
+        }
+        catch { return (Get-SwSetupRefusal -Path $folder -Reason 'its content cannot be listed').Problem }
+    }
+}
+
 function Get-SwSetupRemovalPlan {
     # What a removal of the folder Root would delete and what it would keep. Only reads.
     param([string]$Root)
@@ -60,17 +79,19 @@ function Get-SwSetupRemovalPlan {
     # Names below the folder are cut from full paths, which a closing separator would shift.
     $Root = $Root.TrimEnd([char[]]@('\', '/'))
     $plan = [pscustomobject]@{
-        Kind         = Get-SwSetupFolderKind -Path $Root
-        Root         = $Root
-        ListHash     = $null
-        ProgramFiles = @()
-        KeptProgram  = @()
-        PathEntries  = @()
-        Shortcut     = $null
-        Cache        = $null
-        Settings     = @()
-        KeptSettings = @()
-        DataFolder   = $null
+        Kind            = Get-SwSetupFolderKind -Path $Root
+        Root            = $Root
+        Problem         = $null
+        ListHash        = $null
+        ProgramFiles    = @()
+        KeptProgram     = @()
+        PathEntries     = @()
+        Shortcut        = $null
+        KeptIntegration = @()
+        Cache           = $null
+        Settings        = @()
+        KeptSettings    = @()
+        DataFolder      = $null
     }
     # Nothing of a Git clone is ever deleted.
     if ($plan.Kind -ne 'Installed' -and $plan.Kind -ne 'Clone') { return $plan }
@@ -81,6 +102,9 @@ function Get-SwSetupRemovalPlan {
         try { $plan.ListHash = Get-SwSetupHash -Path $listFile }
         catch { Write-SwDebug ('the file list cannot be read: ' + $_.Exception.Message) }
         $content = Get-SwSetupContent -Folder $Root -FileList $list
+        # What a folder holds that cannot be listed is unknown: then nothing is planned.
+        if (-not $content.Complete) { $plan.Problem = Get-SwSetupClosedProblem -Root $Root }
+        if ($plan.Problem) { return $plan }
         $plan.ProgramFiles = @(foreach ($name in $content.Own) { Join-SwSetupPath -Root $Root -Name $name })
         $plan.KeptProgram = @(
             foreach ($name in $content.Changed) { New-SwSetupKept -Path (Join-SwSetupPath -Root $Root -Name $name) -Reason 'changed after installation' }
@@ -95,12 +119,18 @@ function Get-SwSetupRemovalPlan {
         $value = [string](Get-SwSetupUserPath).Value
         $plan.PathEntries = @(Split-SwSetupPath -Value $value | Where-Object { Test-SwSetupPathEntry -Entry $_ -Folder $Root })
     }
-    catch { Write-SwDebug ('the user PATH cannot be read: ' + $_.Exception.Message) }
+    catch {
+        Write-SwDebug ('the user PATH cannot be read: ' + $_.Exception.Message)
+        $plan.KeptIntegration += New-SwSetupKept -Path 'the user PATH' -Reason 'cannot be read'
+    }
     try {
         $shortcut = Get-SwSetupShortcut
         if (Test-SwSetupOwnShortcut -Shortcut $shortcut -Folder $Root) { $plan.Shortcut = $shortcut.Path }
     }
-    catch { Write-SwDebug ('the shortcut cannot be read: ' + $_.Exception.Message) }
+    catch {
+        Write-SwDebug ('the shortcut cannot be read: ' + $_.Exception.Message)
+        $plan.KeptIntegration += New-SwSetupKept -Path (Get-SwSetupShortcutPath) -Reason 'cannot be read'
+    }
 
     # A data folder that the user chose is left alone, and so is the one in the profile beside it.
     if (-not [string]::IsNullOrWhiteSpace($env:SWEEPR_DATA_DIR)) {
@@ -170,7 +200,7 @@ function Get-SwSetupRemovalPlan {
 }
 
 function Get-SwSetupKeptEntry {
-    # Everything a plan keeps: Path and Reason.
+    # What a plan keeps of the program folder and the data folders: Path and Reason.
     param($Plan)
 
     foreach ($item in @($Plan.KeptProgram) + @($Plan.KeptSettings)) { $item }
@@ -178,8 +208,9 @@ function Get-SwSetupKeptEntry {
 }
 
 function Test-SwSetupRemovable {
-    # False when a file of the installation cannot be read or another program holds it. Write protection is
-    # taken from own files only, so that they can be tried; a changed file that has it is not tried.
+    # False when a file of the installation cannot be read or another program holds one of Sweepr's own. A
+    # changed file stays, so it only has to be readable. Own files lose their write protection, which would
+    # keep them from being tried.
     param([string]$Root, [string]$Name, [System.Collections.IDictionary]$List)
 
     $file = Join-SwSetupPath -Root $Root -Name $Name
@@ -191,8 +222,8 @@ function Test-SwSetupRemovable {
         if (($attributes -band $other) -ne 0 -or -not (Test-SwSetupUnlinked -Path $file)) { return $true }
         $own = Test-SwSetupOwnName -Name $Name
         if ($null -ne $List -and $List.Contains($Name) -and (Get-SwSetupHash -Path $file) -ceq $List[$Name]) { $own = $true }
+        if (-not $own) { return $true }
         if (($attributes -band [System.IO.FileAttributes]::ReadOnly) -ne 0) {
-            if (-not $own) { return $true }
             [System.IO.File]::SetAttributes($file, ($attributes -bxor [System.IO.FileAttributes]::ReadOnly) -bor [System.IO.FileAttributes]::Normal)
         }
         return (Test-SwSetupFileFree -Path $file)
@@ -227,6 +258,10 @@ function Get-SwSetupRemovalProblem {
     $list = Read-SwSetupFileList -Path $listFile
     if ($null -eq $list) { return $inUse -f ($listFile -replace '\p{Cc}', ' ') }
     $content = Get-SwSetupContent -Folder $root -FileList $list
+    if (-not $content.Complete) {
+        $closed = Get-SwSetupClosedProblem -Root $root
+        if ($closed) { return $closed }
+    }
     # By the list, not by what is own: a held file cannot be read and would count as foreign.
     foreach ($name in @($list.Keys) + @($content.Own | Where-Object { -not $list.Contains($_) })) {
         if (-not (Test-SwSetupRemovable -Root $root -Name $name -List $list)) {
@@ -396,14 +431,27 @@ function Invoke-SwSetupRemoval {
                 }
             }
 
+            # What cannot be read stays as it is; only a change that fails ends the run.
             $path = Get-SwSetupShortcutPath
-            $state = Remove-SwSetupShortcut -Folder $root
-            if ($state -eq 'Failed') { throw 'it cannot be removed' }
-            if ($state -eq 'Removed') { $result.Changed = $true }
+            $readable = $true
+            try { $null = Get-SwSetupShortcut }
+            catch { $readable = $false }
+            if (-not $readable) { $kept.Add((New-SwSetupKept -Path $path -Reason 'cannot be read')) }
+            else {
+                $state = Remove-SwSetupShortcut -Folder $root
+                if ($state -eq 'Failed') { throw 'it cannot be removed' }
+                if ($state -eq 'Removed') { $result.Changed = $true }
+            }
             $path = "the PATH entry of $root"
-            $state = Remove-SwSetupPathEntry -Folder $root
-            if ($state -eq 'Failed') { throw 'it cannot be removed' }
-            if ($state -eq 'Removed') { $result.Changed = $true }
+            $readable = $true
+            try { $null = Get-SwSetupUserPath }
+            catch { $readable = $false }
+            if (-not $readable) { $kept.Add((New-SwSetupKept -Path 'the user PATH' -Reason 'cannot be read')) }
+            else {
+                $state = Remove-SwSetupPathEntry -Folder $root
+                if ($state -eq 'Failed') { throw 'it cannot be removed' }
+                if ($state -eq 'Removed') { $result.Changed = $true }
+            }
 
             if ($installed) {
                 $core = $true
@@ -504,7 +552,7 @@ function Write-SwSetupRemovalPreview {
             "Would remove: $($Plan.Cache.Path) (files: $($Plan.Cache.Files), $(Format-SwByteSize $Plan.Cache.Bytes))"
         }
         foreach ($file in $Plan.Settings) { "Would ask first: $file" }
-        foreach ($item in Get-SwSetupKeptEntry -Plan $Plan) { "Would keep: $($item.Path) ($($item.Reason))" }
+        foreach ($item in @(Get-SwSetupKeptEntry -Plan $Plan) + @($Plan.KeptIntegration)) { "Would keep: $($item.Path) ($($item.Reason))" }
         if ($Plan.DataFolder) { "Your Sweepr data stays in $($Plan.DataFolder)." }
         'Dry run: nothing was changed.')
     foreach ($line in $lines) { Write-Host ($line -replace '\p{Cc}', ' ') }
@@ -569,6 +617,10 @@ function Invoke-SwSetupRemoveMain {
         }
 
         $plan = Get-SwSetupRemovalPlan -Root $folder
+        if ($plan.Problem) {
+            Write-Host $plan.Problem
+            return 1
+        }
         if ($dry) {
             Write-SwSetupRemovalPreview -Plan $plan
             return 0
