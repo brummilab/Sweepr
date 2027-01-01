@@ -25,6 +25,13 @@ function Format-SwReleaseReason {
     return ($Text -replace '\p{Cc}', ' ').TrimEnd('.', ' ')
 }
 
+function Format-SwReleaseUnusable {
+    # The message for a file, folder or program that cannot be used.
+    param([string]$Path, [string]$Reason)
+
+    return ('Cannot use {0}: {1}. Nothing was changed.' -f ($Path -replace '\p{Cc}', ' '), (Format-SwReleaseReason $Reason))
+}
+
 function Test-SwReleaseWindows {
     return ([System.Environment]::OSVersion.Platform -eq [System.PlatformID]::Win32NT)
 }
@@ -111,6 +118,7 @@ function Invoke-SwReleaseRequest {
     $request = $null
     $response = $null
     $sink = $null
+    $writing = $false
     try {
         # Windows PowerShell may be limited to protocols that GitHub refuses. 0 leaves the choice to Windows.
         if ([int]$protocol -ne 0) { [System.Net.ServicePointManager]::SecurityProtocol = $protocol -bor [System.Net.SecurityProtocolType]::Tls12 }
@@ -142,8 +150,10 @@ function Invoke-SwReleaseRequest {
         $length = $response.ContentLength
         if ($length -gt $MaximumBytes) { throw 'the download is larger than allowed' }
         $source = $response.GetResponseStream()
-        if ($OutFile) { $sink = [System.IO.File]::Open($OutFile, [System.IO.FileMode]::CreateNew) }
+        $writing = $true
+        if ($OutFile) { $sink = [System.IO.File]::Open($OutFile, [System.IO.FileMode]::Create) }
         else { $sink = New-Object System.IO.MemoryStream }
+        $writing = $false
         $buffer = New-Object byte[] 65536
         $received = [long]0
         while ($true) {
@@ -156,14 +166,25 @@ function Invoke-SwReleaseRequest {
             if ($count -le 0) { break }
             $received += $count
             if ($received -gt $MaximumBytes) { throw 'the download is larger than allowed' }
+            $writing = $true
             $sink.Write($buffer, 0, $count)
+            $writing = $false
         }
         if ($length -ge 0 -and $received -ne $length) { throw 'the connection closed before the download was complete' }
+        # A full disk may only show when the last bytes are written out.
+        $writing = $true
+        $sink.Flush()
+        $writing = $false
         if (-not $OutFile) { $result.Bytes = $sink.ToArray() }
         return $result
     }
+    catch {
+        if (-not $writing) { throw }
+        throw (Format-SwReleaseUnusable -Path $OutFile -Reason $_.Exception.GetBaseException().Message)
+    }
     finally {
-        if ($null -ne $sink) { $sink.Dispose() }
+        # After a failed write, closing fails again and would hide the first error.
+        if ($null -ne $sink) { try { $sink.Dispose() } catch { $null = $_ } }
         # Before Close, which would otherwise read the rest of an unwanted body.
         if ($null -ne $request) { $request.Abort() }
         if ($null -ne $response) { $response.Close() }
@@ -224,7 +245,12 @@ function Get-SwReleaseContent {
             $uri = [System.Uri]$current
             $clock = [System.Diagnostics.Stopwatch]::StartNew()
             try { $response = Invoke-SwReleaseRequest -Address $uri.AbsoluteUri -MaximumBytes $MaximumBytes -OutFile $OutFile }
-            catch { throw ('Cannot reach GitHub: {0}. Nothing was changed.' -f (Format-SwReleaseReason $_.Exception.GetBaseException().Message)) }
+            catch {
+                $reason = $_.Exception.GetBaseException().Message
+                # The request words a local write error itself.
+                if ($reason.StartsWith('Cannot use ', [System.StringComparison]::Ordinal)) { throw $reason }
+                throw ('Cannot reach GitHub: {0}. Nothing was changed.' -f (Format-SwReleaseReason $reason))
+            }
 
             $status = [int]$response.Status
             Write-SwReleaseDebug ('GET {0}: status {1}, {2} ms' -f $uri.GetLeftPart([System.UriPartial]::Path), $status, $clock.ElapsedMilliseconds)
@@ -322,6 +348,7 @@ function Get-SwReleaseArchiveProblem {
             $attributes = [int]$entry.ExternalAttributes
             if ((($attributes -shr 16) -band 0xF000) -eq 0xA000 -or ($attributes -band 0x400) -ne 0) { return 'it holds a link' }
         }
+        if ($entry.Length -lt 0) { return 'an entry has a negative length' }
         if ($folder -and $entry.Length -ne 0) { return 'a folder entry has content' }
         if (-not $names.Add($path)) { return 'two entries have the same name' }
         for ($depth = 1; $depth -le $parts.Count; $depth++) {
@@ -440,11 +467,10 @@ function Get-SwReleasePackage {
         if (-not $expected) { throw ($incomplete -f $Release.Tag, "SHA256SUMS.txt ($zipName)") }
 
         # Below the profile, which other accounts cannot write; that is not certain for TEMP.
-        $unusable = 'Cannot use {0}: {1}. Nothing was changed.'
         $local = Get-SwReleaseLocalFolder
-        if (-not $local) { throw ($unusable -f 'the Temp folder', 'Windows does not name LocalAppData for this user') }
+        if (-not $local) { throw (Format-SwReleaseUnusable -Path 'the Temp folder' -Reason 'Windows does not name LocalAppData for this user') }
         $temp = [System.IO.Path]::Combine($local, 'Temp')
-        if (-not (Test-SwReleaseUnlinked -Path $temp)) { throw ($unusable -f $temp, 'it is or lies below a linked folder') }
+        if (-not (Test-SwReleaseUnlinked -Path $temp)) { throw (Format-SwReleaseUnusable -Path $temp -Reason 'it is or lies below a linked folder') }
         $work = [System.IO.Path]::Combine($temp, 'sweepr-' + [guid]::NewGuid().ToString('N'))
         $files = [System.IO.Path]::Combine($work, 'files')
         try {
@@ -454,18 +480,25 @@ function Get-SwReleasePackage {
                 $Created.Add($folder)
             }
         }
-        catch { throw ($unusable -f $work, (Format-SwReleaseReason $_.Exception.GetBaseException().Message)) }
+        catch { throw (Format-SwReleaseUnusable -Path $work -Reason $_.Exception.GetBaseException().Message) }
 
+        # Made here, so that the removal never takes a file of this name that somebody else made.
         $zip = [System.IO.Path]::Combine($work, 'package.zip')
+        try { [System.IO.File]::Open($zip, [System.IO.FileMode]::CreateNew).Dispose() }
+        catch { throw (Format-SwReleaseUnusable -Path $zip -Reason $_.Exception.GetBaseException().Message) }
         $Created.Add($zip)
         $null = Get-SwReleaseContent -Address ($address + $zipName) -MaximumBytes 100MB -OutFile $zip
 
         # Nobody else may write while this is open, and what is unpacked is read from what was hashed.
-        $stream = [System.IO.File]::Open($zip, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::Read)
+        $stream = $null
         try {
-            $sha = [System.Security.Cryptography.SHA256]::Create()
-            try { $actual = [System.BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '').ToLowerInvariant() }
-            finally { $sha.Dispose() }
+            try {
+                $stream = [System.IO.File]::Open($zip, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::Read)
+                $sha = [System.Security.Cryptography.SHA256]::Create()
+                try { $actual = [System.BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '').ToLowerInvariant() }
+                finally { $sha.Dispose() }
+            }
+            catch { throw (Format-SwReleaseUnusable -Path $zip -Reason $_.Exception.GetBaseException().Message) }
             Write-SwReleaseDebug ('{0}: {1} bytes, SHA-256 {2}, published {3}' -f $zipName, $stream.Length, $actual, $expected)
             if ($actual -ne $expected) {
                 $stream.Dispose()
@@ -483,7 +516,7 @@ function Get-SwReleasePackage {
             if ($problem) { throw ('The release archive was refused: {0}. Nothing was changed.' -f $problem) }
             Expand-SwReleaseArchive -Archive $archive -Destination $files -Created $Created
         }
-        finally { $stream.Dispose() }
+        finally { if ($null -ne $stream) { $stream.Dispose() } }
         return $files
     }
     catch { throw }
@@ -494,7 +527,7 @@ function ConvertTo-SwReleaseArgument {
     param([string]$Value)
 
     if ($Value -match '["\x00]') {
-        throw ('Cannot use {0}: it holds a quotation mark or a null character. Nothing was changed.' -f ($Value -replace '\p{Cc}', ' '))
+        throw (Format-SwReleaseUnusable -Path $Value -Reason 'it holds a quotation mark or a null character')
     }
     # Backslashes before the closing quote would otherwise escape it.
     return '"' + ($Value -replace '(\\+)\z', '$1$1') + '"'
@@ -506,13 +539,18 @@ function Start-SwReleaseProcess {
 
     $process = $null
     try {
-        if (-not [System.IO.Path]::IsPathRooted($FilePath)) { throw "Cannot use ${FilePath}: it is not an absolute path. Nothing was changed." }
+        if (-not [System.IO.Path]::IsPathRooted($FilePath)) { throw (Format-SwReleaseUnusable -Path $FilePath -Reason 'it is not an absolute path') }
         $start = New-Object System.Diagnostics.ProcessStartInfo
         $start.FileName = $FilePath
         $start.Arguments = $CommandLine
         $start.UseShellExecute = $false
         $start.WorkingDirectory = Get-SwReleaseSystemFolder
-        try { $process = [System.Diagnostics.Process]::Start($start) }
+        try {
+            # Windows PowerShell would take over the module folders of PowerShell 7 and load the wrong modules.
+            $start.EnvironmentVariables.Remove('PSModulePath')
+            $process = [System.Diagnostics.Process]::Start($start)
+        }
+        catch { throw (Format-SwReleaseUnusable -Path $FilePath -Reason $_.Exception.GetBaseException().Message) }
         # Also after Ctrl+C the installer ends before its files are removed.
         finally { if ($null -ne $process) { $process.WaitForExit() } }
         return $process.ExitCode
@@ -522,10 +560,12 @@ function Start-SwReleaseProcess {
 
 function Start-SwReleaseInstaller {
     # Starts install.ps1 of Folder with the Windows PowerShell of the system folder.
-    param([string]$Folder, [string[]]$Arguments = @())
+    param([string]$Folder, [string[]]$Arguments)
 
     try {
-        if (-not [System.IO.Path]::IsPathRooted($Folder)) { throw "Cannot use ${Folder}: it is not an absolute path. Nothing was changed." }
+        if (-not [System.IO.Path]::IsPathRooted($Folder)) { throw (Format-SwReleaseUnusable -Path $Folder -Reason 'it is not an absolute path') }
+        # $null would become one empty argument.
+        if ($null -eq $Arguments) { $Arguments = @() }
         $line = '-NoLogo -NoProfile -ExecutionPolicy Bypass -File'
         foreach ($value in @([System.IO.Path]::Combine($Folder, 'install.ps1')) + $Arguments) {
             $line += ' ' + (ConvertTo-SwReleaseArgument -Value $value)
