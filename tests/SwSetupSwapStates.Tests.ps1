@@ -466,6 +466,147 @@ Describe 'Every interruption of the swap and of its recovery (LB-10, LB-11, S-1,
     }
 }
 
+Describe 'Something that appears where a unit is missing after a stop (LB-7, LB-8, LB-10, S-1, S-4)' {
+    # Ends the update after every change n and the recovery after every change of its own. Where one of
+    # the units is not at its place then, a file or a link appears there before the next run, and a
+    # folder that is waiting in back\ gets a file of your own. States that differ only in the content of
+    # files count once.
+    BeforeAll {
+        $script:Outside = [System.IO.Path]::Combine($script:Base, 'outside')
+        $script:Units = @('lib', 'bin', 'VERSION', 'install.ps1', 'sweepr-files.txt', 'LICENSE', 'NOTICE.md')
+
+        # "path" to content of everything below a folder; links are reported and not entered.
+        function script:Get-Tree([string]$Folder) {
+            $found = New-Object 'System.Collections.Generic.Dictionary[string,string]' ([System.StringComparer]::Ordinal)
+            $pending = New-Object System.Collections.Generic.Stack[string]
+            if ([System.IO.Directory]::Exists($Folder)) { $pending.Push($Folder) }
+            while ($pending.Count -gt 0) {
+                foreach ($entry in [System.IO.Directory]::GetFileSystemEntries($pending.Pop())) {
+                    $relative = $entry.Substring($Folder.Length + 1).Replace('\', '/')
+                    if ($relative -eq '.sweepr-update/lock') { continue }
+                    if (([System.IO.File]::GetAttributes($entry) -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) { $found[$relative] = '<link>' }
+                    elseif ([System.IO.Directory]::Exists($entry)) { $pending.Push($entry) }
+                    else { $found[$relative] = [System.IO.File]::ReadAllText($entry) }
+                }
+            }
+            return , $found
+        }
+        # A recursive delete is never asked to deal with a link.
+        function script:Remove-Links {
+            $tree = Get-Tree $script:Root
+            foreach ($name in @($tree.Keys | Where-Object { $tree[$_] -ceq '<link>' })) { & $script:Real['Remove-SwSetupEntry'] -Path (Join-Relative $script:Root $name) }
+        }
+        function script:Add-Appeared([string]$Path, [string]$Kind) {
+            if ($Kind -eq 'a file') { Write-Text $Path 'APPEARED'; return }
+            $target = $script:Outside
+            if ($Kind -eq 'a link without a target') { $target = [System.IO.Path]::Combine($script:Base, 'gone') }
+            [void][System.IO.Directory]::CreateDirectory($target)
+            $type = 'SymbolicLink'
+            if ([System.Environment]::OSVersion.Platform -eq [System.PlatformID]::Win32NT) { $type = 'Junction' }
+            [void](New-Item -ItemType $type -Path $Path -Target $target)
+            if ($Kind -eq 'a link without a target') { [System.IO.Directory]::Delete($target) }
+        }
+        # Which units are missing, and where else each of them is.
+        function script:Get-Shape($State) {
+            $here = @{}
+            foreach ($name in @($State.Files.Keys) + @($State.Folders)) { $here[$name] = $true }
+            $journal = @('swap.txt', 'undo.txt', 'cleanup.txt' | Where-Object { $here.ContainsKey(".sweepr-update/$_") })
+            $missing = @()
+            $places = foreach ($unit in $script:Units) {
+                $bits = foreach ($place in '', '.sweepr-update/new/', '.sweepr-update/old/', '.sweepr-update/back/') { [int]$here.ContainsKey($place + $unit) }
+                if ($journal.Count -gt 0 -and $bits[0] -eq 0 -and ($bits[1] + $bits[2] + $bits[3]) -gt 0) { $missing += $unit }
+                $bits -join ''
+            }
+            $router = foreach ($name in 'new/sweepr.ps1', 'copy/sweepr.ps1', 'new/sw.cmd', 'copy/sw.cmd') { [int]$here.ContainsKey(".sweepr-update/$name") }
+            return [pscustomobject]@{ Missing = $missing; Journal = ($journal -join ','); Key = ($journal -join ',') + ' ' + ($places -join ' ') + ' ' + ($router -join '') }
+        }
+        function script:Get-AppearedProblems($Start, [string[]]$Programs, [object[]]$Keep, [string]$Unit, [string]$Kind, [bool]$Mine) {
+            $problems = New-Object System.Collections.Generic.List[string]
+            $tree = Get-Tree $script:Root
+            $content = '<link>'
+            if ($Kind -eq 'a file') { $content = 'APPEARED' }
+            $at = @($tree.Keys | Where-Object { ($_ -ceq $Unit -or $_ -cmatch ('^kept-[\d-]+/' + [regex]::Escape($Unit) + '$')) -and $tree[$_] -ceq $content })
+            if ($at.Count -ne 1) { $problems.Add("what appeared is gone") }
+            $outside = Get-Tree $script:Outside
+            if ($outside.Count -ne 1 -or [string]$outside['there.txt'] -cne 'outside') { $problems.Add("the link target changed: $($outside.Keys -join ' ')") }
+            $program = @($tree.Keys | Where-Object { $_ -cnotmatch '^(\.sweepr-update|kept-[^/]+)/' -and -not $script:Own.Contains($_) -and -not ($_ -ceq $Unit -and $tree[$_] -ceq $content) } |
+                    Sort-Object | ForEach-Object { $_ + '=' + $tree[$_] }) -join '|'
+            if ($Programs -cnotcontains $program) { $problems.Add("not one complete version: $program") }
+            foreach ($name in $script:Own.Keys) { if ([string]$tree[$name] -cne $script:Own[$name]) { $problems.Add("your file $name is gone or changed") } }
+            foreach ($item in $Keep) {
+                if (@($tree.Keys | Where-Object { ($_ -ceq $item.Path -or $_ -cmatch ('^kept-[\d-]+/' + [regex]::Escape($item.Path) + '$')) -and $tree[$_] -ceq $item.Content }).Count -eq 0) {
+                    $problems.Add("the changed file $($item.Path) is gone")
+                }
+            }
+            if ($Mine -and @($tree.Keys | Where-Object { $_ -cmatch ('^kept-[\d-]+/' + [regex]::Escape($Unit) + '/mein\.txt$') -and $tree[$_] -ceq 'FOREIGN later' }).Count -ne 1) {
+                $problems.Add("your file in the folder that was set aside is not kept")
+            }
+            foreach ($name in $tree.Keys) { if ($name -match '^\.sweepr-update/((swap|undo|cleanup)\.txt$|old/|back/)') { $problems.Add("left over: $name") } }
+            return $problems.ToArray()
+        }
+    }
+
+    It 'Keeps it, completes one version and leaves every link target alone' {
+        $start = New-Start
+        $old = Get-ProgramSignature $start
+        $new = Get-Reference $start $script:V2
+        $keep = @(Get-Keep $start)
+
+        # Collect first: one state of every shape that has a unit missing.
+        $states = [ordered]@{}
+        $n = 0
+        while ($n -le 200) {
+            Restore-State $start
+            $sim = New-Sim -DieAt $n
+            [void](Invoke-In $sim { Invoke-Install $script:V2 })
+            $stopped = Save-State
+            $script:Snapshots = [ordered]@{}
+            $second = New-Sim -DieAt 200
+            $second.Hook = { param($Sim) Add-Snapshot }
+            [void](Invoke-In $second { Repair-SwSetup -Root $script:Root })
+            foreach ($state in @($stopped) + @($script:Snapshots.Values)) {
+                $shape = Get-Shape $state
+                if ($shape.Missing.Count -gt 0 -and -not $states.Contains($shape.Key)) { $states[$shape.Key] = [pscustomobject]@{ State = $state; Missing = $shape.Missing; Journal = $shape.Journal; N = $n } }
+            }
+            if (-not $sim.Dead) { break }
+            $n++
+        }
+
+        $failures = New-Object System.Collections.Generic.List[string]
+        $tried = @{}
+        foreach ($found in @($states.Values)) {
+            foreach ($unit in $found.Missing) {
+                foreach ($kind in 'a file', 'a link without a target', 'a link to a folder') {
+                    # A plain file of this name counts as the list of Sweepr.
+                    if ($unit -eq 'sweepr-files.txt' -and $kind -eq 'a file') { continue }
+                    Restore-State $found.State
+                    if ([System.IO.Directory]::Exists($script:Outside)) { [System.IO.Directory]::Delete($script:Outside, $true) }
+                    Write-Text ([System.IO.Path]::Combine($script:Outside, 'there.txt')) 'outside'
+                    Add-Appeared (Join-Relative $script:Root $unit) $kind
+                    $aside = Join-Relative $script:Root ".sweepr-update/back/$unit"
+                    $mine = [System.IO.Directory]::Exists($aside)
+                    if ($mine) { Write-Text ([System.IO.Path]::Combine($aside, 'mein.txt')) 'FOREIGN later' }
+
+                    $last = Invoke-In $null { Repair-SwSetup -Root $script:Root }
+                    if (@('Idle', 'Undone', 'Finished') -notcontains [string]$last.State) { $last = Invoke-In $null { Repair-SwSetup -Root $script:Root } }
+                    $problems = @()
+                    if (@('Idle', 'Undone', 'Finished') -notcontains [string]$last.State) { $problems += "the recovery ends with $($last.State): $($last.Message)" }
+                    $problems += @(Get-AppearedProblems -Start $start -Programs @($old, $new) -Keep $keep -Unit $unit -Kind $kind -Mine $mine)
+                    foreach ($problem in $problems) { $failures.Add("n=$($found.N), $($found.Journal), $kind at ${unit}: $problem") }
+                    Remove-Links
+                    $tried["$unit, $kind, mine=$mine"] = $true
+                }
+            }
+            if ($failures.Count -gt 40) { break }
+        }
+        $failures.Count | Should -Be 0 -Because (Format-Failures $failures)
+        foreach ($expected in 'lib, a link to a folder, mine=True', 'bin, a link without a target, mine=True', 'lib, a file, mine=False', 'VERSION, a file, mine=False',
+            'LICENSE, a link to a folder, mine=False', 'NOTICE.md, a file, mine=False') {
+            $tried.ContainsKey($expected) | Should -BeTrue -Because "$expected is among the cases"
+        }
+    }
+}
+
 Describe 'A file changed by hand after a stop (LB-7, S-1)' {
     # Ends the update after every change n, changes one file of the program by hand, then ends the
     # recovery after every change of its own and runs it to the end.

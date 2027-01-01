@@ -308,6 +308,45 @@ Describe 'The check for an interrupted update at every start (LB-13)' {
         $run.Out | Should -Match 'RAN'
     }
 
+    # The real recovery as the update leaves it, with one thing changed: a move of a file of your own
+    # behaves as one of a held file does. It waits for the time it is given, reports it and fails.
+    It 'Starts without waiting while rests of the last update are held (LB-8, LB-13)' {
+        $root = New-FakeInstall
+        Add-Journal $root 'cleanup.txt'
+        $old = Join-Parts $root '.sweepr-update' 'old'
+        Write-Text (Join-Parts $old 'mein.txt') 'mine'
+        Write-Text (Join-Parts $old 'meins.txt') 'mine too'
+        $held = @'
+$script:SwTestMove = (Get-Command -Name Move-SwSetupEntry -CommandType Function).ScriptBlock
+function Move-SwSetupEntry {
+    param([string]$Source, [string]$Destination, [double]$Seconds)
+    $name = [System.IO.Path]::GetFileName($Source)
+    if ($name -like 'mein*') {
+        [System.IO.File]::AppendAllText($env:SW_TEST_LOG, 'move ' + $name + ' seconds=' + $Seconds + "`n")
+        Start-Sleep -Milliseconds ([int]($Seconds * 1000))
+        throw (New-Object System.IO.IOException('the file is in use'))
+    }
+    & $script:SwTestMove -Source $Source -Destination $Destination -Seconds $Seconds
+}
+
+'@
+        $recovery = [System.IO.File]::ReadAllText((Join-Parts $script:RepoRoot 'lib' 'setup' 'recovery.ps1'))
+        $tokens = $null
+        $errors = $null
+        # Ahead of the last statement, the one that runs the recovery when the file is started.
+        $at = [System.Management.Automation.Language.Parser]::ParseInput($recovery, [ref]$tokens, [ref]$errors).EndBlock.Statements[-1].Extent.StartOffset
+        Write-Text (Join-Parts $root '.sweepr-update' 'recover.ps1') ($recovery.Substring(0, $at) + $held + $recovery.Substring($at))
+
+        $run = Invoke-Router $root 'clean'
+        $run.ExitCode | Should -Be 0 -Because ($run.Out + $run.Err)
+        $run.Out | Should -Match 'RAN'
+        @($run.Log | Where-Object { $_ -like 'move *' } | Sort-Object) | Should -Be @('move mein.txt seconds=0', 'move meins.txt seconds=0')
+        [System.IO.File]::Exists((Join-Parts $root '.sweepr-update' 'cleanup.txt')) | Should -BeTrue
+        [System.IO.File]::ReadAllText((Join-Parts $old 'mein.txt')) | Should -BeExactly 'mine'
+        [System.IO.File]::ReadAllText((Join-Parts $old 'meins.txt')) | Should -BeExactly 'mine too'
+        @([System.IO.Directory]::GetDirectories($root, 'kept-*')) | Should -BeNullOrEmpty
+    }
+
     It 'Refuses when recover.ps1 is missing and <File> is there (LB-13)' -ForEach @(
         @{ File = 'swap.txt' }
         @{ File = 'undo.txt' }

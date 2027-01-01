@@ -400,7 +400,16 @@ function Get-SwSetupKeptPath {
     param([string]$Root, [string]$Relative, [hashtable]$Kept)
 
     $part = $Relative.Replace('/', [string][System.IO.Path]::DirectorySeparatorChar)
-    if (-not $Kept.Folder -or (Test-SwSetupEntry -Path ([System.IO.Path]::Combine($Kept.Folder, $part)))) {
+    $free = $false
+    if ($Kept.Folder) {
+        $place = [System.IO.Path]::Combine($Kept.Folder, $part)
+        $free = -not (Test-SwSetupEntry -Path $place)
+        # A file that was kept on the way would stop the move, and a link would lead it elsewhere.
+        for ($above = [System.IO.Path]::GetDirectoryName($place); $free -and $above.Length -ge $Kept.Folder.Length; $above = [System.IO.Path]::GetDirectoryName($above)) {
+            $free = -not (Test-SwSetupEntry -Path $above) -or (Test-SwSetupRealFolder -Path $above)
+        }
+    }
+    if (-not $free) {
         $name = 'kept-' + [System.DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss', [System.Globalization.CultureInfo]::InvariantCulture)
         $Kept.Folder = [System.IO.Path]::Combine($Root, $name)
         for ($number = 2; Test-SwSetupEntry -Path $Kept.Folder; $number++) { $Kept.Folder = [System.IO.Path]::Combine($Root, "$name-$number") }
@@ -413,14 +422,15 @@ function Move-SwSetupToKept {
     param([string]$Root, [string]$Source, [string]$Relative, [hashtable]$Kept, [double]$Seconds)
 
     $target = Get-SwSetupKeptPath -Root $Root -Relative $Relative -Kept $Kept
+    # The topmost folder that this move creates.
+    $fresh = $null
+    for ($above = [System.IO.Path]::GetDirectoryName($target); $above.Length -ge $Kept.Folder.Length -and -not (Test-SwSetupEntry -Path $above); $above = [System.IO.Path]::GetDirectoryName($above)) {
+        $fresh = $above
+    }
     try { Move-SwSetupEntry -Source $Source -Destination $target -Seconds $Seconds }
     catch {
-        # Empty kept folders would pile up with every start. The first folder that holds something ends it.
-        $folder = [System.IO.Path]::GetDirectoryName($target)
-        while ($folder.Length -ge $Kept.Folder.Length) {
-            try { Remove-SwSetupEntry -Path $folder } catch { break }
-            $folder = [System.IO.Path]::GetDirectoryName($folder)
-        }
+        # Empty kept folders would pile up with every start.
+        if ($fresh) { Remove-SwSetupEmptyFolder -Path $fresh }
         throw
     }
     $Kept.Files.Add($target)
@@ -434,9 +444,12 @@ function Copy-SwSetupToKept {
     $bytes = [System.IO.File]::ReadAllBytes($Source)
     $target = Get-SwSetupKeptPath -Root $Root -Relative $Relative -Kept $Kept
     $part = "$target.part"
+    $fresh = -not (Test-SwSetupEntry -Path $Kept.Folder)
+    $written = $false
     try {
         $null = [System.IO.Directory]::CreateDirectory($Kept.Folder)
         $stream = [System.IO.FileStream]::new($part, [System.IO.FileMode]::CreateNew, [System.IO.FileAccess]::Write)
+        $written = $true
         try {
             $stream.Write($bytes, 0, $bytes.Length)
             $stream.Flush($true)
@@ -446,11 +459,8 @@ function Copy-SwSetupToKept {
     }
     catch {
         # A full disk must not leave another folder with half a file at every start.
-        try {
-            Remove-SwSetupEntry -Path $part
-            Remove-SwSetupEntry -Path $Kept.Folder
-        }
-        catch { $null = $_ }
+        if ($written) { try { Remove-SwSetupEntry -Path $part } catch { $null = $_ } }
+        if ($fresh) { Remove-SwSetupEmptyFolder -Path $Kept.Folder }
         throw
     }
     $Kept.Files.Add($target)
@@ -459,23 +469,23 @@ function Copy-SwSetupToKept {
 function Restore-SwSetupEntry {
     # Puts an entry that is not from Sweepr back to where it was below the program folder. A folder that is
     # there already takes the entries one by one; anything else in the way, and a link anywhere on the way,
-    # sends the entry to the kept ones. Watch bounds the waiting of the whole tidying.
-    param([string]$Root, [string]$Source, [string]$Relative, [hashtable]$Kept, [System.Diagnostics.Stopwatch]$Watch)
+    # sends the entry to the kept ones. The whole tidying waits at most Total seconds, counted by Watch.
+    param([string]$Root, [string]$Source, [string]$Relative, [hashtable]$Kept, [System.Diagnostics.Stopwatch]$Watch, [double]$Total)
 
     $target = [System.IO.Path]::Combine($Root, $Relative.Replace('/', [string][System.IO.Path]::DirectorySeparatorChar))
     $direct = Test-SwSetupUnlinked -Path ([System.IO.Path]::GetDirectoryName($target))
     if ($direct -and -not (Test-SwSetupEntry -Path $target)) {
-        Move-SwSetupEntry -Source $Source -Destination $target -Seconds (Get-SwSetupStepSeconds -Watch $Watch -Total $script:SwSetupRetrySeconds)
+        Move-SwSetupEntry -Source $Source -Destination $target -Seconds (Get-SwSetupStepSeconds -Watch $Watch -Total $Total)
     }
     elseif ($direct -and (Test-SwSetupRealFolder -Path $Source) -and (Test-SwSetupRealFolder -Path $target)) {
         foreach ($entry in [System.IO.Directory]::GetFileSystemEntries($Source)) {
             # What stays makes the removal of the folder below fail.
-            try { Restore-SwSetupEntry -Root $Root -Source $entry -Relative ($Relative + '/' + [System.IO.Path]::GetFileName($entry)) -Kept $Kept -Watch $Watch }
+            try { Restore-SwSetupEntry -Root $Root -Source $entry -Relative ($Relative + '/' + [System.IO.Path]::GetFileName($entry)) -Kept $Kept -Watch $Watch -Total $Total }
             catch { $null = $_ }
         }
         Remove-SwSetupEntry -Path $Source
     }
-    else { Move-SwSetupToKept -Root $Root -Source $Source -Relative $Relative -Kept $Kept -Seconds (Get-SwSetupStepSeconds -Watch $Watch -Total $script:SwSetupRetrySeconds) }
+    else { Move-SwSetupToKept -Root $Root -Source $Source -Relative $Relative -Kept $Kept -Seconds (Get-SwSetupStepSeconds -Watch $Watch -Total $Total) }
 }
 
 function Get-SwSetupLeaf {
@@ -601,9 +611,8 @@ function Get-SwSetupStepSeconds {
 function Get-SwSetupUndoProblem {
     # Why the way back cannot start, or $null. Before its first step every part of the previous version must
     # still be there; afterwards there is no other direction left.
-    param([string]$Root)
+    param([string]$Root, [psobject]$Journal)
 
-    $journal = Read-SwSetupJournal -Root $Root
     if ($journal.Problem) { throw $journal.Problem }
     if ($journal.State -eq 'Undo') { return $null }
     if ($journal.State -ne 'Swap') { return Get-SwSetupBrokenMessage -Root $Root -Reason 'its journal is not valid' }
@@ -620,14 +629,25 @@ function Get-SwSetupUndoProblem {
     return $null
 }
 
+function Test-SwSetupListHeld {
+    # True for a file list that is there and cannot be read now, which is not the same as a wrong one. A
+    # link is no list and is not opened.
+    param([string]$Path)
+
+    if (-not [System.IO.File]::Exists($Path) -or
+        ([System.IO.File]::GetAttributes($Path) -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) { return $false }
+    try { [System.IO.File]::OpenRead($Path).Dispose() } catch { return $true }
+    return $false
+}
+
 function Read-SwSetupNewList {
     # The file list of the version an update puts in place, wherever the way back has got to.
     param([string]$Work)
 
     $file = [System.IO.Path]::Combine($Work, 'back', 'sweepr-files.txt')
     if (-not (Test-SwSetupEntry -Path $file)) { $file = [System.IO.Path]::Combine($Work, 'new', 'sweepr-files.txt') }
-    # Thrown, because a list that cannot be read now is not a wrong one: nothing is judged without it.
-    if ([System.IO.File]::Exists($file)) { [System.IO.File]::OpenRead($file).Dispose() }
+    # Thrown, so that nothing is judged without a list that may be fine.
+    if (Test-SwSetupListHeld -Path $file) { throw "$file cannot be read" }
     return Read-SwSetupFileList -Path $file
 }
 
@@ -648,12 +668,12 @@ function Undo-SwSetupSwap {
         $old = [System.IO.Path]::Combine($work, 'old')
         $back = [System.IO.Path]::Combine($work, 'back')
         $copy = [System.IO.Path]::Combine($work, 'copy')
-        $result.Message = Get-SwSetupUndoProblem -Root $Root
+        $journal = Read-SwSetupJournal -Root $Root
+        $result.Message = Get-SwSetupUndoProblem -Root $Root -Journal $journal
         if ($result.Message) {
             $result.Refused = $true
             return $result
         }
-        $journal = Read-SwSetupJournal -Root $Root
 
         # Read before the first step: is the router of the new version in place?
         $last = $journal.Units[-1]
@@ -707,11 +727,11 @@ function Undo-SwSetupSwap {
 
         # Of what came out of the program folder, only unchanged files of the new version and files that are
         # from Sweepr by their name are deleted, and never a link.
-        $list = $null
-        $unread = $null
-        try { $list = Read-SwSetupNewList -Work $work }
-        catch { $unread = $_ }
         if (Test-SwSetupRealFolder -Path $back) {
+            $list = $null
+            $unread = $false
+            try { $list = Read-SwSetupNewList -Work $work }
+            catch { $unread = $true }
             # The list goes last, although it is one of those names: an interrupted run needs it again.
             $names = @(Get-SwSetupLeaf -Path $back -Prefix '' | Sort-Object { [string]::Equals($_, 'sweepr-files.txt', [System.StringComparison]::OrdinalIgnoreCase) })
             foreach ($name in $names) {
@@ -727,7 +747,6 @@ function Undo-SwSetupSwap {
                 else { Move-SwSetupToKept -Root $Root -Source $entry -Relative $name -Kept $kept -Seconds (Get-SwSetupStepSeconds -Watch $watch) }
             }
         }
-        if ($unread) { throw $unread }
 
         # Folders must be gone before the journal: anything left in back\ would stand in the way of the
         # next update.
@@ -748,8 +767,9 @@ function Undo-SwSetupSwap {
 function Complete-SwSetupSwap {
     # Tidies up after an update: unchanged files of the previous version are deleted, changed ones are kept
     # and everything else goes back. An entry that cannot be moved does not stop the rest. The caller holds
-    # the lock. Does nothing unless the journal says that the update is complete.
-    param([string]$Root)
+    # the lock. Does nothing unless the journal says that the update is complete. With NoWait every entry is
+    # tried once.
+    param([string]$Root, [switch]$NoWait)
 
     $ErrorActionPreference = 'Stop'
     $kept = @{ Folder = $null; Files = [System.Collections.Generic.List[string]]::new() }
@@ -757,17 +777,16 @@ function Complete-SwSetupSwap {
     if ((Read-SwSetupJournal -Root $Root).State -ne 'Cleanup') { return $result }
 
     $watch = [System.Diagnostics.Stopwatch]::StartNew()
+    $total = $script:SwSetupRetrySeconds
+    if ($NoWait) { $total = 0 }
     $separator = [string][System.IO.Path]::DirectorySeparatorChar
     $work = [System.IO.Path]::Combine($Root, '.sweepr-update')
     $old = [System.IO.Path]::Combine($work, 'old')
     $listFile = [System.IO.Path]::Combine($old, 'sweepr-files.txt')
     # A list that cannot be read now is not a wrong one: without it nothing can be judged yet.
-    if ([System.IO.File]::Exists($listFile)) {
-        try { [System.IO.File]::OpenRead($listFile).Dispose() }
-        catch {
-            $result.Blocked = $listFile
-            return $result
-        }
+    if (Test-SwSetupListHeld -Path $listFile) {
+        $result.Blocked = $listFile
+        return $result
     }
     $list = Read-SwSetupFileList -Path $listFile
     foreach ($folder in $old, [System.IO.Path]::Combine($work, 'copy')) {
@@ -794,12 +813,12 @@ function Complete-SwSetupSwap {
         }
         foreach ($name in $changed) {
             $entry = $folder + $separator + $name.Replace('/', $separator)
-            try { Move-SwSetupToKept -Root $Root -Source $entry -Relative $name -Kept $kept -Seconds (Get-SwSetupStepSeconds -Watch $watch -Total $script:SwSetupRetrySeconds) }
+            try { Move-SwSetupToKept -Root $Root -Source $entry -Relative $name -Kept $kept -Seconds (Get-SwSetupStepSeconds -Watch $watch -Total $total) }
             catch { if (-not $result.Blocked) { $result.Blocked = $entry } }
         }
         foreach ($name in $other) {
             $entry = $folder + $separator + $name.Replace('/', $separator)
-            try { Restore-SwSetupEntry -Root $Root -Source $entry -Relative $name -Kept $kept -Watch $watch }
+            try { Restore-SwSetupEntry -Root $Root -Source $entry -Relative $name -Kept $kept -Watch $watch -Total $total }
             catch { if (-not $result.Blocked) { $result.Blocked = $entry } }
         }
         Remove-SwSetupEmptyFolder -Path $folder
@@ -832,7 +851,8 @@ function Repair-SwSetup {
     # writes nothing. It does not ask for the kind of session: it only takes files of the program folder to
     # an earlier or complete state, and refusing would leave no way out. Continues is for a caller that
     # goes on after a way back, even when the router was replaced: it is told which version is active.
-    param([string]$Root, [switch]$Continues)
+    # With NoWait the tidying after a complete update waits for nothing.
+    param([string]$Root, [switch]$Continues, [switch]$NoWait)
 
     $ErrorActionPreference = 'Stop'
     $result = [pscustomobject]@{ State = 'Idle'; Message = $null; RouterReplaced = $false; Kept = [string[]]@() }
@@ -897,7 +917,7 @@ function Repair-SwSetup {
             $journal.State = $state
         }
         if ($state -eq 'Cleanup') {
-            $done = Complete-SwSetupSwap -Root $Root
+            $done = Complete-SwSetupSwap -Root $Root -NoWait:$NoWait
             $result.Kept = $done.Kept
             $result.State = 'Pending'
             if ($done.Finished) { $result.State = 'Finished' }
@@ -935,9 +955,9 @@ function Repair-SwSetup {
 function Invoke-SwSetupRecovery {
     # Repairs, says what happened and returns the exit code: 1 when the command that was asked for must
     # not run now.
-    param([string]$Root)
+    param([string]$Root, [switch]$NoWait)
 
-    $result = Repair-SwSetup -Root $Root
+    $result = Repair-SwSetup -Root $Root -NoWait:$NoWait
     $lines = @()
     if ($result.Message) { $lines += $result.Message }
     foreach ($path in $result.Kept) {
@@ -959,5 +979,6 @@ function Invoke-SwSetupRecovery {
 if (-not [string]::Equals($MyInvocation.InvocationName, '.', [System.StringComparison]::Ordinal)) {
     Set-StrictMode -Version Latest
     $ErrorActionPreference = 'Stop'
-    exit (Invoke-SwSetupRecovery -Root $SetupRoot)
+    # The router starts the file before every command: what is held is tried again at the next start.
+    exit (Invoke-SwSetupRecovery -Root $SetupRoot -NoWait)
 }
