@@ -62,10 +62,12 @@ function Write-SwSetupHelp {
             'Run in a Git clone, it sets up that clone where it is.'
             ''
             'Options:'
-            '  -InstallDir <folder>  Program folder (default: LocalAppData\Programs\sweepr-cli)'
+            '  -InstallDir <folder>  Program folder. Without it: the folder of install.ps1 when that is a'
+            '                        Git clone or an installation, otherwise LocalAppData\Programs\sweepr-cli'
             '  -Components <list>    Any of path, shortcut, analyze, status (comma or space separated)'
             '  -NoPrompt             Do not show the menu'
-            '  -Uninstall            Remove Sweepr, the same as sw remove'
+            '  -Uninstall            Remove Sweepr, the same as sw remove. Without -InstallDir it only'
+            '                        removes the folder of install.ps1'
             '  -ShowHelp             Show this help')) {
         Write-Host $line
     }
@@ -330,6 +332,16 @@ function Invoke-SwSetupInstall {
         return 1
     }
 
+    # Without -InstallDir the folder of this script is meant when it is a clone or an installation, also
+    # one that an interrupted update has left looking like neither: the command that a user was told to run
+    # there must not make a second installation. An unpacked ZIP goes to the default folder.
+    if (-not $InstallDir) {
+        $own = Get-SwSetupFolderKind -Path $PSScriptRoot
+        if ($own -eq 'Clone' -or $own -eq 'Installed' -or (Read-SwSetupJournal -Root $PSScriptRoot).State -ne 'None') {
+            $InstallDir = $PSScriptRoot
+        }
+    }
+
     # As typed first: Scoop reaches its copy through a link, which the folder rules would refuse.
     $typed = $InstallDir
     if (-not $typed) {
@@ -477,7 +489,7 @@ function Invoke-SwSetupInstall {
     elseif (-not (Test-SwSetupOnPath -Folder $root)) {
         $start = "& '" + [System.IO.Path]::Combine($root, 'sw.cmd').Replace("'", "''") + "'"
         $setup = [System.IO.Path]::Combine($root, 'install.ps1')
-        Write-SwSetupLine "The command sw is not on your PATH. Start Sweepr with: $start. To add it: $setup -Components path"
+        Write-SwSetupLine "The command sw is not on your PATH. Start Sweepr with: $start. To add it: powershell -ExecutionPolicy Bypass -File `"$setup`" -Components path"
     }
     return $code
 }
