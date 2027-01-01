@@ -165,6 +165,22 @@ function Get-SwSetupWorkContent {
     return $content
 }
 
+function Get-SwSetupFolderBelow {
+    # The current folder of this window when it lies below Root, or nothing. Windows keeps such a folder,
+    # so the removal would end halfway.
+    param([string]$Root)
+
+    $location = Get-Location
+    if ($location.Provider.Name -cne 'FileSystem') { return }
+    foreach ($current in @(Get-SwSetupSpelling -Folder $location.ProviderPath)) {
+        foreach ($program in @(Get-SwSetupSpelling -Folder $Root)) {
+            if ((Test-SwSetupWithin -Path $current -Folder $program) -and -not (Test-SwSetupWithin -Path $program -Folder $current)) {
+                return $location.ProviderPath
+            }
+        }
+    }
+}
+
 function Get-SwSetupRemovalPlan {
     # What a removal of the folder Root would delete and what it would keep. Only reads.
     param([string]$Root)
@@ -217,6 +233,11 @@ function Get-SwSetupRemovalPlan {
                     return $plan
                 }
             }
+        }
+        $below = Get-SwSetupFolderBelow -Root $Root
+        if ($below) {
+            $plan.Problem = "This window is in $below. Change to another folder and run the command again. Nothing was changed." -replace '\p{Cc}', ' '
+            return $plan
         }
         $work = Get-SwSetupWorkContent -Root $Root
         $plan.WorkFiles = $work.Disposable
@@ -321,7 +342,8 @@ function Get-SwSetupKeptEntry {
 function Test-SwSetupRemovable {
     # False when a file of the installation cannot be read or another program holds one of Sweepr's own. A
     # changed file stays, so it only has to be readable. Own files lose their write protection, which would
-    # keep them from being tried. With Look nothing is changed, so a write-protected file is not tried.
+    # keep them from being tried. With Look every file is only read, shared, for the plan and the preview:
+    # whether a readable file is held shows when the removal runs.
     param([string]$Root, [string]$Name, [System.Collections.IDictionary]$List, [switch]$Look)
 
     $file = Join-SwSetupPath -Root $Root -Name $Name
@@ -331,11 +353,14 @@ function Test-SwSetupRemovable {
         # A link, or a file behind one, is not part of the installation.
         $other = [System.IO.FileAttributes]::Directory -bor [System.IO.FileAttributes]::ReparsePoint
         if (($attributes -band $other) -ne 0 -or -not (Test-SwSetupUnlinked -Path $file)) { return $true }
+        if ($Look) {
+            $null = Get-SwSetupHash -Path $file
+            return $true
+        }
         $own = Test-SwSetupOwnName -Name $Name
         if ($null -ne $List -and $List.Contains($Name) -and (Get-SwSetupHash -Path $file) -ceq $List[$Name]) { $own = $true }
         if (-not $own) { return $true }
         if (($attributes -band [System.IO.FileAttributes]::ReadOnly) -ne 0) {
-            if ($Look) { return $true }
             [System.IO.File]::SetAttributes($file, ($attributes -bxor [System.IO.FileAttributes]::ReadOnly) -bor [System.IO.FileAttributes]::Normal)
         }
         return (Test-SwSetupFileFree -Path $file)
@@ -750,22 +775,6 @@ function Read-SwSetupYes {
     return [string]::Equals(([string](Read-Host)).Trim(), 'y', [System.StringComparison]::OrdinalIgnoreCase)
 }
 
-function Get-SwSetupFolderBelow {
-    # The current folder of this window when it lies below Root, or nothing. Windows keeps such a folder,
-    # so the removal would end halfway.
-    param([string]$Root)
-
-    $location = Get-Location
-    if ($location.Provider.Name -cne 'FileSystem') { return }
-    foreach ($current in @(Get-SwSetupSpelling -Folder $location.ProviderPath)) {
-        foreach ($program in @(Get-SwSetupSpelling -Folder $Root)) {
-            if ((Test-SwSetupWithin -Path $current -Folder $program) -and -not (Test-SwSetupWithin -Path $program -Folder $current)) {
-                return $location.ProviderPath
-            }
-        }
-    }
-}
-
 function Invoke-SwSetupRemoveMain {
     # sw remove for the program folder Root. Returns the exit code and never throws.
     param([string]$Root, [bool]$DryRun)
@@ -826,13 +835,6 @@ function Invoke-SwSetupRemoveMain {
         if (-not (Test-SwInteractiveOutput)) {
             Write-Host 'sw remove needs an interactive console. Preview with: sw remove --dry-run'
             return 1
-        }
-        if ($plan.Kind -eq 'Installed') {
-            $below = Get-SwSetupFolderBelow -Root $folder
-            if ($below) {
-                Write-Host ("This window is in $below. Change to another folder and run the command again. Nothing was changed." -replace '\p{Cc}', ' ')
-                return 1
-            }
         }
         $question = "Remove Sweepr from ${folder}? (y/N)"
         if ($plan.Kind -eq 'Clone') { $question = 'Remove the PATH entry, shortcut and cache of Sweepr? The Git clone stays. (y/N)' }
