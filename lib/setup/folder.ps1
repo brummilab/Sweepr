@@ -21,7 +21,7 @@ function Read-SwSetupFolderValue {
 
     $registry = Read-SwRegistryKey -Hive $Hive -Path $Key
     if ($null -eq $registry) { return $null }
-    $found = @($registry.Values | Where-Object { $_.Name -eq $Name -and $_.Kind -in 'String', 'ExpandString' })
+    $found = @($registry.Values | Where-Object { [string]::Equals($_.Name, $Name, [System.StringComparison]::OrdinalIgnoreCase) -and $_.Kind -in 'String', 'ExpandString' })
     if ($found.Count -ne 1 -or $found[0].Data -isnot [string]) { return $null }
     $text = $found[0].Data
     if ($Replacement -and $text.StartsWith($Variable, [System.StringComparison]::OrdinalIgnoreCase)) {
@@ -29,7 +29,7 @@ function Read-SwSetupFolderValue {
     }
     $absolute = '\A([A-Za-z]:[\\/]|\\\\)'
     if ([System.IO.Path]::DirectorySeparatorChar -eq '/') { $absolute = '\A([A-Za-z]:[\\/]|\\\\|/)' }
-    if ($text.Contains('%') -or $text -notmatch $absolute) { return $null }
+    if ($text.Contains('%') -or $text -cnotmatch $absolute) { return $null }
     return $text
 }
 
@@ -45,8 +45,9 @@ function Get-SwSetupKnownFolder {
         $value = switch ($Name) {
             'System' { Get-SwUninstallSystemFolder }
             'Windows' { Get-SwUninstallMachineVariable -Name 'SystemRoot' }
-            'ProgramFiles' { Get-SwUninstallMachineVariable -Name 'ProgramFiles' }
-            'ProgramFilesX86' { Get-SwUninstallMachineVariable -Name 'ProgramFiles(x86)' }
+            # From the 64 bit view: a 32 bit process is told the x86 folder for both.
+            'ProgramFiles' { Read-SwSetupFolderValue -Hive 'LocalMachine' -Key 'SOFTWARE\Microsoft\Windows\CurrentVersion' -Name 'ProgramFilesDir' }
+            'ProgramFilesX86' { Read-SwSetupFolderValue -Hive 'LocalMachine' -Key 'SOFTWARE\Microsoft\Windows\CurrentVersion' -Name 'ProgramFilesDir (x86)' }
             'ProgramData' { Get-SwUninstallMachineVariable -Name 'ProgramData' }
             'Profile' {
                 $key = 'SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\' + (Get-SwSetupUserSid)
@@ -79,9 +80,9 @@ function Get-SwSetupNameProblem {
     # dot or space, so the text as typed is checked too.
     param([string]$Path)
 
-    if (($Path -replace '\A[A-Za-z]:', '') -match '[;%"\[\]*?<>|:\p{Cc}]') { return 'it holds a character that Sweepr does not accept' }
+    if (($Path -creplace '\A[A-Za-z]:', '') -cmatch '[;%"\[\]*?<>|:\p{Cc}]') { return 'it holds a character that Sweepr does not accept' }
     foreach ($name in $Path.Split([char[]]@('\', '/'))) {
-        if ($name -ne '.' -and $name -ne '..' -and $name -match '[. ]\z') { return 'a name in it ends with a dot or a space' }
+        if ($name -cmatch '[. ]\z' -and $name -cnotmatch '\A\.\.?\z') { return 'a name in it ends with a dot or a space' }
     }
     return $null
 }
@@ -102,8 +103,10 @@ function Get-SwSetupSpelling {
     foreach ($item in $Folder) {
         if ([string]::IsNullOrEmpty($item)) { continue }
         $item
+        # A share is not asked for its final spelling: a server that is gone would stall the run.
+        if ($item -cmatch '\A[\\/]{2}') { continue }
         $final = Resolve-SwSafePath -Path $item
-        if ($final -and $final -ne $item) { $final }
+        if ($final -and -not [string]::Equals($final, $item, [System.StringComparison]::OrdinalIgnoreCase)) { $final }
     }
 }
 
@@ -126,24 +129,26 @@ function Resolve-SwSetupTarget {
             if ($null -eq $local) { return Get-SwSetupRefusal 'the default folder' 'Windows does not name LocalAppData' }
             $shown = [System.IO.Path]::Combine($local, 'Programs', 'sweepr-cli')
         }
+        # Windows drops closing blanks, so this would name the current folder.
+        if ([string]::IsNullOrWhiteSpace($shown)) { return Get-SwSetupRefusal $shown 'it is blank' }
         if (-not $ForRemoval) {
             $reason = Get-SwSetupNameProblem -Path $shown
             if ($reason) { return Get-SwSetupRefusal $shown $reason }
         }
 
         $typed = $shown
-        if ($typed -notmatch $rooted) {
+        if ($typed -cnotmatch $rooted) {
             # Relative to where the user is, which is not the working folder of the process.
-            if ($typed -match '\A[A-Za-z]:') { return Get-SwSetupRefusal $shown 'it names a drive without a full path' }
+            if ($typed -cmatch '\A[A-Za-z]:') { return Get-SwSetupRefusal $shown 'it names a drive without a full path' }
             $location = Get-Location
-            if ($location.Provider.Name -ne 'FileSystem') { return Get-SwSetupRefusal $shown 'the current location is not a folder' }
+            if ($location.Provider.Name -cne 'FileSystem') { return Get-SwSetupRefusal $shown 'the current location is not a folder' }
             $base = $location.ProviderPath
-            if ($typed -match '\A[\\/]') { $base = [System.IO.Path]::GetPathRoot($base) }
+            if ($typed -cmatch '\A[\\/]') { $base = [System.IO.Path]::GetPathRoot($base) }
             $typed = [System.IO.Path]::Combine($base, $typed.TrimStart($separators))
         }
         $typed = [System.IO.Path]::GetFullPath($typed)
         if ($typed.Length -gt [System.IO.Path]::GetPathRoot($typed).Length) { $typed = $typed.TrimEnd($separators) }
-        if ($typed -notmatch $onDrive) { return Get-SwSetupRefusal $shown 'it is not a folder on a local drive' }
+        if ($typed -cnotmatch $onDrive) { return Get-SwSetupRefusal $shown 'it is not a folder on a local drive' }
         if (-not (Test-SwSetupUnlinked -Path $typed)) { return Get-SwSetupRefusal $shown 'it is or lies below a linked folder' }
 
         # Only now the final spelling (short names, mapped drives); before the link test it would hide links.
@@ -155,7 +160,7 @@ function Resolve-SwSetupTarget {
         $rest = $typed.Substring($probe.Length).TrimStart($separators)
         if ($rest) { $target = [System.IO.Path]::Combine($target, $rest) }
 
-        if ($target -notmatch $onDrive) { return Get-SwSetupRefusal $shown 'it is not a folder on a local drive' }
+        if ($target -cnotmatch $onDrive) { return Get-SwSetupRefusal $shown 'it is not a folder on a local drive' }
         if (-not $ForRemoval) {
             $reason = Get-SwSetupNameProblem -Path $target
             if ($reason) { return Get-SwSetupRefusal $shown $reason }
@@ -221,16 +226,19 @@ function Get-SwSetupFolderKind {
         $text = $Path.Replace('/', '\').TrimEnd('\') + '\'
         if ($text.IndexOf('\Microsoft\WinGet\Packages\brummilab.Sweepr_', [System.StringComparison]::OrdinalIgnoreCase) -ge 0) { return 'winget' }
         if ($text.IndexOf('\scoop\apps\sweepr\', [System.StringComparison]::OrdinalIgnoreCase) -ge 0) { return 'Scoop' }
-        $names = @($entries | ForEach-Object { [System.IO.Path]::GetFileName($_) })
-        if ($names -contains '.git') { return 'Clone' }
+        foreach ($entry in $entries) {
+            if ([string]::Equals([System.IO.Path]::GetFileName($entry), '.git', [System.StringComparison]::OrdinalIgnoreCase)) { return 'Clone' }
+        }
 
         $list = Read-SwSetupFileList -Path ([System.IO.Path]::Combine($Path, 'sweepr-files.txt'))
         if ($null -ne $list) {
             foreach ($name in $list.Keys) {
-                if ([System.IO.File]::Exists([System.IO.Path]::Combine($Path, $name))) { return 'Installed' }
+                $file = [System.IO.Path]::Combine($Path, $name)
+                if ([System.IO.File]::Exists($file) -and (Test-SwSetupUnlinked -Path $file)) { return 'Installed' }
             }
         }
-        if ([System.IO.File]::Exists([System.IO.Path]::Combine($Path, 'sweepr.ps1')) -and
+        if ($null -eq $list -and
+            [System.IO.File]::Exists([System.IO.Path]::Combine($Path, 'sweepr.ps1')) -and
             [System.IO.File]::Exists([System.IO.Path]::Combine($Path, 'lib', 'core', 'base.ps1'))) { return 'Damaged' }
 
         # Empty: only what an earlier installation may leave behind. A link is never that.
@@ -239,9 +247,9 @@ function Get-SwSetupFolderKind {
             $attributes = [System.IO.File]::GetAttributes($entry)
             if (($attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) { return 'Foreign' }
             if (($attributes -band [System.IO.FileAttributes]::Directory) -ne 0) {
-                if ($name -ne '.sweepr-update' -and $name -notmatch '\Akept-[0-9]{8}-[0-9]{6}(-[0-9]+)?\z') { return 'Foreign' }
+                if (-not (Test-SwSetupName -Name $name -Pattern '\A(\.sweepr-update|kept-[0-9]{8}-[0-9]{6}(-[0-9]+)?)\z')) { return 'Foreign' }
             }
-            elseif ($name -ne 'sweepr-files.txt') { return 'Foreign' }
+            elseif (-not [string]::Equals($name, 'sweepr-files.txt', [System.StringComparison]::OrdinalIgnoreCase)) { return 'Foreign' }
         }
         return 'Empty'
     }
@@ -255,7 +263,7 @@ function Get-SwSetupVersion {
     try {
         # Without an empty default a missing VERSION would give the version of the running copy.
         $text = [string](Get-SwInstalledVersion -RootDir $Root -DefaultVersion '')
-        if ($text -match '\A[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}(-[0-9A-Za-z.-]+)?\z') { return $text }
+        if ($text -cmatch '\A[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}(-[0-9A-Za-z.-]+)?\z') { return $text }
     }
     catch { Write-SwDebug ('the version cannot be read: ' + $_.Exception.Message) }
     return 'unknown'
@@ -279,8 +287,8 @@ function Compare-SwSetupVersion {
     $x = $a.Groups[4].Value
     $y = $b.Groups[4].Value
     if ($x -ceq $y) { return 0 }
-    if ($x -eq '') { return 1 }
-    if ($y -eq '') { return -1 }
+    if ($x.Length -eq 0) { return 1 }
+    if ($y.Length -eq 0) { return -1 }
     return $null
 }
 
@@ -297,5 +305,5 @@ function Get-SwSetupSessionProblem {
 function Test-SwSetupDryRunVariable {
     # Any value of SWEEPR_DRY_RUN except nothing and 0 asks for no changes.
     $value = ([string]$env:SWEEPR_DRY_RUN).Trim()
-    return ($value -ne '' -and $value -ne '0')
+    return ($value.Length -gt 0 -and -not [string]::Equals($value, '0', [System.StringComparison]::Ordinal))
 }
