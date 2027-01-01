@@ -607,7 +607,8 @@ function Undo-SwSetupSwap {
     $ErrorActionPreference = 'Stop'
     $watch = [System.Diagnostics.Stopwatch]::StartNew()
     $kept = @{ Folder = $null; Files = [System.Collections.Generic.List[string]]::new() }
-    $result = [pscustomobject]@{ Success = $false; Message = $null; RouterReplaced = $false; Kept = [string[]]@() }
+    # Refused: the way back cannot start at all, as opposed to a step that failed.
+    $result = [pscustomobject]@{ Success = $false; Message = $null; RouterReplaced = $false; Kept = [string[]]@(); Refused = $false }
     try {
         $work = [System.IO.Path]::Combine($Root, '.sweepr-update')
         $new = [System.IO.Path]::Combine($work, 'new')
@@ -615,7 +616,10 @@ function Undo-SwSetupSwap {
         $back = [System.IO.Path]::Combine($work, 'back')
         $copy = [System.IO.Path]::Combine($work, 'copy')
         $result.Message = Get-SwSetupUndoProblem -Root $Root
-        if ($result.Message) { return $result }
+        if ($result.Message) {
+            $result.Refused = $true
+            return $result
+        }
         $journal = Read-SwSetupJournal -Root $Root
 
         # Read before the first step: is the router of the new version in place?
@@ -825,17 +829,12 @@ function Repair-SwSetup {
             return $result
         }
 
-        $broken = Get-SwSetupUndoProblem -Root $Root
-        if ($broken) {
-            $result.State = 'Blocked'
-            $result.Message = $broken
-            return $result
-        }
         $undone = Undo-SwSetupSwap -Root $Root
         $result.Kept = $undone.Kept
         $result.RouterReplaced = $undone.RouterReplaced
         $result.Message = $undone.Message
         $result.State = 'Stuck'
+        if ($undone.Refused) { $result.State = 'Blocked' }
         if ($undone.Success) {
             $result.State = 'Undone'
             $removeRoot = $journal.NewRoot
