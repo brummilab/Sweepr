@@ -64,7 +64,7 @@ function Write-SwSetupHelp {
             'Options:'
             '  -InstallDir <folder>  Program folder. Without it: the folder of install.ps1 when that is a'
             '                        Git clone or an installation, otherwise LocalAppData\Programs\sweepr-cli'
-            '  -Components <list>    Any of path, shortcut, analyze, status (comma or space separated)'
+            '  -Components <list>    Any of path, shortcut, analyze, status, separated by commas'
             '  -NoPrompt             Do not show the menu'
             '  -Uninstall            Remove Sweepr, the same as sw remove. Without -InstallDir it only'
             '                        removes the folder of install.ps1'
@@ -334,10 +334,11 @@ function Invoke-SwSetupInstall {
 
     # Without -InstallDir the folder of this script is meant when it is a clone or an installation, also
     # one that an interrupted update has left looking like neither: the command that a user was told to run
-    # there must not make a second installation. An unpacked ZIP goes to the default folder.
+    # there must not make a second installation. For the same reason the folder of a package manager counts,
+    # which is then refused below. An unpacked ZIP goes to the default folder.
     if (-not $InstallDir) {
         $own = Get-SwSetupFolderKind -Path $PSScriptRoot
-        if ($own -eq 'Clone' -or $own -eq 'Installed' -or (Read-SwSetupJournal -Root $PSScriptRoot).State -ne 'None') {
+        if (@('Clone', 'Installed', 'winget', 'Scoop') -contains $own -or (Read-SwSetupJournal -Root $PSScriptRoot).State -ne 'None') {
             $InstallDir = $PSScriptRoot
         }
     }
@@ -383,7 +384,12 @@ function Invoke-SwSetupInstall {
     $installed = Get-SwSetupVersion -Root $root
     $problem = Get-SwSetupKindRefusal -Kind $kind
     if (-not $problem) {
-        if ($kind -eq 'Damaged') {
+        if ($same -and ($kind -eq 'Missing' -or $kind -eq 'Empty')) {
+            # The script runs from the folder it is to set up, so only a recovery that has just taken back a
+            # first installation leaves nothing there. No program is left to install from.
+            $problem = "An interrupted installation in $root was undone. Install Sweepr again with the one-line installer."
+        }
+        elseif ($kind -eq 'Damaged') {
             $problem = "$root contains Sweepr files without a valid file list (sweepr-files.txt). If you unpacked the ZIP there, run install.ps1 with another -InstallDir. Otherwise rename the folder, install again and copy your own files back. Nothing was changed."
         }
         elseif ($kind -eq 'Foreign' -or $kind -eq 'Unknown') {
