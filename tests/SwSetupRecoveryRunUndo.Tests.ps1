@@ -145,6 +145,18 @@ BeforeAll {
                 [pscustomobject]@{ Folder = $_.Split('/')[0]; Path = $_.Substring($_.IndexOf('/') + 1); Content = (Get-Content2 (Join-Relative $Root $_)) }
             })
     }
+    # Kept holds full paths: each one a file in a kept folder of the program folder. Returns the paths
+    # below the kept folder, sorted.
+    function script:Get-KeptNames([string]$Root, $Kept) {
+        $names = foreach ($path in @($Kept)) {
+            $path.StartsWith($Root + [System.IO.Path]::DirectorySeparatorChar, [System.StringComparison]::OrdinalIgnoreCase) | Should -BeTrue -Because "$path is a full path"
+            [System.IO.File]::Exists($path) | Should -BeTrue -Because "$path is the kept file"
+            $below = $path.Substring($Root.Length + 1).Replace('\', '/')
+            $below | Should -Match '^kept-\d{8}-\d{6}(-\d+)?/'
+            $below.Substring($below.IndexOf('/') + 1)
+        }
+        return @($names | Sort-Object)
+    }
     function script:Get-Snapshot([string]$Root) {
         return @(Get-Files $Root | Where-Object { $_ -ne '.sweepr-update/lock' } | ForEach-Object { $_ + '=' + (Get-Content2 (Join-Relative $Root $_)) })
     }
@@ -219,8 +231,7 @@ Describe 'The way back from every point of the swap (LB-7)' {
         $kept = @(Get-Kept $root)
         @($kept | ForEach-Object { $_.Path + '=' + $_.Content } | Sort-Object) | Should -Be @('lib/core/ui.ps1=my change', 'lib/neu.txt=my file')
         foreach ($item in $kept) { $item.Folder | Should -Match '^kept-\d{8}-\d{6}(-\d+)?$' }
-        @($result.Kept | Where-Object { $_ -match 'ui\.ps1$' }).Count | Should -Be 1
-        @($result.Kept | Where-Object { $_ -match 'neu\.txt$' }).Count | Should -Be 1
+        Get-KeptNames $root $result.Kept | Should -Be @('lib/core/ui.ps1', 'lib/neu.txt')
         $stamp = [datetime]::ParseExact($kept[0].Folder.Substring(5, 15), 'yyyyMMdd-HHmmss', [System.Globalization.CultureInfo]::InvariantCulture)
         [Math]::Abs(($stamp - [datetime]::UtcNow).TotalMinutes) | Should -BeLessThan 5
     }
@@ -345,7 +356,7 @@ Describe 'Tidying up after an update (LB-8)' {
         $result.Finished | Should -BeTrue
         Get-Program $root | Should -Be (Get-Expected $script:NewFiles)
         @(Get-Kept $root | ForEach-Object { $_.Path + '=' + $_.Content } | Sort-Object) | Should -Be @('lib/core/ui.ps1=my ui', 'sweepr.ps1=my router')
-        @($result.Kept).Count | Should -Be 2
+        Get-KeptNames $root $result.Kept | Should -Be @('lib/core/ui.ps1', 'sweepr.ps1')
     }
 
     It 'Puts a file of your own back where it was (LB-8)' {
@@ -364,7 +375,7 @@ Describe 'Tidying up after an update (LB-8)' {
         $result.Finished | Should -BeTrue
         Read-Text (Join-Parts $root 'bin' 'mein.ps1') | Should -BeExactly 'shipped'
         @(Get-Kept $root | ForEach-Object { $_.Path + '=' + $_.Content }) | Should -Be @('bin/mein.ps1=mine')
-        @($result.Kept | Where-Object { $_ -match 'mein\.ps1$' }).Count | Should -Be 1
+        Get-KeptNames $root $result.Kept | Should -Be @('bin/mein.ps1')
     }
 
     It 'Moves a folder without program files back as a whole (LB-8)' {

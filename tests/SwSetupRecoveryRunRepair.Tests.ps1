@@ -313,6 +313,19 @@ Describe 'What Repair-SwSetup does (LB-9)' {
         Assert-Unlocked $root
     }
 
+    It 'Lists kept files with their full paths and has no message of its own (LB-8)' {
+        $root = New-Swapped
+        Write-Text (Join-Parts $root '.sweepr-update' 'old' 'lib' 'core' 'ui.ps1') 'my change'
+        $result = Repair-SwSetup -Root $root
+        $result.State | Should -BeExactly 'Finished'
+        $result.Message | Should -BeNullOrEmpty
+        @($result.Kept).Count | Should -Be 1
+        $path = [string]$result.Kept[0]
+        $path.StartsWith($root + [System.IO.Path]::DirectorySeparatorChar, [System.StringComparison]::OrdinalIgnoreCase) | Should -BeTrue
+        $path.Substring($root.Length + 1).Replace('\', '/') | Should -Match '^kept-\d{8}-\d{6}(-\d+)?/lib/core/ui\.ps1$'
+        Read-Text $path | Should -BeExactly 'my change'
+    }
+
     It 'Is Pending when an entry cannot be moved while tidying up (LB-8)' {
         $root = New-Swapped
         Write-Text (Join-Parts $root '.sweepr-update' 'old' 'bin' 'mein.ps1') 'mine'
