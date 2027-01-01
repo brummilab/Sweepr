@@ -262,6 +262,112 @@ Describe 'Setup target' {
             Assert-Refused (Resolve-SwSetupTarget -Path (Get-Below 'Tools', 'sweepr') -ForRemoval)
         }
 
+        It 'LA-3 refuses <Label> as the whole target, for a new installation and for removal' -ForEach @(
+            @{ Label = 'one blank'; Codes = @(32) }
+            @{ Label = 'three blanks'; Codes = @(32, 32, 32) }
+            @{ Label = 'a tab'; Codes = @(9) }
+            @{ Label = 'a line feed'; Codes = @(10) }
+            @{ Label = 'a no-break space'; Codes = @(160) }
+        ) {
+            # Windows drops closing blanks, so such a text would name the current location itself.
+            $work = New-Work
+            Set-Location -LiteralPath $work
+            [System.Environment]::CurrentDirectory = $work
+            $typed = -join @($Codes | ForEach-Object { [char]$_ })
+            Assert-Refused (Resolve-SwSetupTarget -Path $typed)
+            Assert-Refused (Resolve-SwSetupTarget -Path $typed -ForRemoval)
+        }
+
+        It 'LA-3 refuses <Typed>, a path that names a drive without a folder from its root' -ForEach @(
+            @{ Typed = 'D:x' }
+            @{ Typed = 'C:sweepr' }
+            @{ Typed = 'D:Tools\sweepr' }
+        ) {
+            Set-Location -LiteralPath (New-Work)
+            Assert-Refused (Resolve-SwSetupTarget -Path $Typed)
+            Assert-Refused (Resolve-SwSetupTarget -Path $Typed -ForRemoval)
+        }
+
+        It 'LA-4 refuses a drive that is mapped to a server, known only from its final spelling' {
+            $work = New-Work
+            $script:Mapped = New-Folder (Join-Names $work @('mapped'))
+            Mock Resolve-SwSafePath { $Path.Replace($script:Mapped, '\\server\share') }
+            $target = Join-Names $script:Mapped @('sweepr')
+            Assert-Refused (Resolve-SwSetupTarget -Path $target)
+            Assert-Refused (Resolve-SwSetupTarget -Path $target -ForRemoval)
+        }
+
+        It 'LA-4 applies the name rules to the final spelling: <Label>' -ForEach @(
+            @{ Label = 'a semicolon'; Long = 'a;b' }
+            @{ Label = 'a percent sign'; Long = '100%' }
+            @{ Label = 'brackets'; Long = 'Tools [USB]' }
+            @{ Label = 'a closing dot'; Long = 'name.' }
+            @{ Label = 'more than 100 characters'; Long = 'llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll' }
+        ) {
+            $work = New-Work
+            $script:ShortName = New-Folder (Join-Names $work @('SHORT~1'))
+            # Below the short root, so that only the name itself can be the reason.
+            $script:LongName = Get-Below @($Long)
+            Mock Resolve-SwSafePath { $Path.Replace($script:ShortName, $script:LongName) }
+            $typed = Join-Names $script:ShortName @('s')
+            Assert-Refused (Resolve-SwSetupTarget -Path $typed)
+            # The name rules only concern a new installation.
+            Assert-Allowed (Resolve-SwSetupTarget -Path $typed -ForRemoval) (Join-Names $script:LongName @('s'))
+        }
+
+        It 'LA-3 refuses a program folder that is a link itself, also for removal' {
+            $work = New-Work
+            $real = New-Folder (Join-Names $work @('real'))
+            New-Link (Join-Names $work @('sweepr')) $real
+            Assert-Linked (Resolve-SwSetupTarget -Path (Join-Names $work @('sweepr')))
+            Assert-Linked (Resolve-SwSetupTarget -Path (Join-Names $work @('sweepr')) -ForRemoval)
+        }
+
+        It 'LA-4 refuses the folder that a linked <Name> leads to' -ForEach @(
+            @{ Name = 'ProgramFiles' }
+            @{ Name = 'ProgramData' }
+            @{ Name = 'Windows' }
+        ) {
+            $work = New-Work
+            $script:Real = New-Folder (Join-Names $work @('real'))
+            $script:Link = Join-Names $work @('link')
+            New-Link $script:Link $script:Real
+            $script:Known[$Name] = $script:Link
+            Mock Resolve-SwSafePath { $Path.Replace($script:Link, $script:Real) }
+            Assert-Refused (Resolve-SwSetupTarget -Path (Join-Names $script:Real @('sweepr')))
+            Assert-Refused (Resolve-SwSetupTarget -Path (Join-Names $script:Real @('sweepr')) -ForRemoval)
+        }
+
+        It 'LA-4 refuses the folder that a linked <Name> leads to as a target above it' -ForEach @(
+            @{ Name = 'Desktop' }
+            @{ Name = 'Documents' }
+            @{ Name = 'RoamingAppData' }
+        ) {
+            $work = New-Work
+            $script:Real = New-Folder (Join-Names $work @('real', 'folder'))
+            $script:Link = Join-Names $work @('link')
+            New-Link $script:Link $script:Real
+            $script:Known[$Name] = $script:Link
+            Mock Resolve-SwSafePath { $Path.Replace($script:Link, $script:Real) }
+            Assert-Refused (Resolve-SwSetupTarget -Path $script:Real)
+            Assert-Refused (Resolve-SwSetupTarget -Path (Join-Names $work @('real')) -ForRemoval)
+        }
+
+        It 'LA-9 takes a name of an invisible character and <Dots> for a name that ends with a dot, under <Culture>' -ForEach @(
+            @{ Dots = 'a dot'; Text = '.'; Culture = 'en-US' }
+            @{ Dots = 'two dots'; Text = '..'; Culture = 'en-US' }
+            @{ Dots = 'a dot'; Text = '.'; Culture = 'tr-TR' }
+        ) {
+            # A soft hyphen is skipped by comparisons that follow a culture, so the name would pass for '.' or '..'.
+            $typed = (Get-Below 'Users', 'Example', 'Tools') + $script:Sep + [char]0x00AD + $Text + $script:Sep + 'sweepr'
+            $saved = [System.Threading.Thread]::CurrentThread.CurrentCulture
+            try {
+                [System.Threading.Thread]::CurrentThread.CurrentCulture = [System.Globalization.CultureInfo]::new($Culture)
+                Assert-Refused (Resolve-SwSetupTarget -Path $typed)
+            }
+            finally { [System.Threading.Thread]::CurrentThread.CurrentCulture = $saved }
+        }
+
         It 'LA-3 writes a refused path without its control characters' {
             $result = Resolve-SwSetupTarget -Path ((Get-Below 'Tools') + $script:Sep + "a`nb" + [char]27 + 'c')
             Assert-Refused $result
