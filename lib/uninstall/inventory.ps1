@@ -127,6 +127,41 @@ function Get-SwUninstallParent {
     return $text.Substring(0, $index)
 }
 
+function Get-SwUninstallSpellings {
+    # A path as written and, when it exists, where the file system really leads: 8.3 names and
+    # junctions name one place in two ways.
+    param([string]$Path)
+
+    $Path
+    if ([System.IO.Directory]::Exists($Path) -or [System.IO.File]::Exists($Path)) {
+        $final = Resolve-SwSafePath -Path $Path
+        if ($final) { $final }
+    }
+}
+
+function Test-SwUninstallPresent {
+    # Directory.Exists also says no for a folder that may not be looked at; only "not found" means that
+    # there is none.
+    param([string]$Path)
+
+    try {
+        [void][System.IO.File]::GetAttributes($Path)
+        return $true
+    }
+    catch [System.IO.FileNotFoundException] { return $false }
+    catch [System.IO.DirectoryNotFoundException] { return $false }
+    catch { return $true }
+}
+
+function Resolve-SwUninstallFolder {
+    # The final spelling of a folder, resolved once per report: a PC has hundreds of claimed folders.
+    # The report and the ownership query each start with an empty store.
+    param([string]$Path)
+
+    if (-not $script:SwUninstallResolved.ContainsKey($Path)) { $script:SwUninstallResolved[$Path] = Resolve-SwSafePath -Path $Path }
+    return $script:SwUninstallResolved[$Path]
+}
+
 function Get-SwUninstallValidFolder {
     # The folder in one spelling, or $null when it is no local folder that can be named without doubt:
     # no drive, a drive root, empty, "." or ".." segments, or segments that end in a space or a dot
@@ -377,8 +412,10 @@ function Get-SwUninstallPackageClass {
 
     $folder = [string](Get-SwUninstallProperty -Object $Package -Name 'InstallLocation')
     if (Test-SwUninstallUnder -Path $folder -Folder $WindowsFolder) { return 'Protected' }
-    foreach ($path in @($HostPaths)) {
-        if (Test-SwUninstallUnder -Path $path -Folder $folder) { return 'Protected' }
+    foreach ($spelling in @(Get-SwUninstallSpellings -Path $folder)) {
+        foreach ($path in @($HostPaths)) {
+            if (Test-SwUninstallUnder -Path $path -Folder $spelling) { return 'Protected' }
+        }
     }
     if ($env:WT_SESSION -and $name -like 'Microsoft.WindowsTerminal*') { return 'Protected' }
     return 'Offered'
@@ -401,7 +438,7 @@ function Test-SwUninstallStoreEligibility {
         $manifest = Get-SwUninstallManifest -PackageFullName $PackageFullName
         if ($null -eq $manifest) { return 'Ineligible' }
         $windows = Get-SwUninstallParent -Path (Get-SwUninstallSystemFolder)
-        $class = Get-SwUninstallPackageClass -Package $found[0] -Manifest $manifest -HostPaths @(Get-SwUninstallHostPaths) -WindowsFolder $windows
+        $class = Get-SwUninstallPackageClass -Package $found[0] -Manifest $manifest -HostPaths @(Get-SwUninstallHostSpellings) -WindowsFolder $windows
         if ($class -eq 'Offered') { return 'Eligible' }
         return 'Ineligible'
     }
@@ -551,6 +588,10 @@ function Get-SwUninstallHostPaths {
         if ($current.ExecutablePath) { [string]$current.ExecutablePath }
         $current = $byId[[int]$current.ParentProcessId]
     }
+}
+
+function Get-SwUninstallHostSpellings {
+    foreach ($path in @(Get-SwUninstallHostPaths)) { Get-SwUninstallSpellings -Path $path }
 }
 
 function Get-SwUninstallSystemFolder {
@@ -876,7 +917,8 @@ function Test-SwUninstallOwnsFolder {
 }
 
 function Test-SwUninstallHostsSweepr {
-    # Whether Sweepr runs from the install folder or the icon folder of one of the entries.
+    # Whether Sweepr runs from the install folder or the icon folder of one of the entries. HostPaths
+    # holds the host paths in all their spellings.
     param([object[]]$Members, [string[]]$HostPaths)
 
     foreach ($member in @($Members)) {
@@ -884,10 +926,13 @@ function Test-SwUninstallHostsSweepr {
         $icon = Get-SwUninstallIconFile -Value (Get-SwUninstallText -Values $member.Entry.Values -Name 'DisplayIcon')
         if ($null -ne $icon) { $folders += Get-SwUninstallValidFolder -Path (Get-SwUninstallParent -Path $icon) }
         foreach ($folder in $folders) {
-            # A blocked folder such as the system folder would claim the shell that lies below it.
-            if ([string]::IsNullOrEmpty($folder) -or (Test-SwUninstallFolderName -Path $folder) -eq 'Blocked') { continue }
-            foreach ($path in @($HostPaths)) {
-                if (Test-SwUninstallUnder -Path $path -Folder $folder) { return $true }
+            if ([string]::IsNullOrEmpty($folder)) { continue }
+            foreach ($spelling in @(Get-SwUninstallSpellings -Path $folder)) {
+                # A blocked folder such as the system folder would claim the shell that lies below it.
+                if ((Test-SwUninstallFolderName -Path $spelling) -eq 'Blocked') { continue }
+                foreach ($path in @($HostPaths)) {
+                    if (Test-SwUninstallUnder -Path $path -Folder $spelling) { return $true }
+                }
             }
         }
     }
@@ -913,7 +958,7 @@ function Test-SwUninstallRegistration {
     if (-not [string]::Equals($folder, $Program.InstallLocation, $ordinal)) { return $false }
     if (((Get-SwUninstallNumber -Values $values -Name 'WindowsInstaller') -ne 0) -ne $Program.WindowsInstaller) { return $false }
     $member = ConvertTo-SwUninstallCandidate -Entry $found[0]
-    return (-not (Test-SwUninstallHostsSweepr -Members @($member) -HostPaths @(Get-SwUninstallHostPaths)))
+    return (-not (Test-SwUninstallHostsSweepr -Members @($member) -HostPaths @(Get-SwUninstallHostSpellings)))
 }
 
 function Get-SwUninstallInventory {
@@ -926,7 +971,7 @@ function Get-SwUninstallInventory {
     $sessionType = Get-SwUninstallSessionType
     $registry = Get-SwUninstallRegistryEntries
     $store = Get-SwUninstallStorePackages
-    $hostPaths = [string[]]@(Get-SwUninstallHostPaths)
+    $hostPaths = [string[]]@(Get-SwUninstallHostSpellings)
     $windows = Get-SwUninstallParent -Path (Get-SwUninstallSystemFolder)
     $programs = [System.Collections.Generic.List[object]]::new()
     $protected = @{}
@@ -1229,12 +1274,21 @@ function Test-SwUninstallStrayLocation {
 }
 
 function New-SwUninstallClaim {
-    # What one registration claims: its texts and the folders, without the blocked ones.
-    param([string]$KeyPath, [string[]]$Texts, [string[]]$Folders)
+    # What one registration claims: its texts and the folders, without the blocked ones. An existing
+    # folder stands there in both spellings; Complete turns $false when the final one cannot be told.
+    param([string]$KeyPath, [string[]]$Texts, [string[]]$Folders, [ref]$Complete)
 
     $all = @($Folders) + @(foreach ($text in @($Texts)) { Get-SwUninstallTextFolders -Text $text })
-    $kept = @($all | Where-Object { $_ -and (Test-SwUninstallFolderName -Path $_) -ne 'Blocked' } | Select-Object -Unique)
-    return [pscustomobject]@{ KeyPath = $KeyPath; Texts = [string[]]@($Texts); Folders = [string[]]$kept }
+    $kept = @(foreach ($folder in @($all | Where-Object { $_ } | Select-Object -Unique)) {
+            $spellings = @($folder)
+            $final = Resolve-SwUninstallFolder -Path $folder
+            if ($null -eq $final) {
+                if ((Test-SwUninstallPresent -Path $folder) -and (Test-SwUninstallFolderName -Path $folder) -ne 'Blocked') { $Complete.Value = $false }
+            }
+            elseif ($final -ne $folder -and [System.IO.Directory]::Exists($folder)) { $spellings += $final }
+            $spellings | Where-Object { (Test-SwUninstallFolderName -Path $_) -ne 'Blocked' }
+        })
+    return [pscustomobject]@{ KeyPath = $KeyPath; Texts = [string[]]@($Texts); Folders = [string[]]@($kept | Select-Object -Unique) }
 }
 
 function Get-SwUninstallOwnership {
@@ -1242,6 +1296,7 @@ function Get-SwUninstallOwnership {
     .SYNOPSIS
         Which folders the registrations of all users, the packages and the services claim.
     #>
+    $script:SwUninstallResolved = [System.Collections.Generic.Dictionary[string, object]]::new([System.StringComparer]::OrdinalIgnoreCase)
     $complete = $true
     $unknown = $false
     $claims = [System.Collections.Generic.List[object]]::new()
@@ -1260,7 +1315,7 @@ function Get-SwUninstallOwnership {
         $location = Get-SwUninstallText -Values $values -Name 'InstallLocation'
         if (Test-SwUninstallStrayLocation -Value $location) { $complete = $false }
         $folder = ConvertTo-SwUninstallInstallFolder -Value $location
-        $claim = New-SwUninstallClaim -KeyPath $entry.KeyPath -Texts $texts -Folders @($folder)
+        $claim = New-SwUninstallClaim -KeyPath $entry.KeyPath -Texts $texts -Folders @($folder) -Complete ([ref]$complete)
         $claims.Add($claim)
         $name = Get-SwUninstallText -Values $values -Name 'DisplayName'
         if ($claim.Folders.Count -eq 0 -and $null -ne $name -and
@@ -1274,14 +1329,14 @@ function Get-SwUninstallOwnership {
         if (Test-SwUninstallStrayLocation -Value $location) { $complete = $false }
         $folder = ConvertTo-SwUninstallInstallFolder -Value $location
         $full = [string](Get-SwUninstallProperty -Object $package -Name 'PackageFullName')
-        $claims.Add((New-SwUninstallClaim -KeyPath ('package:' + $full) -Texts @() -Folders @($folder)))
+        $claims.Add((New-SwUninstallClaim -KeyPath ('package:' + $full) -Texts @() -Folders @($folder) -Complete ([ref]$complete)))
     }
 
     try {
         foreach ($service in @(Get-SwUninstallServicePaths)) {
             if ($null -eq $service) { continue }
             $image = [System.Environment]::ExpandEnvironmentVariables([string]$service.ImagePath)
-            $claims.Add((New-SwUninstallClaim -KeyPath ('service:' + $service.Name) -Texts @($image) -Folders @()))
+            $claims.Add((New-SwUninstallClaim -KeyPath ('service:' + $service.Name) -Texts @($image) -Folders @() -Complete ([ref]$complete)))
         }
     }
     catch {
@@ -1379,6 +1434,7 @@ function Get-SwUninstallFolderReport {
     }
     if ($folders.Count -eq 0) { return }
 
+    $script:SwUninstallResolved = [System.Collections.Generic.Dictionary[string, object]]::new([System.StringComparer]::OrdinalIgnoreCase)
     $ownership = Get-SwUninstallOwnership
     $processes = @(Get-SwUninstallProcessTable | Where-Object { $null -ne $_ })
     $sweepr = @(
@@ -1394,7 +1450,7 @@ function Get-SwUninstallFolderReport {
         $fixed = Test-SwUninstallFixedDrive -Path $folder
         try { $link = Test-SwUninstallLink -Path $folder }
         catch { $link = $true }
-        $final = Resolve-SwSafePath -Path $folder
+        $final = Resolve-SwUninstallFolder -Path $folder
         $finalClass = 'Blocked'
         if ($final) { $finalClass = Test-SwUninstallFolderName -Path $final }
         $spellings = [string[]]@(@($folder, $final) | Where-Object { $_ } | Select-Object -Unique)
@@ -1415,9 +1471,13 @@ function Get-SwUninstallFolderReport {
             foreach ($outcome in @($Outcomes)) {
                 $other = [string]$outcome.Program.InstallLocation
                 if (-not $other -or (Test-SwUninstallSameFolder -Left $other -Right $folder)) { continue }
-                foreach ($spelling in $spellings) {
-                    if ((Test-SwUninstallUnder -Path $other -Folder $spelling) -or (Test-SwUninstallUnder -Path $spelling -Folder $other)) {
-                        $reason = 'another installation inside or above'
+                $otherFinal = Resolve-SwUninstallFolder -Path $other
+                if ($null -eq $otherFinal -and (Test-SwUninstallPresent -Path $other)) { $reason = 'another installation inside or above' }
+                foreach ($theirs in @(@($other, $otherFinal) | Where-Object { $_ })) {
+                    foreach ($spelling in $spellings) {
+                        if ((Test-SwUninstallUnder -Path $theirs -Folder $spelling) -or (Test-SwUninstallUnder -Path $spelling -Folder $theirs)) {
+                            $reason = 'another installation inside or above'
+                        }
                     }
                 }
             }
