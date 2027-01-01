@@ -432,11 +432,16 @@ Describe 'sw update' {
             $script:After = 'None'
             $script:Repair = [pscustomobject]@{ State = 'Undone'; Message = 'An interrupted update was undone. Sweepr 1.0.0 is active.'; RouterReplaced = $false; Kept = [string[]]@() }
             $script:Repaired = New-Object System.Collections.Generic.List[string]
+            $script:Continued = New-Object System.Collections.Generic.List[bool]
             Mock Read-SwSetupJournal { [pscustomobject]@{ State = $script:State; From = '1.0.0'; To = '2.0.0'; NewRoot = $false; Units = @() } }
             Mock Repair-SwSetup {
                 $script:Repaired.Add([string]$Root)
+                $script:Continued.Add([bool]$PesterBoundParameters['Continues'])
                 if ($script:State -eq 'None') { return [pscustomobject]@{ State = 'Idle'; Message = $null; RouterReplaced = $false; Kept = [string[]]@() } }
                 $script:State = $script:After
+                # For a replaced router the repair asks to run the command again, unless it is told
+                # that the caller goes on.
+                if ($PesterBoundParameters['Continues'] -and $script:Repair.State -eq 'Undone') { $script:Repair.Message = 'An interrupted update was undone. Sweepr 1.0.0 is active.' }
                 # Full paths below the folder that was asked about.
                 $script:Repair.Kept = [string[]]@($script:KeptBelow | ForEach-Object { P ([string]$Root) $_ })
                 $script:Repair
@@ -445,11 +450,11 @@ Describe 'sw update' {
         }
 
         It 'LB-9 repairs first and goes on when no journal remains (<State>, router replaced: <Router>)' -ForEach @(
-            @{ State = 'Undone'; Router = $false; Message = 'An interrupted update was undone. Sweepr 1.0.0 is active.' }
-            @{ State = 'Undone'; Router = $true; Message = 'An interrupted update was undone. Run the command again.' }
-            @{ State = 'Finished'; Router = $false; Message = '' }
+            @{ State = 'Undone'; Router = $false; Message = 'An interrupted update was undone. Sweepr 1.0.0 is active.'; Shown = 'An interrupted update was undone. Sweepr 1.0.0 is active.' }
+            @{ State = 'Undone'; Router = $true; Message = 'An interrupted update was undone. Run the command again.'; Shown = 'An interrupted update was undone. Sweepr 1.0.0 is active.' }
+            @{ State = 'Finished'; Router = $false; Message = ''; Shown = '' }
             # Another run finished it in the meantime.
-            @{ State = 'Idle'; Router = $false; Message = '' }
+            @{ State = 'Idle'; Router = $false; Message = ''; Shown = '' }
         ) {
             $script:Repair.State = $State
             $script:Repair.RouterReplaced = $Router
@@ -457,8 +462,10 @@ Describe 'sw update' {
             if ($Message) { $script:Repair.Message = $Message }
             $result = Invoke-Update
             $result.Code | Should -Be 0
-            if ($Message) { $result.Text | Should -Match (Said $Message) }
+            if ($Shown) { $result.Text | Should -Match (Said $Shown) }
+            $result.Text | Should -Not -Match 'Run the command again'
             $script:Repaired[0] | Should -BeIn @(Get-Spellings $script:Root)
+            $script:Continued[0] | Should -BeTrue
             $script:Starts.Count | Should -Be 1
         }
 

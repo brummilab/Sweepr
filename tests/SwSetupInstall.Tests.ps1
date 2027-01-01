@@ -163,6 +163,7 @@ BeforeAll {
             Removals = [System.Collections.Generic.List[object]]::new()
             Menus = [System.Collections.Generic.List[object]]::new()
             Repairs = [System.Collections.Generic.List[string]]::new()
+            Continued = [System.Collections.Generic.List[bool]]::new()
             Tools = [System.Collections.Generic.List[object]]::new()
             PathWrites = [System.Collections.Generic.List[string]]::new()
             PathValue = 'C:\other'; PathKind = 'ExpandString'; PathFails = $false
@@ -226,6 +227,7 @@ BeforeAll {
         }
         Mock Repair-SwSetup {
             $script:Case.Repairs.Add([string]$Root)
+            $script:Case.Continued.Add([bool]$PesterBoundParameters['Continues'])
             if ($null -ne $script:Case.OnRepair) { & $script:Case.OnRepair }
             $script:Case.Repair
         }
@@ -498,10 +500,17 @@ Describe 'Setup installer: order of the checks' {
         $message = 'An interrupted update was undone. Sweepr 0.1.0 is active.'
         $kept = Get-PathBelow $script:Case.Target 'kept-20270101-120000/lib/neu.txt'
         $script:Case.Journal = 'Swap'
-        $script:Case.OnRepair = { $script:Case.Journal = 'None' }
-        $script:Case.Repair = [pscustomobject]@{ State = 'Undone'; Message = $message; RouterReplaced = $true; Kept = [string[]]@($kept) }
+        # For a replaced router the repair asks to run the command again, unless it is told that the
+        # caller goes on.
+        $script:Case.OnRepair = {
+            $script:Case.Journal = 'None'
+            if ($script:Case.Continued[0]) { $script:Case.Repair.Message = 'An interrupted update was undone. Sweepr 0.1.0 is active.' }
+        }
+        $script:Case.Repair = [pscustomobject]@{ State = 'Undone'; Message = 'An interrupted update was undone. Run the command again.'; RouterReplaced = $true; Kept = [string[]]@($kept) }
         Invoke-Setup @{ InstallDir = $script:Case.Target; NoPrompt = $true } | Should -Be 0
+        $script:Case.Continued | Should -Be @($true)
         Assert-Says $message
+        Assert-Silent 'Run the command again'
         $script:Case.Text | Should -Match 'Kept in .*kept-20270101-120000'
         $script:Case.Text | Should -Match 'neu\.txt'
         $script:Case.Swaps.Count | Should -Be 1
@@ -1283,6 +1292,22 @@ Describe 'Setup installer: -Uninstall' {
             Assert-Says 'There is no installation in '
             $script:Case.Removals.Count | Should -Be 0
         }
+    }
+
+    It 'LB-9 ends after an undone update that replaced the router and asks to run the command again' {
+        Add-FileList $script:Case.Source
+        Add-File $script:Case.Source '.sweepr-update/swap.txt' 'unfinished'
+        $script:Case.Journal = 'Swap'
+        $script:Case.OnRepair = {
+            [System.IO.File]::Delete((Get-PathBelow $script:Case.Source '.sweepr-update/swap.txt'))
+            $script:Case.Journal = 'None'
+        }
+        $message = 'An interrupted update was undone. Run the command again.'
+        $script:Case.Repair = [pscustomobject]@{ State = 'Undone'; Message = $message; RouterReplaced = $true; Kept = [string[]]@() }
+        Invoke-Setup @{ Uninstall = $true } | Should -Be 1
+        $script:Case.Continued | Should -Be @($false)
+        Assert-Says $message
+        $script:Case.Removals.Count | Should -Be 0
     }
 
     It 'LD-1 says why a half swapped folder cannot be recovered, not that it is no installation' {
