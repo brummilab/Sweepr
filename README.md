@@ -46,6 +46,8 @@ With another program folder:
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/brummilab/Sweepr/main/quick-install.ps1))) -InstallDir D:\Tools\sweepr
 ```
 
+Give the same folder again when you repeat the line; without it, the line uses the default folder. `sw update` finds its folder by itself.
+
 There is no release yet. Until the first one is published, the line above only reports that and installs nothing; use a [Git clone](#git-clone) until then.
 
 ### Release ZIP
@@ -81,7 +83,7 @@ The checksum shows that a file is complete and is the one from the release. It i
 
 ## Installation with component selection
 
-The program goes to `%LOCALAPPDATA%\Programs\sweepr-cli`, or to the folder given with `-InstallDir`. That folder must be empty or hold a Sweepr installation, be on a local drive, have a path of at most 100 characters, and must not be inside Windows, Program Files or a temp folder. Four components can be selected; the core (program files, `sw.cmd`, `sweepr.cmd`) is always installed:
+The program goes to the folder given with `-InstallDir`. Without it, `install.ps1` sets up its own folder when that is a Git clone or an installation, and otherwise installs to `%LOCALAPPDATA%\Programs\sweepr-cli`. The folder must be empty or hold a Sweepr installation, be on a local drive, have a path of at most 100 characters, and must not be inside Windows, Program Files, ProgramData or `%LOCALAPPDATA%\Temp`. Four components can be selected; the core (program files, `sw.cmd`, `sweepr.cmd`) is always installed:
 
 | Component | Effect | Default |
 | --- | --- | --- |
@@ -94,7 +96,7 @@ A TUI tool that is not selected is downloaded at the first `sw analyze` or `sw s
 
 For a new installation the first matching rule decides:
 
-1. `-Components path,shortcut,analyze,status` (separated by commas or spaces): exactly these components.
+1. `-Components path,shortcut,analyze,status`: exactly these components. Separated by spaces, the list needs quotes: `-Components "path status"`.
 2. Environment variable `SWEEPR_COMPONENTS` (same format): exactly these components.
 3. A real console and no `-NoPrompt`: a menu with the default preselected. Up/Down moves, Space toggles, Enter installs, Esc or Q cancels (nothing is installed, exit code 3).
 4. Otherwise the default.
@@ -118,6 +120,7 @@ When Sweepr is already installed there is no menu, and PATH entry, shortcut and 
 - the log `operations.log` and `features-removed.json`, which `sw features --restore` needs; the other settings unless you agree to remove them
 - the folder of `SWEEPR_DATA_DIR`
 - the folder of a Git clone; there `sw remove` only takes away the PATH entry, the shortcut, the cache and, after asking, the settings
+- the cache or the settings folder when it holds a Git clone or the program folder
 
 An installation and a Git clone of the same user share settings and cache.
 

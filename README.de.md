@@ -46,6 +46,8 @@ Mit einem anderen Programmordner:
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/brummilab/Sweepr/main/quick-install.ps1))) -InstallDir D:\Tools\sweepr
 ```
 
+Beim erneuten Ausführen denselben Ordner wieder angeben; ohne Angabe nimmt die Zeile den Standardordner. `sw update` findet seinen Ordner selbst.
+
 Es gibt noch kein Release. Bis zum ersten meldet die Zeile oben nur das und installiert nichts; bis dahin hilft ein [Git-Klon](#git-klon).
 
 ### Release-ZIP
@@ -81,7 +83,7 @@ Die Prüfsumme zeigt, dass eine Datei vollständig ist und die aus dem Release i
 
 ## Installation mit Komponentenauswahl
 
-Das Programm kommt nach `%LOCALAPPDATA%\Programs\sweepr-cli` oder in den mit `-InstallDir` angegebenen Ordner. Dieser Ordner muss leer sein oder eine Sweepr-Installation enthalten, auf einem lokalen Laufwerk liegen, einen Pfad von höchstens 100 Zeichen haben und darf nicht in Windows, Program Files oder einem Temp-Ordner liegen. Vier Komponenten sind wählbar; der Kern (Programmdateien, `sw.cmd`, `sweepr.cmd`) wird immer installiert:
+Das Programm kommt in den mit `-InstallDir` angegebenen Ordner. Ohne die Angabe richtet `install.ps1` den eigenen Ordner ein, wenn er ein Git-Klon oder eine Installation ist, und installiert sonst nach `%LOCALAPPDATA%\Programs\sweepr-cli`. Der Ordner muss leer sein oder eine Sweepr-Installation enthalten, auf einem lokalen Laufwerk liegen, einen Pfad von höchstens 100 Zeichen haben und darf nicht in Windows, Program Files, ProgramData oder `%LOCALAPPDATA%\Temp` liegen. Vier Komponenten sind wählbar; der Kern (Programmdateien, `sw.cmd`, `sweepr.cmd`) wird immer installiert:
 
 | Komponente | Wirkung | Standard |
 | --- | --- | --- |
@@ -94,7 +96,7 @@ Ein nicht gewähltes TUI-Tool wird beim ersten `sw analyze` bzw. `sw status` nac
 
 Bei einer neuen Installation entscheidet die erste zutreffende Regel:
 
-1. `-Components path,shortcut,analyze,status` (getrennt durch Komma oder Leerzeichen): genau diese Komponenten.
+1. `-Components path,shortcut,analyze,status`: genau diese Komponenten. Mit Leerzeichen getrennt braucht die Liste Anführungszeichen: `-Components "path status"`.
 2. Umgebungsvariable `SWEEPR_COMPONENTS` (gleiches Format): genau diese Komponenten.
 3. Echte Konsole und kein `-NoPrompt`: ein Menü mit dem Standard als Vorauswahl. Pfeil hoch/runter bewegt, Leertaste schaltet um, Enter installiert, Esc oder Q bricht ab (nichts wird installiert, Exit-Code 3).
 4. Sonst der Standard.
@@ -118,6 +120,7 @@ Ist Sweepr schon installiert, erscheint kein Menü, und PATH-Eintrag, Verknüpfu
 - das Protokoll `operations.log` und `features-removed.json`, das `sw features --restore` braucht; die übrigen Einstellungen, wenn man ihrem Entfernen nicht zustimmt
 - der Ordner von `SWEEPR_DATA_DIR`
 - der Ordner eines Git-Klons; dort nimmt `sw remove` nur PATH-Eintrag, Verknüpfung, Cache und nach Rückfrage die Einstellungen weg
+- der Cache- oder der Einstellungsordner, wenn ein Git-Klon oder der Programmordner darin liegt
 
 Eine Installation und ein Git-Klon desselben Benutzers teilen sich Einstellungen und Cache.
 
