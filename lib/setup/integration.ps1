@@ -4,12 +4,15 @@
 
 . ([System.IO.Path]::Combine($PSScriptRoot, 'folder.ps1'))
 
+# Key below HKCU that holds the user PATH, read at every use.
+$script:SwSetupEnvironmentKey = 'Environment'
+
 function Get-SwSetupUserPath {
     # The user PATH as stored, variables unexpanded: Value and Kind (String, ExpandString or Missing).
     # Throws when it cannot be read or has another type, so that it is never overwritten.
     $key = Read-SwRegistryKey -Hive 'CurrentUser' -Path $script:SwSetupEnvironmentKey
     $found = @()
-    if ($null -ne $key) { $found = @($key.Values | Where-Object { $_.Name -eq 'Path' }) }
+    if ($null -ne $key) { $found = @($key.Values | Where-Object { [string]::Equals($_.Name, 'Path', [System.StringComparison]::OrdinalIgnoreCase) }) }
     if ($found.Count -eq 0) { return [pscustomobject]@{ Value = ''; Kind = 'Missing' } }
     if ($found[0].Kind -notin 'String', 'ExpandString') { throw ('the user PATH has the type ' + $found[0].Kind) }
     return [pscustomobject]@{ Value = [string]$found[0].Data; Kind = [string]$found[0].Kind }
@@ -46,7 +49,9 @@ function Test-SwSetupPathEntry {
     param([string]$Entry, [string]$Folder)
 
     $text = $Entry.Trim()
-    if ($text.Length -gt 1 -and $text.StartsWith('"') -and $text.EndsWith('"')) { $text = $text.Substring(1, $text.Length - 2) }
+    if ($text.Length -gt 1 -and $text.StartsWith('"', [System.StringComparison]::Ordinal) -and $text.EndsWith('"', [System.StringComparison]::Ordinal)) {
+        $text = $text.Substring(1, $text.Length - 2)
+    }
     $text = [System.Environment]::ExpandEnvironmentVariables($text).TrimEnd('\')
     return [string]::Equals($text, $Folder.TrimEnd('\'), [System.StringComparison]::OrdinalIgnoreCase)
 }
@@ -57,11 +62,12 @@ function Edit-SwSetupPath {
     param([string]$Folder, [switch]$Remove)
 
     # An empty name would match the empty entries of the value.
-    if ($Folder.Trim().TrimEnd('\') -eq '') { return 'Failed' }
+    if ($Folder.Trim().TrimEnd('\').Length -eq 0) { return 'Failed' }
     try {
         $current = Get-SwSetupUserPath
         $value = [string]$current.Value
-        $entries = @($value.Split(';'))
+        # A semicolon between quotes belongs to its entry; a quote without a partner is an ordinary character.
+        $entries = @([regex]::Matches($value, '(?<![^;])(?:"[^"]*"|[^;])*') | ForEach-Object { $_.Value })
         $others = @($entries | Where-Object { -not (Test-SwSetupPathEntry -Entry $_ -Folder $Folder) })
         if ($Remove) {
             if ($others.Count -eq $entries.Count) { return 'Unchanged' }
@@ -72,12 +78,12 @@ function Edit-SwSetupPath {
             if ($others.Count -lt $entries.Count) { return 'Unchanged' }
             # PATH would read it as two folders.
             if ($Folder.Contains(';')) { return 'Failed' }
-            if ($value -ne '' -and -not $value.EndsWith(';')) { $value += ';' }
+            if ($value.Length -gt 0 -and -not $value.EndsWith(';', [System.StringComparison]::Ordinal)) { $value += ';' }
             $value += $Folder
             $done = 'Added'
         }
         $kind = [string]$current.Kind
-        if ($kind -eq 'Missing') { $kind = 'ExpandString' }
+        if ($kind -ceq 'Missing') { $kind = 'ExpandString' }
         Set-SwSetupUserPath -Value $value -Kind $kind
     }
     catch {
@@ -149,10 +155,20 @@ function New-SwSetupShortcut {
         if ($null -eq $path -or $null -eq $system -or $null -eq $userProfile) { return 'Failed' }
         if (-not (Test-SwSetupUnlinked -Path $path)) { return 'Failed' }
         if ([System.IO.File]::Exists($path) -and -not (Test-SwSetupOwnShortcut -Shortcut (Get-SwSetupShortcut) -Folder $Folder)) { return 'Failed' }
+        $target = [System.IO.Path]::Combine($system, 'WindowsPowerShell', 'v1.0', 'powershell.exe')
         $arguments = '-NoExit -ExecutionPolicy Bypass -File "' + [System.IO.Path]::Combine($Folder, 'sweepr.ps1') + '"'
         # The profile as working folder, so that the window does not hold the program folder open.
-        Write-SwSetupShortcutFile -Path $path -Target ([System.IO.Path]::Combine($system, 'WindowsPowerShell', 'v1.0', 'powershell.exe')) -Arguments $arguments -WorkingDirectory $userProfile
-        return 'Created'
+        Write-SwSetupShortcutFile -Path $path -Target $target -Arguments $arguments -WorkingDirectory $userProfile
+
+        # Characters outside the code page of Windows are stored as others: such a shortcut is taken back.
+        $written = $null
+        try { $written = Get-SwSetupShortcut }
+        catch { Write-SwDebug ('the new shortcut cannot be read: ' + $_.Exception.Message) }
+        if ($null -ne $written -and
+            [string]::Equals($written.Target, $target, [System.StringComparison]::OrdinalIgnoreCase) -and
+            [string]::Equals($written.Arguments, $arguments, [System.StringComparison]::OrdinalIgnoreCase)) { return 'Created' }
+        Remove-SwSetupEntry -Path $path
+        return 'Failed'
     }
     catch {
         Write-SwDebug ('the shortcut was not created: ' + $_.Exception.Message)
