@@ -234,6 +234,27 @@ function Write-SwSetupKeptLines {
     }
 }
 
+function Invoke-SwSetupInstallRecovery {
+    # Ends an interrupted update before an installation, says what happened and returns the state. The
+    # installer goes on also when the router was replaced, because this script is not that router: it names
+    # the version that is active again instead of asking to run the command again.
+    param([string]$Root)
+
+    $from = (Read-SwSetupJournal -Root $Root).From
+    $repair = Repair-SwSetup -Root $Root
+    $message = $repair.Message
+    if ([string]::Equals($repair.State, 'Undone', [System.StringComparison]::Ordinal) -and $repair.RouterReplaced -and $from) {
+        $message = $null
+        # '-' stands for a new installation: no version is active after it was undone.
+        if (-not [string]::Equals($from, '-', [System.StringComparison]::Ordinal)) {
+            $message = "An interrupted update was undone. Sweepr $from is active."
+        }
+    }
+    if ($message) { Write-SwSetupLine $message }
+    Write-SwSetupKeptLines -Root $Root -Kept $repair.Kept
+    return $repair.State
+}
+
 function Invoke-SwSetupUninstall {
     # install.ps1 -Uninstall: the way out when sw no longer starts. It removes the folder of -InstallDir,
     # otherwise the folder of this script, and never any other one.
@@ -342,11 +363,10 @@ function Invoke-SwSetupInstall {
     $root = $target.Path
 
     if ((Read-SwSetupJournal -Root $root).State -ne 'None') {
-        # The result does not matter here: this script is not the one that an undone update has replaced.
-        $code = Invoke-SwSetupRecovery -Root $root
+        $state = Invoke-SwSetupInstallRecovery -Root $root
         if ((Read-SwSetupJournal -Root $root).State -ne 'None') {
             # Only an unfinished cleanup is left without a message of the recovery.
-            if ($code -eq 0) {
+            if ($state -eq 'Pending') {
                 Write-SwSetupLine ('A previous update could not be finished: ' + (Get-SwSetupRest -Root $root) +
                     ' cannot be moved or deleted. Close programs that use it, or move it elsewhere yourself, then try again. Nothing was changed.')
             }
