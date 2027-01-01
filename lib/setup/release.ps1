@@ -547,7 +547,9 @@ function Start-SwReleaseProcess {
         $start.WorkingDirectory = Get-SwReleaseSystemFolder
         try {
             # Windows PowerShell would take over the module folders of PowerShell 7 and load the wrong modules.
-            $start.EnvironmentVariables.Remove('PSModulePath')
+            # Only there: in Windows PowerShell the path needs no change, and .NET Framework cannot list
+            # variables that differ in case only, such as Path and PATH.
+            if ($PSVersionTable.PSEdition -eq 'Core') { $start.EnvironmentVariables.Remove('PSModulePath') }
             $process = [System.Diagnostics.Process]::Start($start)
         }
         catch { throw (Format-SwReleaseUnusable -Path $FilePath -Reason $_.Exception.GetBaseException().Message) }
