@@ -557,3 +557,287 @@ Describe 'Tidying up after an update (LB-8)' {
         Get-Snapshot $root | Should -Be $before
     }
 }
+
+Describe 'What stands in the way on the way back and while tidying up' {
+    It 'Moves your own entry to a kept folder instead of moving it through a linked <Folder> (LB-8, S-4)' -ForEach @(
+        @{ Folder = 'bin'; Name = 'bin/mein.ps1' }
+        @{ Folder = 'lib'; Name = 'lib/meins/a.txt' }
+        @{ Folder = 'lib/core'; Name = 'lib/core/eigen.ps1' }
+    ) {
+        $root = New-Swapped -Before { param($Root) Write-Text (Join-Relative $Root $Name) 'mine' }
+        $target = Join-Parts (New-TestFolder) 'elsewhere'
+        [System.IO.Directory]::Move((Join-Relative $root $Folder), $target)
+        $kind = 'SymbolicLink'
+        if ($script:IsWindowsHost) { $kind = 'Junction' }
+        [void](New-Item -ItemType $kind -Path (Join-Relative $root $Folder) -Target $target)
+        $before = @(Get-Files $target)
+        $result = Invoke-Complete $root
+        $result.Finished | Should -BeTrue
+        @(Get-Files $target) | Should -Be $before
+        @(Get-Kept $root | ForEach-Object { $_.Path + '=' + $_.Content }) | Should -Be @("$Name=mine")
+        @($result.Kept).Count | Should -Be 1
+    }
+
+    It 'Waits no longer than SwSetupRetrySeconds for all stuck entries together and leaves no empty kept folder (LB-8)' {
+        $root = New-Swapped -Before {
+            param($Root)
+            Write-Text (Join-Parts $Root 'bin' 'mein.ps1') 'mine'
+            Write-Text (Join-Parts $Root 'bin' 'zwei.ps1') 'mine too'
+            Write-Text (Join-Parts $Root 'lib' 'zweit.txt') 'second'
+            Write-Text (Join-Parts $Root 'lib' 'core' 'ui.ps1') 'my ui'
+            Write-Text (Join-Parts $Root 'sweepr.ps1') 'my router'
+            Write-Text (Join-Parts $Root '.sweepr-update' 'copy' 'sweepr.ps1') 'my router'
+        }
+        # The new version brings this name: your file has to go to a kept folder.
+        Write-Text (Join-Parts $root 'bin' 'mein.ps1') 'shipped'
+        $script:RealMove = (Get-Command -Name Move-SwSetupEntry -CommandType Function).ScriptBlock
+        # What the real call does with a held file: create the folders above the destination, wait for
+        # the given time, then fail.
+        Mock Move-SwSetupEntry {
+            if ($Source -match '[\\/]\.sweepr-update[\\/](old|copy)[\\/]') {
+                $script:Asked.Add([double]$Seconds)
+                $script:Tried[$Source] = $true
+                [void][System.IO.Directory]::CreateDirectory([System.IO.Path]::GetDirectoryName($Destination))
+                Start-Sleep -Milliseconds ([int]([double]$Seconds * 1000))
+                throw (New-Object System.IO.IOException('the file is in use'))
+            }
+            & $script:RealMove -Source $Source -Destination $Destination -Seconds $Seconds
+        }
+        $script:SwSetupRetrySeconds = 2
+        try {
+            foreach ($run in 1..3) {
+                $script:Asked = New-Object System.Collections.Generic.List[double]
+                $script:Tried = @{}
+                (Invoke-Complete $root).Finished | Should -BeFalse -Because "run $run"
+                $script:Tried.Count | Should -BeGreaterThan 4 -Because "run $run tries every entry"
+                ($script:Asked | Measure-Object -Sum).Sum | Should -BeLessOrEqual 2.5 -Because "run $run waits for all of them together"
+                @([System.IO.Directory]::GetDirectories($root, 'kept-*')) | Should -BeNullOrEmpty -Because "run $run moved nothing there"
+            }
+        }
+        finally { $script:SwSetupRetrySeconds = 1 }
+    }
+
+    # Whichever entry the run comes to first is the held one, so the order of the listing does not matter.
+    It 'Goes on with all other entries when the first one it tries to <Action> is held (LB-8)' -ForEach @(
+        @{ Action = 'delete' }
+        @{ Action = 'keep' }
+        @{ Action = 'put back' }
+    ) {
+        $root = New-Swapped -Before {
+            param($Root)
+            Write-Text (Join-Parts $Root 'bin' 'mein.ps1') 'mine'
+            Write-Text (Join-Parts $Root 'lib' 'zweit.txt') 'second'
+            Write-Text (Join-Parts $Root 'lib' 'core' 'ui.ps1') 'my ui'
+            Write-Text (Join-Parts $Root 'lib' 'core' 'base.ps1') 'my base'
+        }
+        $script:HeldEntry = $null
+        $script:Action = $Action
+        $script:Aside = Join-Parts $root '.sweepr-update'
+        $script:KeptPrefix = Join-Parts $root 'kept-'
+        $script:RealMove = (Get-Command -Name Move-SwSetupEntry -CommandType Function).ScriptBlock
+        $script:RealRemove = (Get-Command -Name Remove-SwSetupEntry -CommandType Function).ScriptBlock
+        function script:Test-Aside([string]$Path) {
+            return ($Path -match '[\\/]\.sweepr-update[\\/](old|copy)[\\/]' -and [System.IO.File]::Exists($Path) -and [System.IO.Path]::GetFileName($Path) -ne 'sweepr-files.txt')
+        }
+        function script:Test-Held([string]$Path) {
+            if ($null -eq $script:HeldEntry) { $script:HeldEntry = $Path }
+            return ($script:HeldEntry -eq $Path)
+        }
+        Mock Remove-SwSetupEntry {
+            if ($script:Action -eq 'delete' -and (Test-Aside $Path) -and (Test-Held $Path)) { throw (New-Object System.IO.IOException('in use')) }
+            & $script:RealRemove -Path $Path
+        }
+        Mock Move-SwSetupEntry {
+            $keeps = $Destination.StartsWith($script:KeptPrefix, [System.StringComparison]::Ordinal)
+            if ((Test-Aside $Source) -and (($script:Action -eq 'keep' -and $keeps) -or ($script:Action -eq 'put back' -and -not $keeps)) -and (Test-Held $Source)) {
+                throw (New-Object System.IO.IOException('in use'))
+            }
+            & $script:RealMove -Source $Source -Destination $Destination -Seconds $Seconds
+        }
+        $result = Invoke-Complete $root
+        $result.Finished | Should -BeFalse
+        $null -ne $script:HeldEntry | Should -BeTrue
+        $left = @(foreach ($folder in 'old', 'copy') { foreach ($name in (Get-Files (Join-Parts $script:Aside $folder))) { "$folder/$name" } })
+        $held = $script:HeldEntry.Substring($script:Aside.Length + 1).Replace('\', '/')
+        @($left | Sort-Object) | Should -Be @(@($held, 'old/sweepr-files.txt') | Sort-Object)
+        [System.IO.File]::Exists((Join-Parts $script:Aside 'cleanup.txt')) | Should -BeTrue
+    }
+
+    It 'Does not report success while something is left in <Folder> that it believes gone (LB-8)' -ForEach @(
+        @{ Folder = 'old'; Name = 'bin/clean.ps1' }
+        @{ Folder = 'copy'; Name = 'sweepr.ps1' }
+    ) {
+        $root = New-Swapped
+        $script:Left = Join-Relative (Join-Parts $root '.sweepr-update' $Folder) $Name
+        $script:RealRemove = (Get-Command -Name Remove-SwSetupEntry -CommandType Function).ScriptBlock
+        # Says nothing and removes nothing.
+        Mock Remove-SwSetupEntry { if ($Path -ne $script:Left) { & $script:RealRemove -Path $Path } }
+        $result = Invoke-Complete $root
+        $result.Finished | Should -BeFalse
+        [System.IO.File]::Exists($script:Left) | Should -BeTrue
+        [System.IO.File]::Exists((Join-Parts $root '.sweepr-update' 'cleanup.txt')) | Should -BeTrue
+        [System.IO.File]::Exists((Join-Parts $root '.sweepr-update' 'old' 'sweepr-files.txt')) | Should -BeTrue
+    }
+
+    It 'Keeps both files when two of them would have the same name in a kept folder, while tidying up (LB-8, S-1)' {
+        $root = New-Swapped
+        Write-Text (Join-Parts $root '.sweepr-update' 'old' 'sweepr.ps1') 'first change'
+        Write-Text (Join-Parts $root '.sweepr-update' 'copy' 'sweepr.ps1') 'second change'
+        $result = Invoke-Complete $root
+        $result.Finished | Should -BeTrue
+        @(Get-Kept $root | ForEach-Object { $_.Path + '=' + $_.Content } | Sort-Object) | Should -Be @('sweepr.ps1=first change', 'sweepr.ps1=second change')
+        Get-KeptNames $root $result.Kept | Should -Be @('sweepr.ps1', 'sweepr.ps1')
+    }
+
+    It 'Keeps both files when two of them would have the same name in a kept folder, on the way back (LB-7, S-1)' {
+        $root = New-MidSwap -Done 10
+        Write-Text (Join-Parts $root '.sweepr-update' 'back' 'VERSION') 'earlier change'
+        Write-Text (Join-Parts $root 'VERSION') 'later change'
+        $result = Invoke-Undo $root
+        $result.Success | Should -BeTrue -Because $result.Message
+        Get-Program $root | Should -Be (Get-Expected $script:OldFiles)
+        @(Get-Kept $root | ForEach-Object { $_.Path + '=' + $_.Content } | Sort-Object) | Should -Be @('VERSION=earlier change', 'VERSION=later change')
+        Get-KeptNames $root $result.Kept | Should -Be @('VERSION', 'VERSION')
+        Assert-NoRest $root
+    }
+
+    It 'Leaves a file of yours where <Name> had been, once the new one is already set aside (LB-7)' -ForEach @(
+        @{ Name = 'LICENSE'; Verb = 'add' }
+        @{ Name = 'sweepr.ps1'; Verb = 'first' }
+    ) {
+        $old = [ordered]@{}
+        foreach ($item in $script:OldFiles.Keys) { if ($Verb -eq 'add' -or $item -ne 'sweepr.ps1') { $old[$item] = $script:OldFiles[$item] } }
+        $units = $script:Units
+        if ($Verb -eq 'first') { $units = @($script:Units | Where-Object { $_ -ne 'commit sweepr.ps1' }) + 'first sweepr.ps1' }
+        $root = New-MidSwap -Done 10 -Old $old -Units $units -JournalName 'undo.txt'
+        Move-Any (Join-Parts $root $Name) (Join-Parts $root '.sweepr-update' 'back' $Name)
+        Write-Text (Join-Parts $root $Name) 'mine'
+        $result = Invoke-Undo $root
+        $result.Success | Should -BeTrue -Because $result.Message
+        Read-Text (Join-Parts $root $Name) | Should -BeExactly 'mine'
+        Assert-NoRest $root
+    }
+
+    It 'Does not report success while back keeps a file that <Case> (LB-7)' -ForEach @(
+        @{ Case = 'cannot be removed'; Throws = $true }
+        @{ Case = 'a removal silently leaves'; Throws = $false }
+    ) {
+        $root = New-MidSwap -Done 10
+        $back = Join-Parts $root '.sweepr-update' 'back'
+        $script:Left = Join-Parts $back 'lib' 'core' 'ui.ps1'
+        $script:Throws = $Throws
+        $script:RealRemove = (Get-Command -Name Remove-SwSetupEntry -CommandType Function).ScriptBlock
+        Mock Remove-SwSetupEntry {
+            if ($Path -ne $script:Left) { & $script:RealRemove -Path $Path }
+            elseif ($script:Throws) { throw (New-Object System.IO.IOException('in use')) }
+        }
+        $result = Invoke-Undo $root
+        $result.Success | Should -BeFalse
+        [System.IO.File]::Exists($script:Left) | Should -BeTrue
+        [System.IO.File]::Exists((Join-Parts $root '.sweepr-update' 'undo.txt')) | Should -BeTrue
+        if ($Throws) {
+            [System.IO.File]::Exists((Join-Parts $back 'sweepr-files.txt')) | Should -BeTrue -Because 'the list judges what is still there'
+        }
+    }
+
+    It 'Removes the file list in back last (LB-7)' {
+        $root = New-MidSwap -Done 10
+        $script:Back = Join-Parts $root '.sweepr-update' 'back'
+        $script:Removed = New-Object System.Collections.Generic.List[string]
+        $script:RealRemove = (Get-Command -Name Remove-SwSetupEntry -CommandType Function).ScriptBlock
+        Mock Remove-SwSetupEntry {
+            if ($Path.StartsWith($script:Back, [System.StringComparison]::Ordinal) -and [System.IO.File]::Exists($Path)) { $script:Removed.Add($Path.Substring($script:Back.Length + 1).Replace('\', '/')) }
+            & $script:RealRemove -Path $Path
+        }
+        (Invoke-Undo $root).Success | Should -BeTrue
+        $script:Removed.Count | Should -BeGreaterThan 1
+        $script:Removed[$script:Removed.Count - 1] | Should -BeExactly 'sweepr-files.txt'
+    }
+}
+
+Describe 'The tools of the new version on the way back (LB-7)' {
+    BeforeAll {
+        $script:WithTools = [ordered]@{}
+        foreach ($name in $script:NewFiles.Keys) { $script:WithTools[$name] = $script:NewFiles[$name] }
+        $script:WithTools['bin/status.exe'] = 'new status'
+        $script:Listed = [ordered]@{}
+        foreach ($name in $script:WithTools.Keys) { if ($name -notlike 'bin/*.exe') { $script:Listed[$name] = $script:WithTools[$name] } }
+
+        # The new version holds both tools, its file list names neither of them.
+        function script:Set-ToolsUnlisted([string]$Root) {
+            Write-Text (Join-Parts $Root '.sweepr-update' 'new' 'sweepr-files.txt') (Get-ListText $script:Listed)
+        }
+        function script:New-FailedUpdate([int]$Done, [scriptblock]$Before = {}) {
+            $root = New-MidSwap -Done 0 -New $script:WithTools
+            Set-ToolsUnlisted $root
+            & $Before $root
+            for ($i = 0; $i -lt $Done; $i++) { Invoke-Unit $root $script:Units[$i] }
+            return $root
+        }
+        function script:New-StoppedInstall([string]$RootKind) {
+            $root = New-TestFolder
+            Write-Program (Join-Parts $root '.sweepr-update' 'new') $script:WithTools
+            Set-ToolsUnlisted $root
+            $units = @('add lib', 'add bin', 'add VERSION', 'add sweepr-files.txt', 'add sw.cmd', 'first sweepr.ps1')
+            Write-Journal $root $units 'swap.txt' $RootKind
+            foreach ($unit in $units[0..4]) { Invoke-Unit $root $unit }
+            return $root
+        }
+        function script:Get-KeptFolders([string]$Root) {
+            if (-not [System.IO.Directory]::Exists($Root)) { return @() }
+            return @([System.IO.Directory]::GetDirectories($Root, 'kept-*'))
+        }
+    }
+
+    It 'Deletes both tools of a failed update after <Done> units and keeps nothing (LB-7)' -ForEach @(
+        @{ Done = 2 }
+        @{ Done = 10 }
+    ) {
+        $root = New-FailedUpdate $Done
+        $result = Invoke-Undo $root
+        $result.Success | Should -BeTrue -Because $result.Message
+        @($result.Kept) | Should -BeNullOrEmpty
+        @(Get-KeptFolders $root) | Should -BeNullOrEmpty
+        Get-Program $root | Should -Be (Get-Expected $script:OldFiles)
+        Assert-NoRest $root
+    }
+
+    It 'Deletes both tools of a stopped first installation with root <RootKind> and keeps nothing (LB-7)' -ForEach @(
+        @{ RootKind = 'new' }
+        @{ RootKind = 'existing' }
+    ) {
+        $root = New-StoppedInstall $RootKind
+        $result = Repair-SwSetup -Root $root
+        $result.State | Should -BeExactly 'Undone'
+        @($result.Kept) | Should -BeNullOrEmpty
+        @(Get-KeptFolders $root) | Should -BeNullOrEmpty
+        @(Get-Files $root) | Should -BeNullOrEmpty
+        [System.IO.Directory]::Exists($root) | Should -Be ($RootKind -eq 'existing')
+    }
+
+    It 'Keeps <Tool> when it is a link, and leaves its target (LB-7, S-4)' -ForEach @(
+        @{ Tool = 'analyze.exe' }
+        @{ Tool = 'status.exe' }
+    ) {
+        $target = New-TestFolder
+        Write-Text (Join-Parts $target 'important.txt') 'important'
+        $root = New-FailedUpdate 10 {
+            param($Root)
+            $file = Join-Parts $Root '.sweepr-update' 'new' 'bin' $Tool
+            [System.IO.File]::Delete($file)
+            $kind = 'SymbolicLink'
+            if ($script:IsWindowsHost) { $kind = 'Junction' }
+            [void](New-Item -ItemType $kind -Path $file -Target $target)
+        }
+        $result = Invoke-Undo $root
+        $result.Success | Should -BeTrue -Because $result.Message
+        @($result.Kept).Count | Should -Be 1
+        $kept = [string]$result.Kept[0]
+        $kept.Replace('\', '/') | Should -Match "/kept-\d{8}-\d{6}(-\d+)?/bin/$([regex]::Escape($Tool))$"
+        ([System.IO.File]::GetAttributes($kept) -band [System.IO.FileAttributes]::ReparsePoint) | Should -Not -Be 0
+        Read-Text (Join-Parts $target 'important.txt') | Should -BeExactly 'important'
+        @([System.IO.Directory]::GetFileSystemEntries($target)).Count | Should -Be 1
+        Get-Program $root | Should -Be (Get-Expected $script:OldFiles)
+        Assert-NoRest $root
+    }
+}
