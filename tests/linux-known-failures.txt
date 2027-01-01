@@ -207,10 +207,6 @@ Machine-readable output through installed launcher call shapes.Passes --interval
 Machine-readable output through installed launcher call shapes.Passes --interval with its value to the status tool through File
 Machine-readable output through installed launcher call shapes.Passes --json and the path to the analyzer through Command
 Machine-readable output through installed launcher call shapes.Passes --json and the path to the analyzer through File
-Machine-readable output through installed launcher call shapes.Prints the cached uninstall inventory as JSON through Command
-Machine-readable output through installed launcher call shapes.Prints the cached uninstall inventory as JSON through Command with --debug
-Machine-readable output through installed launcher call shapes.Prints the cached uninstall inventory as JSON through File
-Machine-readable output through installed launcher call shapes.Prints the cached uninstall inventory as JSON through File with --debug
 Main Entry Point.sweepr.ps1.Renders the full menu before waiting for input
 Main Entry Point.sweepr.ps1.Should list available commands in help
 Main Entry Point.sweepr.ps1.Should show help without error
@@ -364,8 +360,6 @@ sw remove.Asks with the install path and removes on y
 sw remove.Removes nothing when the answer is not y
 sw remove.Sends a Scoop install to its package manager instead of removing files
 sw remove.Sends a winget install to its package manager instead of removing files
-sw uninstall --dry-run.Describes the MSI product code it would remove
-sw uninstall --dry-run.Runs no uninstaller for MSI, EXE or Store apps
 sweepr.ps1 command router.Preserves native TUI exit codes and resets stale results for help
 the content check of a candidate.PU-21 [W] offers a node_modules that holds a junction, never enters it and counts nothing of its target
 the real drive type of a path.PU-8 [W] names the type of the system drive Fixed
