@@ -44,7 +44,11 @@ BeforeAll {
     # ---------------------------------------------------------------- the seams: Windows of this test
 
     function Get-SwSetupKnownFolder { param([string]$Name) return $script:Known[$Name] }
-    function Get-SwSetupUserPath { return [pscustomobject]@{ Value = [string]$script:PathValue; Kind = [string]$script:PathKind } }
+    function Get-SwSetupUserPath {
+        # The real function throws when the value cannot be read or has another registry type.
+        if ($script:PathProblem) { throw $script:PathProblem }
+        return [pscustomobject]@{ Value = [string]$script:PathValue; Kind = [string]$script:PathKind }
+    }
     function Set-SwSetupUserPath {
         param([string]$Value, [string]$Kind)
         Step-Change 'PATH'
@@ -56,6 +60,7 @@ BeforeAll {
     function Get-SwSetupShortcut {
         $path = [System.IO.Path]::Combine([string]$script:Known.StartMenuPrograms, 'Sweepr CLI.lnk')
         if (-not [System.IO.File]::Exists($path)) { return $null }
+        if ($script:ShortcutUnreadable) { throw "the shortcut cannot be read: $path" }
         return [pscustomobject]@{ Path = $path; Target = 'powershell.exe'; Arguments = [System.IO.File]::ReadAllText($path) }
     }
     function Get-SwUninstallSessionType { return $script:Session }
@@ -214,6 +219,8 @@ BeforeAll {
         $script:Dead = $false
         $script:Hook = $null
         $script:PathFails = $false
+        $script:PathProblem = $null
+        $script:ShortcutUnreadable = $false
         $env:SWEEPR_DATA_DIR = $null
         $env:SWEEPR_DRY_RUN = $null
         $env:SWEEPR_NO_OPLOG = $null
@@ -326,6 +333,17 @@ BeforeAll {
         $result = Invoke-SwSetupSwap -Source $source -Root $script:Root -Tools @('analyze') -Kind $kind -Version (Get-SwSetupVersion -Root $script:Root)
         $result.Success | Should -BeTrue -Because $result.Message
     }
+    function Set-Listing([string]$Folder, [bool]$Allowed) {
+        if (-not $script:IsWindowsHost) {
+            if ($Allowed) { & chmod 755 $Folder } else { & chmod 000 $Folder }
+            return
+        }
+        $identity = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
+        $rule = New-Object System.Security.AccessControl.FileSystemAccessRule($identity, 'ListDirectory', 'Deny')
+        $acl = Get-Acl -LiteralPath $Folder
+        if ($Allowed) { $null = $acl.RemoveAccessRule($rule) } else { $acl.AddAccessRule($rule) }
+        Set-Acl -LiteralPath $Folder -AclObject $acl
+    }
     function Get-IncompleteMessage([string]$Path, [string]$Then) {
         return 'Sweepr was not removed completely: ' + [regex]::Escape($Path) + ': [^\n]+\. ' + $Then
     }
@@ -417,6 +435,76 @@ Describe 'Invoke-SwSetupRemoval (LD-7)' {
         $core.Count | Should -Be ($script:CoreFiles.Count + 1)
         $groups = @($core | ForEach-Object { if ($_ -like 'lib/*') { 'lib' } else { $_ } } | Get-Unique)
         $groups | Should -Be @('bin/remove.ps1', 'lib', 'sw.cmd', 'sweepr.cmd', 'install.ps1', 'sweepr.ps1', 'sweepr-files.txt')
+    }
+
+    It 'Removes the emptied folders before sweepr.ps1 and the list (LD-7)' {
+        (Invoke-Removal).Success | Should -BeTrue
+        $router = $script:Order.IndexOf((Join-Parts $script:Root 'sweepr.ps1'))
+        $list = $script:Order.IndexOf((Join-Parts $script:Root 'sweepr-files.txt'))
+        $router | Should -BeGreaterThan -1
+        $list | Should -BeGreaterThan $router
+        foreach ($name in 'bin', 'lib', 'lib/core', 'lib/setup') {
+            $at = $script:Order.IndexOf((Join-Relative $script:Root $name))
+            $at | Should -BeGreaterThan -1 -Because "$name is removed"
+            $at | Should -BeLessThan $router -Because "$name goes before sweepr.ps1"
+        }
+    }
+
+    It 'Refuses when an own file appears that the plan does not name: <Name> (LD-7)' -ForEach @(
+        @{ Name = 'bin/status.exe'; Content = 'built after the plan'; Missing = $false }
+        @{ Name = 'bin/.sweepr-status-0123456789abcdef0123456789abcdef.download'; Content = 'half'; Missing = $false }
+        @{ Name = 'bin/clean.ps1'; Content = 'clean command'; Missing = $true }
+    ) {
+        $path = Join-Relative $script:Root $Name
+        if ($Missing) { [System.IO.File]::Delete($path) }
+        $plan = Get-SwSetupRemovalPlan -Root $script:Root
+        Write-Text $path $Content
+        $before = Get-Snapshot
+        $result = Invoke-SwSetupRemoval -Plan $plan -RemoveSettings $true
+        $result.Success | Should -BeFalse
+        $result.Changed | Should -BeFalse
+        $result.Message | Should -BeExactly 'Sweepr is being changed in another window. Try again in a moment.'
+        Get-Snapshot | Should -Be $before
+    }
+
+    It 'Refuses when an own file appears while the lock is taken (LD-7)' {
+        $script:Late = Join-Parts $script:Root 'bin' 'status.exe'
+        Mock Open-SwSetupLock {
+            $lock = & $script:RealOpen -Root $Root
+            Write-Text $script:Late 'from the other run'
+            return $lock
+        }
+        $result = Invoke-Removal
+        $result.Success | Should -BeFalse
+        $result.Message | Should -BeExactly 'Sweepr is being changed in another window. Try again in a moment.'
+        [System.IO.File]::Exists((Join-Parts $script:Root 'sweepr.ps1')) | Should -BeTrue
+        [System.IO.File]::Exists($script:Late) | Should -BeTrue
+    }
+
+    It 'Goes on while a changed listed file can be read but not written (LD-7)' {
+        $path = Join-Parts $script:Root 'lib' 'core' 'ui.ps1'
+        Write-Text $path 'my ui'
+        $script:NotFree = @($path)
+        $result = Invoke-Removal
+        $result.Success | Should -BeTrue -Because $result.Message
+        [System.IO.File]::ReadAllText($path) | Should -BeExactly 'my ui'
+        Get-Reason $result.Kept 'lib/core/ui.ps1' | Should -BeExactly 'changed after installation'
+        @(Get-Files $script:Root) | Should -Be @('lib/core/ui.ps1')
+    }
+
+    It 'Goes on when <Case> becomes unreadable after the plan (LD-3)' -ForEach @(
+        @{ Case = 'the shortcut' }
+        @{ Case = 'the user PATH' }
+    ) {
+        $plan = Get-SwSetupRemovalPlan -Root $script:Root
+        $pathBefore = $script:PathValue
+        if ($Case -eq 'the shortcut') { $script:ShortcutUnreadable = $true } else { $script:PathProblem = 'access is denied' }
+        $result = Invoke-SwSetupRemoval -Plan $plan -RemoveSettings $true
+        $result.Success | Should -BeTrue -Because $result.Message
+        @($result.Kept | Where-Object { $_.Reason -ceq 'cannot be read' }).Count | Should -Be 1
+        if ($Case -eq 'the shortcut') { [System.IO.File]::Exists($script:Shortcut) | Should -BeTrue }
+        else { $script:PathValue | Should -BeExactly $pathBefore }
+        [System.IO.Directory]::Exists($script:Root) | Should -BeFalse
     }
 
     It 'Refuses while another run holds the lock (LB-2)' {
@@ -653,11 +741,23 @@ Describe 'Held and unreadable files (LD-7)' {
         Get-Snapshot | Should -Be $before
     }
 
-    It 'Is not removed completely when an emptied folder cannot be removed (LD-7)' {
-        $script:Refused = @(Join-Parts $script:Root 'lib')
+    It 'Keeps sweepr.ps1 and the list while the emptied folder <Name> cannot be removed (LD-7)' -ForEach @(
+        @{ Name = 'lib' }
+        @{ Name = 'lib/core' }
+        @{ Name = 'bin' }
+    ) {
+        $folder = Join-Relative $script:Root $Name
+        $script:Refused = @($folder)
         Invoke-Remove -Answer 'y', 'y' | Should -Be 1
-        Get-Output | Should -Match (Get-IncompleteMessage (Join-Parts $script:Root 'lib') 'Install Sweepr again, then run sw remove\.')
+        Get-Output | Should -Match (Get-IncompleteMessage $folder 'Install Sweepr again, then run sw remove\.')
         Get-Output | Should -Not -Match 'Sweepr was removed'
+        [System.IO.Directory]::Exists($folder) | Should -BeTrue
+        @(Get-Files $script:Root) | Should -Be @('sweepr-files.txt', 'sweepr.ps1')
+        Get-SwSetupFolderKind -Path $script:Root | Should -BeExactly 'Installed'
+
+        $script:Refused = @()
+        Invoke-Remove -Answer 'y' | Should -Be 0
+        [System.IO.Directory]::Exists($script:Root) | Should -BeFalse
     }
 
     It 'Reports that only the program folder is left (LD-7)' {
@@ -693,21 +793,29 @@ Describe 'Held and unreadable files (LD-7)' {
         finally { $process.Kill(); $process.WaitForExit() }
     }
 
-    It '[W] Deletes nothing in a folder that cannot be listed (LA-9)' -Skip:(-not $script:IsWindowsHost) {
-        $folder = Join-Parts $script:Root 'lib' 'core'
-        $identity = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
-        $rule = New-Object System.Security.AccessControl.FileSystemAccessRule($identity, 'ListDirectory', 'Deny')
-        $acl = Get-Acl -LiteralPath $folder
-        $acl.AddAccessRule($rule)
-        Set-Acl -LiteralPath $folder -AclObject $acl
+    It 'Refuses with the path while <Name> cannot be listed, <Mode> (LD-3)' -ForEach @(
+        @{ Name = 'lib'; Mode = 'in the preview'; Dry = $true }
+        @{ Name = 'lib'; Mode = 'in a run'; Dry = $false }
+        @{ Name = 'lib/core'; Mode = 'in the preview'; Dry = $true }
+        @{ Name = 'lib/core'; Mode = 'in a run'; Dry = $false }
+        @{ Name = 'meins'; Mode = 'in the preview'; Dry = $true }
+        @{ Name = 'meins'; Mode = 'in a run'; Dry = $false }
+    ) {
+        Write-Text (Join-Parts $script:Root 'meins' 'a.txt') 'mine'
+        $folder = Join-Relative $script:Root $Name
+        $before = Get-Snapshot
+        Set-Listing $folder $false
         try {
-            $null = Invoke-Remove -Answer 'y', 'y'
-            [System.IO.File]::Exists((Join-Parts $folder 'base.ps1')) | Should -BeTrue
+            $denied = $false
+            try { $null = [System.IO.Directory]::GetFileSystemEntries($folder) } catch { $denied = $true }
+            if (-not $denied) { Set-ItResult -Skipped -Because 'this account can list every folder'; return }
+            Invoke-Remove -DryRun:$Dry -Answer 'y', 'y' | Should -Be 1
+            Get-Output | Should -Match ('Cannot use ' + [regex]::Escape($folder) + ': [^\n]+\. Nothing was changed\.')
+            Get-Output | Should -Not -Match 'Would remove|Sweepr was removed'
+            $script:Order.Count | Should -Be 0
         }
-        finally {
-            $null = $acl.RemoveAccessRule($rule)
-            Set-Acl -LiteralPath $folder -AclObject $acl
-        }
+        finally { Set-Listing $folder $true }
+        Get-Snapshot | Should -Be $before
     }
 }
 

@@ -42,7 +42,11 @@ BeforeAll {
     # ---------------------------------------------------------------- the seams: Windows of this test
 
     function Get-SwSetupKnownFolder { param([string]$Name) return $script:Known[$Name] }
-    function Get-SwSetupUserPath { return [pscustomobject]@{ Value = [string]$script:PathValue; Kind = [string]$script:PathKind } }
+    function Get-SwSetupUserPath {
+        # The real function throws when the value cannot be read or has another registry type.
+        if ($script:PathProblem) { throw $script:PathProblem }
+        return [pscustomobject]@{ Value = [string]$script:PathValue; Kind = [string]$script:PathKind }
+    }
     function Set-SwSetupUserPath {
         param([string]$Value, [string]$Kind)
         Step-Change 'PATH'
@@ -54,6 +58,7 @@ BeforeAll {
     function Get-SwSetupShortcut {
         $path = [System.IO.Path]::Combine([string]$script:Known.StartMenuPrograms, 'Sweepr CLI.lnk')
         if (-not [System.IO.File]::Exists($path)) { return $null }
+        if ($script:ShortcutUnreadable) { throw "the shortcut cannot be read: $path" }
         return [pscustomobject]@{ Path = $path; Target = 'powershell.exe'; Arguments = [System.IO.File]::ReadAllText($path) }
     }
     function Get-SwUninstallSessionType { return $script:Session }
@@ -212,6 +217,8 @@ BeforeAll {
         $script:Dead = $false
         $script:Hook = $null
         $script:PathFails = $false
+        $script:PathProblem = $null
+        $script:ShortcutUnreadable = $false
         $env:SWEEPR_DATA_DIR = $null
         $env:SWEEPR_DRY_RUN = $null
         $env:SWEEPR_NO_OPLOG = $null
@@ -363,6 +370,10 @@ BeforeAll {
     function Get-Leftovers([switch]$AllowList) {
         $problems = New-Object System.Collections.Generic.List[string]
         $keep = @($script:Foreign.Keys) + @($script:Changed.Keys)
+        foreach ($name in 'bin', 'lib', 'lib/core', 'lib/setup') {
+            $folder = Join-Relative $script:Root $name
+            if ([System.IO.Directory]::Exists($folder) -and @([System.IO.Directory]::GetFileSystemEntries($folder)).Count -eq 0) { $problems.Add("an emptied program folder is left: $name") }
+        }
         foreach ($name in @(Get-Files $script:Root)) {
             if ($keep -contains $name -or $name -like 'kept-*' -or $name -like '.sweepr-update/*') { continue }
             if ($AllowList -and $name -eq 'sweepr-files.txt') { continue }
@@ -438,6 +449,26 @@ Describe 'A removal that ends after any change (LD-7, S-1)' {
             if ($Reinstall) { $problems = Get-ReinstallProblems } else { $problems = Get-SecondRunProblems }
             foreach ($problem in $problems) { $failures.Add("n=${n}: $problem") }
             if ($failures.Count -gt 20) { break }
+            $n++
+        }
+        $failures.Count | Should -Be 0 -Because (Format-Failures $failures)
+        $n | Should -BeGreaterThan 20
+    }
+
+    It 'Leaves after any stop a folder that is an installation or empty (LD-7)' {
+        New-Install
+        $start = Save-State
+        $failures = New-Object System.Collections.Generic.List[string]
+        $n = 0
+        while ($n -le 200) {
+            Restore-State $start
+            $script:DieAt = $n
+            $null = Invoke-Remove -Answer 'y', 'y'
+            if (-not $script:Dead) { break }
+            $stopped = Save-State
+            Restore-State $stopped
+            $kind = Get-SwSetupFolderKind -Path $script:Root
+            if (@('Installed', 'Empty', 'Missing') -notcontains $kind) { $failures.Add("n=${n}: the folder is $kind") }
             $n++
         }
         $failures.Count | Should -Be 0 -Because (Format-Failures $failures)

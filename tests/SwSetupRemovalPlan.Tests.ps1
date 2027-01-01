@@ -41,7 +41,11 @@ BeforeAll {
     # ---------------------------------------------------------------- the seams: Windows of this test
 
     function Get-SwSetupKnownFolder { param([string]$Name) return $script:Known[$Name] }
-    function Get-SwSetupUserPath { return [pscustomobject]@{ Value = [string]$script:PathValue; Kind = [string]$script:PathKind } }
+    function Get-SwSetupUserPath {
+        # The real function throws when the value cannot be read or has another registry type.
+        if ($script:PathProblem) { throw $script:PathProblem }
+        return [pscustomobject]@{ Value = [string]$script:PathValue; Kind = [string]$script:PathKind }
+    }
     function Set-SwSetupUserPath {
         param([string]$Value, [string]$Kind)
         Step-Change 'PATH'
@@ -53,6 +57,7 @@ BeforeAll {
     function Get-SwSetupShortcut {
         $path = [System.IO.Path]::Combine([string]$script:Known.StartMenuPrograms, 'Sweepr CLI.lnk')
         if (-not [System.IO.File]::Exists($path)) { return $null }
+        if ($script:ShortcutUnreadable) { throw "the shortcut cannot be read: $path" }
         return [pscustomobject]@{ Path = $path; Target = 'powershell.exe'; Arguments = [System.IO.File]::ReadAllText($path) }
     }
     function Get-SwUninstallSessionType { return $script:Session }
@@ -211,6 +216,8 @@ BeforeAll {
         $script:Dead = $false
         $script:Hook = $null
         $script:PathFails = $false
+        $script:PathProblem = $null
+        $script:ShortcutUnreadable = $false
         $env:SWEEPR_DATA_DIR = $null
         $env:SWEEPR_DRY_RUN = $null
         $env:SWEEPR_NO_OPLOG = $null

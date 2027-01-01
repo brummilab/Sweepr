@@ -36,7 +36,11 @@ BeforeAll {
     # ---------------------------------------------------------------- the seams: Windows of this test
 
     function Get-SwSetupKnownFolder { param([string]$Name) return $script:Known[$Name] }
-    function Get-SwSetupUserPath { return [pscustomobject]@{ Value = [string]$script:PathValue; Kind = [string]$script:PathKind } }
+    function Get-SwSetupUserPath {
+        # The real function throws when the value cannot be read or has another registry type.
+        if ($script:PathProblem) { throw $script:PathProblem }
+        return [pscustomobject]@{ Value = [string]$script:PathValue; Kind = [string]$script:PathKind }
+    }
     function Set-SwSetupUserPath {
         param([string]$Value, [string]$Kind)
         Step-Change 'PATH'
@@ -48,6 +52,7 @@ BeforeAll {
     function Get-SwSetupShortcut {
         $path = [System.IO.Path]::Combine([string]$script:Known.StartMenuPrograms, 'Sweepr CLI.lnk')
         if (-not [System.IO.File]::Exists($path)) { return $null }
+        if ($script:ShortcutUnreadable) { throw "the shortcut cannot be read: $path" }
         return [pscustomobject]@{ Path = $path; Target = 'powershell.exe'; Arguments = [System.IO.File]::ReadAllText($path) }
     }
     function Get-SwUninstallSessionType { return $script:Session }
@@ -206,6 +211,8 @@ BeforeAll {
         $script:Dead = $false
         $script:Hook = $null
         $script:PathFails = $false
+        $script:PathProblem = $null
+        $script:ShortcutUnreadable = $false
         $env:SWEEPR_DATA_DIR = $null
         $env:SWEEPR_DRY_RUN = $null
         $env:SWEEPR_NO_OPLOG = $null
@@ -413,6 +420,38 @@ Describe 'The order of the checks before a removal' {
     It 'Finishes the update first and then removes (LB-9)' {
         New-Install
         Add-Journal
+        Invoke-Remove -Answer 'y', 'y' | Should -Be 0
+        [System.IO.Directory]::Exists($script:Root) | Should -BeFalse
+    }
+
+    It 'Removes nothing after an update was undone that had replaced the router (LB-13)' {
+        New-Install
+        # The new version is in place, the old files are aside and the update is on its way back.
+        $new = [ordered]@{}
+        foreach ($name in $script:Program.Keys) { $new[$name] = [string]$script:Program[$name] }
+        foreach ($name in @($new.Keys | Where-Object { $_ -like 'lib/*' -or $_ -eq 'sweepr.ps1' })) { $new[$name] = 'new ' + $new[$name] }
+        Write-Program $script:Root $new
+        $work = Join-Parts $script:Root '.sweepr-update'
+        foreach ($name in @($script:Program.Keys | Where-Object { $_ -like 'lib/*' })) { Write-Text (Join-Relative (Join-Parts $work 'old') $name) ([string]$script:Program[$name]) }
+        Write-List (Join-Parts $work 'old') $script:Program
+        Write-Text (Join-Parts $work 'copy' 'sweepr.ps1') ([string]$script:Program['sweepr.ps1'])
+        Write-Text (Join-Parts $work 'undo.txt') "sweepr-swap 1`nfrom 1.0.0`nto 2.0.0`nroot existing`nreplace lib`nreplace sweepr-files.txt`ncommit sweepr.ps1`n"
+        $pathBefore = $script:PathValue
+        $outside = @(Get-Entries $script:Cache) + @(Get-Entries $script:Settings) + [System.IO.File]::ReadAllText($script:Shortcut)
+
+        # The recovery writes to standard error when the output is redirected.
+        $errors = New-Object System.IO.StringWriter
+        $previous = [System.Console]::Error
+        [System.Console]::SetError($errors)
+        try { Invoke-Remove -Answer 'y', 'y' | Should -Be 1 }
+        finally { [System.Console]::SetError($previous) }
+        (Get-Output) + $errors.ToString() | Should -Match 'An interrupted update was undone\. Run the command again\.'
+        Get-Output | Should -Not -Match 'Sweepr was removed'
+        $script:Asked.Count | Should -Be 0
+        foreach ($name in $script:Program.Keys) { [System.IO.File]::ReadAllText((Join-Relative $script:Root $name)) | Should -BeExactly ([string]$script:Program[$name]) }
+        $script:PathValue | Should -BeExactly $pathBefore
+        @(Get-Entries $script:Cache) + @(Get-Entries $script:Settings) + [System.IO.File]::ReadAllText($script:Shortcut) | Should -Be $outside
+
         Invoke-Remove -Answer 'y', 'y' | Should -Be 0
         [System.IO.Directory]::Exists($script:Root) | Should -BeFalse
     }
@@ -695,6 +734,106 @@ Describe 'What stays and what is said after a removal (LD-7, LD-8)' {
     }
 }
 
+Describe 'A shortcut or a user PATH that cannot be read (LD-3)' {
+    BeforeEach {
+        New-Install
+        function script:Set-Unreadable([string]$Case) {
+            if ($Case -like '*shortcut*') { $script:ShortcutUnreadable = $true }
+            if ($Case -like '*PATH cannot be read*') { $script:PathProblem = 'access to the registry key is denied' }
+            if ($Case -like '*another type*') { $script:PathProblem = 'the user PATH has the type DWord' }
+        }
+    }
+
+    It 'Removes the rest and keeps what cannot be read: <Case> (LD-3)' -ForEach @(
+        @{ Case = 'the shortcut'; Shortcut = $true; Path = $false }
+        @{ Case = 'the PATH cannot be read'; Shortcut = $false; Path = $true }
+        @{ Case = 'the PATH has another type'; Shortcut = $false; Path = $true }
+        @{ Case = 'the shortcut, and the PATH cannot be read'; Shortcut = $true; Path = $true }
+    ) {
+        $pathBefore = $script:PathValue
+        $link = [System.IO.File]::ReadAllText($script:Shortcut)
+        Set-Unreadable $Case
+        Invoke-Remove -Answer 'y', 'y' | Should -Be 0
+        Get-Output | Should -Match ([regex]::Escape($script:MsgRemoved))
+        [System.IO.Directory]::Exists($script:Root) | Should -BeFalse
+        [System.IO.Directory]::Exists($script:Cache) | Should -BeFalse
+        $kept = @(Get-Lines '^\W*Kept: .*\(cannot be read\)')
+        $kept.Count | Should -Be ([int]$Shortcut + [int]$Path)
+        @($kept | Where-Object { $_ -match 'Sweepr CLI\.lnk' }).Count | Should -Be ([int]$Shortcut)
+        @($kept | Where-Object { $_ -notmatch 'Sweepr CLI\.lnk' -and $_ -match '\bPATH\b' }).Count | Should -Be ([int]$Path)
+        if ($Shortcut) { [System.IO.File]::ReadAllText($script:Shortcut) | Should -BeExactly $link }
+        else { [System.IO.File]::Exists($script:Shortcut) | Should -BeFalse }
+        if ($Path) { $script:PathValue | Should -BeExactly $pathBefore }
+        else { $script:PathValue | Should -BeExactly 'C:\other;%JAVA%\bin' }
+    }
+
+    It 'Says in the preview that it keeps what cannot be read: <Case> (LD-3)' -ForEach @(
+        @{ Case = 'the shortcut'; Shortcut = $true; Path = $false }
+        @{ Case = 'the PATH cannot be read'; Shortcut = $false; Path = $true }
+        @{ Case = 'the PATH has another type'; Shortcut = $false; Path = $true }
+    ) {
+        Set-Unreadable $Case
+        $before = Get-Snapshot
+        Invoke-Remove -DryRun | Should -Be 0
+        Get-Output | Should -Match 'Dry run: nothing was changed\.'
+        $kept = @(Get-Lines '^\W*Would keep: .*\(cannot be read\)')
+        $kept.Count | Should -Be 1
+        if ($Shortcut) { $kept[0] | Should -Match 'Sweepr CLI\.lnk' }
+        else { $kept[0] | Should -Match '\bPATH\b' }
+        $remove = @(Get-Lines '^\W*Would remove: ')
+        if ($Shortcut) { @($remove | Where-Object { $_ -match 'Sweepr CLI\.lnk' }) | Should -BeNullOrEmpty }
+        if ($Path) { @($remove | Where-Object { $_ -match '\bPATH\b' }) | Should -BeNullOrEmpty }
+        Get-Snapshot | Should -Be $before
+    }
+
+    It 'Does the same for a Git clone (LD-3)' {
+        New-Clone
+        $pathBefore = $script:PathValue
+        Set-Unreadable 'the shortcut, and the PATH cannot be read'
+        Invoke-Remove -Answer 'y', 'y' | Should -Be 0
+        @(Get-Lines '^\W*Kept: .*\(cannot be read\)').Count | Should -Be 2
+        [System.IO.Directory]::Exists($script:Cache) | Should -BeFalse
+        [System.IO.File]::Exists($script:Shortcut) | Should -BeTrue
+        $script:PathValue | Should -BeExactly $pathBefore
+    }
+}
+
+Describe 'A shortcut behind a linked folder (LD-3)' {
+    It 'Keeps it, says so and removes the rest when <Case> is a link (S-4)' -ForEach @(
+        @{ Case = 'the start menu folder'; Below = '' }
+        @{ Case = 'a folder above the start menu folder'; Below = 'Programs' }
+    ) {
+        New-Install
+        $linked = Join-Parts $script:Case 'menu'
+        $script:Known.StartMenuPrograms = $linked
+        if ($Below) { $script:Known.StartMenuPrograms = Join-Parts $linked $Below }
+        $target = Join-Parts $script:Case 'elsewhere'
+        $inside = Join-Parts $target $Below 'Sweepr CLI.lnk'
+        Write-Text $inside (Get-ShortcutArguments $script:Root)
+        New-Link $linked $target
+        $shortcut = Join-Parts $script:Known.StartMenuPrograms 'Sweepr CLI.lnk'
+        $before = Get-Entries $target
+
+        $snapshot = Get-Snapshot
+        Invoke-Remove -DryRun | Should -Be 0
+        $kept = @(Get-Lines '^\W*Would keep: .*\(linked folder\)')
+        $kept.Count | Should -Be 1
+        $kept[0] | Should -Match ([regex]::Escape($shortcut))
+        @(Get-Lines '^\W*Would remove: .*Sweepr CLI\.lnk') | Should -BeNullOrEmpty
+        Get-Snapshot | Should -Be $snapshot
+
+        Invoke-Remove -Answer 'y', 'y' | Should -Be 0
+        Get-Output | Should -Match ([regex]::Escape($script:MsgRemoved))
+        $kept = @(Get-Lines '^\W*Kept: .*\(linked folder\)')
+        $kept.Count | Should -Be 1
+        $kept[0] | Should -Match ([regex]::Escape($shortcut))
+        Get-Entries $target | Should -Be $before
+        Test-IsLink $linked | Should -BeTrue
+        [System.IO.Directory]::Exists($script:Root) | Should -BeFalse
+        $script:PathValue | Should -BeExactly 'C:\other;%JAVA%\bin'
+    }
+}
+
 Describe 'Removing the integration of a Git clone (LD-2)' {
     It 'Removes PATH entry, shortcut, cache and settings and leaves the clone as it is (S-6)' {
         New-Clone
@@ -730,6 +869,20 @@ Describe 'Removing the integration of a Git clone (LD-2)' {
         Invoke-Remove -Answer 'y', 'y' | Should -Be 0
         Get-Entries $script:Root | Should -Be $before
         $script:PathValue | Should -BeExactly 'C:\other;%JAVA%\bin'
+    }
+
+    It 'Takes no lock and creates no work folder in the clone (LB-2)' {
+        New-Clone
+        Mock Open-SwSetupLock { throw 'a clone is not locked' }
+        $script:WorkSeen = $false
+        $script:Hook = { if ([System.IO.Directory]::Exists((Join-Parts $script:Root '.sweepr-update'))) { $script:WorkSeen = $true } }
+        $before = Get-Entries $script:Root
+        Invoke-Remove -DryRun | Should -Be 0
+        Invoke-Remove -Answer 'y', 'y' | Should -Be 0
+        Should -Invoke Open-SwSetupLock -Times 0 -Exactly
+        $script:WorkSeen | Should -BeFalse
+        [System.IO.Directory]::Exists((Join-Parts $script:Root '.sweepr-update')) | Should -BeFalse
+        Get-Entries $script:Root | Should -Be $before
     }
 
     It 'Changes nothing on "n" (LD-5)' {
