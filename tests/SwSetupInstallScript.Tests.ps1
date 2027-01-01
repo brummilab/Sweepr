@@ -356,6 +356,72 @@ Describe 'Setup installer script: -Uninstall with the real removal' {
     }
 }
 
+Describe 'Setup installer script: folders that take no new installation' {
+    BeforeAll {
+        # A first installation that stopped before its last step: only sweepr.ps1 still waits in new\.
+        function script:Add-InterruptedInstallation([string]$Root) {
+            foreach ($name in 'bin/analyze.exe', 'bin/status.exe') { [System.IO.File]::Delete((Get-PathBelow $Root $name)) }
+            $lines = foreach ($file in [System.IO.Directory]::GetFiles($Root, '*', [System.IO.SearchOption]::AllDirectories)) {
+                $name = $file.Substring($Root.Length + 1).Replace('\', '/')
+                $sha = [System.Security.Cryptography.SHA256]::Create()
+                try { $hash = ([System.BitConverter]::ToString($sha.ComputeHash([System.IO.File]::ReadAllBytes($file)))).Replace('-', '').ToLowerInvariant() }
+                finally { $sha.Dispose() }
+                $hash + '  ' + $name + "`n"
+            }
+            Add-File $Root 'sweepr-files.txt' ($lines -join '')
+            $null = New-Folder (Get-PathBelow $Root '.sweepr-update/new')
+            [System.IO.File]::Move((Get-PathBelow $Root 'sweepr.ps1'), (Get-PathBelow $Root '.sweepr-update/new/sweepr.ps1'))
+            $units = 'add lib', 'add bin', 'add VERSION', 'add install.ps1', 'add sweepr-files.txt', 'first sweepr.ps1'
+            Add-File $Root '.sweepr-update/swap.txt' ((@('sweepr-swap 1', 'from -', 'to 0.2.0', 'root new') + $units -join "`n") + "`n")
+        }
+    }
+    BeforeEach { Initialize-Case }
+
+    It 'LC-1 ends after undoing the first installation in its own folder, <Label>' -ForEach @(
+        @{ Label = 'which removes the folder, without -InstallDir'; Named = $false; Edited = $false }
+        @{ Label = 'which removes the folder, with -InstallDir'; Named = $true; Edited = $false }
+        @{ Label = 'which leaves only kept files, without -InstallDir'; Named = $false; Edited = $true }
+        @{ Label = 'which leaves only kept files, with -InstallDir'; Named = $true; Edited = $true }
+    ) {
+        $root = New-Program -Name 'first'
+        Add-InterruptedInstallation $root
+        # A file that was edited since is not deleted but kept, so the folder stays.
+        if ($Edited) { Add-File $root 'VERSION' 'edited' }
+        $arguments = @('-NoPrompt', '-Components', 'path,shortcut')
+        if ($Named) { $arguments += '-InstallDir', $root }
+        $result = Invoke-Script $root $arguments
+        $result.Code | Should -Be 1 -Because $result.Text
+        $result.Text.Contains("An interrupted installation in $root was undone. Install Sweepr again with the one-line installer.") | Should -BeTrue -Because $result.Text
+        Read-Log 'swap.log' | Should -BeExactly ''
+        Read-Log 'userpath.txt' | Should -BeExactly ''
+        Read-Log 'shortcut.log' | Should -BeExactly ''
+        [System.IO.Directory]::Exists($script:Case.Default) | Should -BeFalse
+        if ($Edited) {
+            $left = @([System.IO.Directory]::GetFileSystemEntries($root) | ForEach-Object { [System.IO.Path]::GetFileName($_) })
+            $left.Count | Should -Be 1 -Because ($left -join ', ')
+            $left[0] | Should -Match '\Akept-'
+            [System.IO.File]::ReadAllText((Get-PathBelow (Join-Path $root $left[0]) 'VERSION')) | Should -BeExactly 'edited'
+        }
+        else { [System.IO.Directory]::Exists($root) | Should -BeFalse }
+    }
+
+    It 'LC-1 installs nothing when it is started from a <Manager> folder without -InstallDir' -ForEach @(
+        @{ Manager = 'winget'; Relative = 'Microsoft/WinGet/Packages/brummilab.Sweepr_Fixture'; Command = 'winget upgrade brummilab.Sweepr' }
+        @{ Manager = 'Scoop'; Relative = 'scoop/apps/sweepr/current'; Command = 'scoop update sweepr' }
+    ) {
+        $root = New-Program -Name $Relative
+        $before = Get-Snapshot $root
+        $result = Invoke-Script $root @('-NoPrompt', '-Components', 'path,shortcut')
+        $result.Code | Should -Be 1 -Because $result.Text
+        $result.Text.Contains("This copy of Sweepr is managed by a package manager. Run: $Command") | Should -BeTrue -Because $result.Text
+        Read-Log 'swap.log' | Should -BeExactly ''
+        Read-Log 'userpath.txt' | Should -BeExactly ''
+        Read-Log 'shortcut.log' | Should -BeExactly ''
+        [System.IO.Directory]::Exists($script:Case.Default) | Should -BeFalse
+        Get-Snapshot $root | Should -Be $before
+    }
+}
+
 Describe 'Setup installer script: a program folder without lib' {
     BeforeEach {
         Initialize-Case
@@ -399,6 +465,25 @@ Describe 'Setup installer script: a program folder without lib' {
         }
         else { $result.Text | Should -Match 'Cannot use .+: the folder lib is missing\. Nothing was changed\.' }
         $result.Text | Should -Not -Match 'CategoryInfo|FullyQualifiedErrorId|is not recognized'
+        $result.Errors.Trim() | Should -BeExactly ''
+        Get-Snapshot $script:Broken | Should -Be $before
+    }
+
+    It 'LC-1 ends with a message when <Module> is missing for bin/update.ps1' -ForEach @(
+        @{ Module = 'lib/setup/folder.ps1' }
+        @{ Module = 'lib/setup/release.ps1' }
+        @{ Module = 'lib/uninstall/inventory.ps1' }
+        @{ Module = 'lib/core/common.ps1' }
+        @{ Module = 'lib/core/base.ps1' }
+    ) {
+        [System.IO.File]::Delete((Get-PathBelow $script:Broken $Module))
+        [System.IO.File]::Copy((Get-PathBelow $script:RepoRoot 'bin/update.ps1'), (Get-PathBelow $script:Broken 'bin/update.ps1'), $true)
+        $before = Get-Snapshot $script:Broken
+        # The preview keeps a script that goes on from reaching the network.
+        $result = Start-Shell ('-File "' + (Get-PathBelow $script:Broken 'bin/update.ps1') + '"') @{ SWEEPR_DRY_RUN = '1' }
+        $result.Code | Should -Be 1 -Because $result.Text
+        $result.Text | Should -Match 'Cannot use .+\. Nothing was changed\.'
+        $result.Text | Should -Not -Match 'CategoryInfo|FullyQualifiedErrorId'
         $result.Errors.Trim() | Should -BeExactly ''
         Get-Snapshot $script:Broken | Should -Be $before
     }
