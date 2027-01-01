@@ -391,6 +391,18 @@ Describe 'The check before the swap (LB-3)' {
         finally { foreach ($file in $files) { [System.IO.File]::SetAttributes($file, [System.IO.FileAttributes]::Normal) } }
     }
 
+    It 'Leaves the write protection of a program in bin that is not its own (LB-3)' {
+        $checked = New-Checked
+        $file = Join-Parts $checked.Root 'bin' 'mein.exe'
+        Write-Text $file 'mine'
+        [System.IO.File]::SetAttributes($file, [System.IO.FileAttributes]::ReadOnly)
+        try {
+            $null -eq (Get-SwSetupSwapProblem -Root $checked.Root) | Should -BeTrue
+            ([System.IO.File]::GetAttributes($file) -band [System.IO.FileAttributes]::ReadOnly) | Should -Not -Be 0
+        }
+        finally { [System.IO.File]::SetAttributes($file, [System.IO.FileAttributes]::Normal) }
+    }
+
     It '[W] Refuses when a folder below lib cannot be listed (LB-3)' -Skip:(-not $script:IsWindowsHost) {
         $checked = New-Checked
         $folder = Join-Parts $checked.Root 'lib' 'core'

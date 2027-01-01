@@ -147,6 +147,7 @@ BeforeAll {
     $script:RealOver = (Get-Command -Name Move-SwSetupFileOver -CommandType Function -ErrorAction SilentlyContinue).ScriptBlock
     $script:RealRemove = (Get-Command -Name Remove-SwSetupEntry -CommandType Function -ErrorAction SilentlyContinue).ScriptBlock
     $script:RealOpen = (Get-Command -Name Open-SwSetupLock -CommandType Function -ErrorAction SilentlyContinue).ScriptBlock
+    $script:RealWrite = (Get-Command -Name Write-SwSetupNewFile -CommandType Function -ErrorAction SilentlyContinue).ScriptBlock
 
     # Source rules for swap.ps1.
     function script:Get-Ast([string]$Path) {
@@ -553,6 +554,48 @@ Describe 'A swap that fails (LB-3)' {
         $root = New-TestFolder
         (Invoke-Swap $root -Kind 'Empty' -Version 'unknown').Success | Should -BeFalse
         [System.IO.Directory]::Exists($root) | Should -BeTrue
+    }
+
+    It 'Leaves no half new version behind when <Case> fails (LB-3)' -ForEach @(
+        @{ Case = 'writing the new version'; Pattern = '[\\/]new[\\/]lib[\\/]core[\\/]ui\.ps1$' }
+        @{ Case = 'writing the copies'; Pattern = '[\\/]copy[\\/]sweepr\.ps1$' }
+        @{ Case = 'writing the journal'; Pattern = '[\\/]swap\.tmp$' }
+    ) {
+        $script:Pattern = $Pattern
+        $script:Hit = $false
+        Mock Write-SwSetupNewFile {
+            if ($Path -match $script:Pattern) {
+                $script:Hit = $true
+                throw (New-Object System.IO.IOException('There is not enough space on the disk.'))
+            }
+            & $script:RealWrite -Path $Path -Bytes $Bytes
+        }
+        $result = Invoke-Swap $script:Root
+        $script:Hit | Should -BeTrue
+        $result.Success | Should -BeFalse
+        $result.Message | Should -Match $script:MsgFailed
+        Get-Tree $script:Root | Should -Be $script:Before
+        [System.IO.Directory]::Exists((Join-Parts $script:Root '.sweepr-update')) | Should -BeFalse
+    }
+
+    It 'Checks <Case> against its source and moves nothing when they differ (LB-3)' -ForEach @(
+        @{ Case = 'a file of the new version'; Pattern = '[\\/]new[\\/]lib[\\/]core[\\/]ui\.ps1$' }
+        @{ Case = 'the copy of the router'; Pattern = '[\\/]copy[\\/]sweepr\.ps1$' }
+    ) {
+        $script:Pattern = $Pattern
+        # The disk keeps something else than what was written.
+        Mock Write-SwSetupNewFile {
+            if ($Path -match $script:Pattern) { $Bytes = [System.Text.Encoding]::ASCII.GetBytes('damaged') }
+            & $script:RealWrite -Path $Path -Bytes $Bytes
+        }
+        $script:Moves = 0
+        Mock Move-SwSetupEntry { $script:Moves++; & $script:RealMove -Source $Source -Destination $Destination -Seconds $Seconds }
+        Mock Move-SwSetupFileOver { $script:Moves++; & $script:RealOver -Source $Source -Destination $Destination -Seconds $Seconds }
+        $result = Invoke-Swap $script:Root
+        $result.Success | Should -BeFalse
+        $result.Message | Should -Match $script:MsgFailed
+        $script:Moves | Should -Be 0
+        Get-Tree $script:Root | Should -Be $script:Before
     }
 
     It 'Says the update failed and names the source file whose name is not allowed (LA-7)' {
