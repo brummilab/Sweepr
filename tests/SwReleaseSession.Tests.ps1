@@ -8,8 +8,7 @@
 # Platform notes:
 #   - Token and registry are replaced by mocks, except in the tests marked [W], which read both and
 #     change nothing. Those run on Windows only.
-#   - -Hive is named as in Read-SwRegistryKey (LocalMachine, CurrentUser); the mocks also accept the
-#     short and the long spelling of the registry.
+#   - -Hive is LocalMachine or CurrentUser; the mocks know no other spelling.
 
 BeforeDiscovery {
     $script:HostIsWindows = [System.IO.Path]::DirectorySeparatorChar -eq '\'
@@ -52,8 +51,8 @@ BeforeAll {
     $script:ShellFoldersPath = 'Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders'
 
     function script:Get-HiveName([string]$Hive) {
-        if ($Hive -match '^(LocalMachine|HKLM:?|HKEY_LOCAL_MACHINE)$') { return 'LocalMachine' }
-        if ($Hive -match '^(CurrentUser|HKCU:?|HKEY_CURRENT_USER)$') { return 'CurrentUser' }
+        if ($Hive -eq 'LocalMachine') { return 'LocalMachine' }
+        if ($Hive -eq 'CurrentUser') { return 'CurrentUser' }
         'other:' + $Hive
     }
     function script:Get-RegistryId([string]$Hive, [string]$Path, [string]$Name) {
