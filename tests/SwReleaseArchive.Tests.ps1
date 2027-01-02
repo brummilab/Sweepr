@@ -62,14 +62,36 @@ BeforeAll {
         New-Entry 'cmd/sw/main.go'
         New-Entry 'go.mod'
     }
+    # Writes Name over the equally long name of the entry Placeholder, in both of its headers.
+    function script:Set-EntryName([byte[]]$Bytes, [string]$Placeholder, [string]$Name) {
+        $new = [System.Text.Encoding]::UTF8.GetBytes($Name)
+        $position = [System.BitConverter]::ToUInt32($Bytes, $Bytes.Length - 22 + 16)
+        while ($Bytes[$position] -eq 0x50 -and $Bytes[$position + 2] -eq 1 -and $Bytes[$position + 3] -eq 2) {
+            $nameLength = [System.BitConverter]::ToUInt16($Bytes, $position + 28)
+            if ([System.Text.Encoding]::UTF8.GetString($Bytes, $position + 46, $nameLength) -ceq $Placeholder) {
+                $header = [System.BitConverter]::ToUInt32($Bytes, $position + 42)
+                [System.Array]::Copy($new, 0, $Bytes, $position + 46, $new.Length)
+                [System.Array]::Copy($new, 0, $Bytes, $header + 30, $new.Length)
+                return , $Bytes
+            }
+            $position += 46 + $nameLength + [System.BitConverter]::ToUInt16($Bytes, $position + 30) + [System.BitConverter]::ToUInt16($Bytes, $position + 32)
+        }
+        throw "no entry $Placeholder"
+    }
     function script:New-ZipBytes([object[]]$Entries) {
+        # The .NET of Windows PowerShell does not create an entry with these characters in its name.
+        # Such a name is written with # in their place and put right in the bytes afterwards.
+        $forbidden = '[\x00-\x1F"<>|]'
+        $renamed = @{}
         $memory = New-Object System.IO.MemoryStream
         $archive = New-Object System.IO.Compression.ZipArchive($memory, [System.IO.Compression.ZipArchiveMode]::Create, $true)
         try {
             foreach ($item in $Entries) {
                 $level = [System.IO.Compression.CompressionLevel]::Fastest
                 if ($item.Stored) { $level = [System.IO.Compression.CompressionLevel]::NoCompression }
-                $entry = $archive.CreateEntry($item.Name, $level)
+                $name = $item.Name -replace $forbidden, '#'
+                if ($name -cne $item.Name) { $renamed[$name] = $item.Name }
+                $entry = $archive.CreateEntry($name, $level)
                 if ($null -ne $item.Attributes) { $entry.ExternalAttributes = [int]$item.Attributes }
                 if ($item.Data.Length -gt 0) {
                     $stream = $entry.Open()
@@ -79,7 +101,9 @@ BeforeAll {
             }
         }
         finally { $archive.Dispose() }
-        , $memory.ToArray()
+        $bytes = $memory.ToArray()
+        foreach ($name in @($renamed.Keys)) { $bytes = Set-EntryName $bytes $name $renamed[$name] }
+        , $bytes
     }
     # Changes the unpacked size that the central directory states for one entry.
     function script:Set-DeclaredSize([byte[]]$Bytes, [string]$Name, [long]$Size) {
@@ -164,9 +188,25 @@ Describe 'Get-SwReleaseArchiveProblem' {
 
     Context 'entry names' {
         It 'LE-7 S-11 refuses the entry "<Name>"' -ForEach $script:BadNames {
-            $problem = Get-Problem (@(Get-GoodEntries) + (New-Entry $Name))
+            $archive = Open-Zip (New-ZipBytes (@(Get-GoodEntries) + (New-Entry $Name)))
+            # Windows PowerShell's .NET does not read some of these names; Entries is then $null.
+            if ($null -ne $archive.Entries) { $archive.Entries[$archive.Entries.Count - 1].FullName | Should -BeExactly $Name }
+            $problem = Get-SwReleaseArchiveProblem -Archive $archive -Version '1.2.3'
             $problem | Should -Not -BeNullOrEmpty
             $problem | Should -BeOfType [string]
+        }
+
+        It 'LE-7 S-11 refuses an archive whose list of entries cannot be read' {
+            # What PowerShell makes of an exception while reading the list: Entries is $null.
+            $null = Get-Command Get-SwReleaseArchiveProblem -CommandType Function -ErrorAction Stop
+            $archive = New-Object PSObject
+            Add-Member -InputObject $archive -MemberType ScriptProperty -Name Entries -Value { throw 'unreadable' }
+            Set-StrictMode -Version Latest
+            # A reason or an exception: Get-SwReleasePackage turns both into the refusal.
+            $refused = $false
+            try { $refused = [bool](Get-SwReleaseArchiveProblem -Archive $archive -Version '1.2.3') }
+            catch { $refused = $true }
+            $refused | Should -BeTrue
         }
 
         It 'LE-7 refuses a name of 201 characters' {
@@ -249,11 +289,8 @@ Describe 'Get-SwReleaseArchiveProblem' {
         ) {
             $bytes = New-ZipBytes (@(Get-GoodEntries) + (New-Entry 'lib/neg' 'abc' -Stored))
             $archive = Open-Zip (Set-NegativeSize $bytes 'lib/neg' $Size)
-            $readable = $true
-            try { $null = $archive.Entries.Count }
-            catch { $readable = $false }
-            if (-not $readable) { Set-ItResult -Skipped -Because '.NET refuses to read such an archive' ; return }
-            $archive.Entries[$archive.Entries.Count - 1].Length | Should -Be $Size
+            # Windows PowerShell's .NET does not read such a list; Entries is then $null.
+            if ($null -ne $archive.Entries) { $archive.Entries[$archive.Entries.Count - 1].Length | Should -Be $Size }
             Get-SwReleaseArchiveProblem -Archive $archive -Version '1.2.3' | Should -Not -BeNullOrEmpty
         }
     }
@@ -448,15 +485,30 @@ Describe 'Expand-SwReleaseArchive' {
         [System.IO.File]::ReadAllText($path) | Should -BeExactly 'mine'
     }
 
-    It 'LE-8 refuses an entry with more bytes than it states and writes no more than stated' {
+    # .NET 10 ends the stream of an entry at the stated size; older versions hand out all of a stored
+    # entry. The checksum of the whole archive has been confirmed before, so both ways will do.
+    It 'LE-8 never writes more of an entry than the archive states, and refuses it or cuts it off' {
         $bytes = New-ZipBytes @((New-Entry 'a.bin' (New-Object byte[] 300000) -Stored))
         $bytes = Set-DeclaredSize $bytes 'a.bin' 1000
-        Get-ExpandError $bytes | Should -Match '^The release archive was refused: .+\. Nothing was changed\.$'
+        $text = Get-ExpandError $bytes
         $path = [System.IO.Path]::Combine($script:Files, 'a.bin')
+        if ($text) { $text | Should -Match '^The release archive was refused: .+\. Nothing was changed\.$' }
+        else { [System.IO.File]::Exists($path) | Should -BeTrue }
         if ([System.IO.File]::Exists($path)) {
             (New-Object System.IO.FileInfo($path)).Length | Should -BeLessOrEqual 1000
             @($script:Created | ForEach-Object { [System.IO.Path]::GetFullPath($_) }) | Should -Contain $path
         }
+    }
+
+    It 'LE-8 refuses an entry whose stream yields more bytes than it states' {
+        # A stand-in, because not every .NET lets a real archive do this.
+        $entry = New-Object PSObject -Property @{ FullName = 'a.bin'; Length = [long]1000 }
+        Add-Member -InputObject $entry -MemberType ScriptMethod -Name Open -Value { New-Object System.IO.MemoryStream(, (New-Object byte[] 300000)) }
+        $archive = New-Object PSObject -Property @{ Entries = @($entry) }
+        { Expand-SwReleaseArchive -Archive $archive -Destination $script:Files -Created $script:Created } |
+            Should -Throw 'The release archive was refused: *. Nothing was changed.'
+        $path = [System.IO.Path]::Combine($script:Files, 'a.bin')
+        if ([System.IO.File]::Exists($path)) { (New-Object System.IO.FileInfo($path)).Length | Should -BeLessOrEqual 1000 }
     }
 
     It 'LE-8 refuses an entry with fewer bytes than it states' {
