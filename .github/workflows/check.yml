@@ -42,7 +42,8 @@ jobs:
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
           version: v2.12.2
-          # Findings do not fail the job; a linter that cannot run does.
+          # Findings do not fail the job, type errors among them: those are for the build and the tests.
+          # A linter that cannot start or runs out of time does.
           args: --timeout=5m --issues-exit-code=0 ./cmd/...
 
       - name: Parse all scripts with Windows PowerShell 5.1
