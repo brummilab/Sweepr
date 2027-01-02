@@ -88,7 +88,7 @@ Parsed command arguments are data: do not strip literal quote characters a secon
 - `Check`: `gofmt -l` must be clean, PowerShell syntax must parse, golangci-lint is pinned and advisory until its existing findings are fixed. CI never commits on its own.
 - Run `actionlint` on workflow changes before pushing; a step's `shell:` cannot read the matrix, which GitHub rejects before any job starts.
 - `Validation`: Pester on both PowerShell versions, Go tests, binary build, security checks.
-- `scripts/test.ps1` requires Pester's explicit passing result with at least one passed test. Missing results, empty or entirely skipped suites and failed Go probes are not success; only an explicit `-NoGo` skips Go. `-Part 1/2` runs one share of the Pester files; CI runs all shares side by side. Locked by `tests/TestRunner.Tests.ps1`.
+- `scripts/test.ps1` requires Pester's explicit passing result with at least one passed test. Missing results, empty or entirely skipped suites and failed Go probes are not success; only an explicit `-NoGo` skips Go and only an explicit `-NoPester` skips Pester. `-Part 1/2` runs one share of the Pester files; CI runs all shares side by side. Locked by `tests/TestRunner.Tests.ps1`.
 - Actions are pinned by commit SHA.
 
 A Git clone is set up where it is: `install.ps1` writes `sw.cmd` and `sweepr.cmd`, provides the chosen tools and copies nothing. It uses release files for the tools only when the native source matches the release; changed native source still requires Go.
@@ -97,8 +97,13 @@ A Git clone is set up where it is: `install.ps1` writes `sw.cmd` and `sweepr.cmd
 
 Read [RELEASE.md](../RELEASE.md) before any release work. In short:
 
-- Tags are `v<version>`; a version with a pre-release segment publishes a prerelease. The version lives in `VERSION` and `lib/core/version.ps1`; bump both together.
-- The workflow creates a draft; the maintainer checks the assets and publishes it. Releases are not code-signed.
-- `scripts/build-release.ps1` produces every asset and calls `scripts/write-checksums.ps1`; `SHA256SUMS.txt` must list the zip and both TUI executables, since `lib/core/tui_binaries.ps1` refuses a download it cannot match and never falls back to building after a mismatch.
+- Every change that users notice gets an entry in both change lists, `CHANGELOG.md` under `Unreleased` and `CHANGELOG.de.md` under `Unveröffentlicht`, in the same commit or pull request. Write short sentences about what changes, not how. Both files have the same sections in the same order and say the same.
+- Only stable versions `X.Y.Z` are released. The version lives in `VERSION` and `lib/core/version.ps1`; bump both together. The tag is `v<version>`, always formed from `VERSION`; GitHub creates it when the release is published.
+- The `Release` workflow is started by hand on `main`. It builds the files, tries them and, when asked to, creates a draft. No script or workflow publishes, changes or deletes a release or creates a tag; the maintainer checks the draft and publishes it.
+- A draft needs green `Check` and `Validation` runs for the same commit on `main`. The release workflow does not run the test suite a second time.
+- A release has exactly five files: `sweepr-<version>-x64.zip`, `sweepr-<version>-x64-portable.zip`, `analyze-windows-x64.exe`, `status-windows-x64.exe` and `SHA256SUMS.txt`. The build takes only files tracked by Git plus the programs it builds, and stops when a file is missing or when a file below `bin` or `lib` is not covered.
+- `SHA256SUMS.txt` lists both ZIPs and both TUI executables. `lib/core/tui_binaries.ps1` refuses a download it cannot match and never falls back to building after a mismatch.
+- Releases are not code-signed.
+- A withdrawn release is replaced by a higher version; `sw update` never goes back.
 - No package-manager manifests are kept in the repository; none is published. Recognising winget and Scoop installs in `sw update`/`sw remove` stays as described above.
 - Releases, tags and package-manager submissions need the maintainer's explicit go-ahead.
