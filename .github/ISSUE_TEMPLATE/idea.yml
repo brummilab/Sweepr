@@ -1,0 +1,20 @@
+name: "Idea / Idee"
+description: "A new function or a change. / Eine neue Funktion oder eine Änderung."
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        English or German is fine. Issues are public, so leave out user names, computer names and company names.
+
+        Deutsch oder Englisch ist in Ordnung. Issues sind öffentlich, deshalb bitte ohne Benutzer-, Rechner- und Firmennamen.
+  - type: textarea
+    id: idea
+    attributes:
+      label: "What should Sweepr do? / Was soll Sweepr tun?"
+    validations:
+      required: true
+  - type: textarea
+    id: use
+    attributes:
+      label: "What is it for? (optional) / Wofür ist das nützlich? (optional)"

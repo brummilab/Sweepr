@@ -1,1 +1,5 @@
-blank_issues_enabled: true
+blank_issues_enabled: false
+contact_links:
+  - name: "Security vulnerability / Sicherheitslücke"
+    url: https://github.com/brummilab/Sweepr/security/advisories/new
+    about: "Report it privately, not in a public issue. / Vertraulich melden, nicht als öffentliches Issue."

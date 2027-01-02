@@ -1,0 +1,36 @@
+name: "Bug / Fehler"
+description: "Something does not work as it should. / Etwas funktioniert nicht wie erwartet."
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        English or German is fine. Issues are public, so remove user names, computer names and company names from paths and output. Please report a security vulnerability [privately](https://github.com/brummilab/Sweepr/security/advisories/new), not here.
+
+        Deutsch oder Englisch ist in Ordnung. Issues sind öffentlich, deshalb Benutzer-, Rechner- und Firmennamen aus Pfaden und Ausgaben entfernen. Eine Sicherheitslücke bitte nicht hier, sondern [vertraulich](https://github.com/brummilab/Sweepr/security/advisories/new) melden.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: "What happened? / Was ist passiert?"
+      description: "Also say what you expected. / Dazu, was erwartet war."
+    validations:
+      required: true
+  - type: input
+    id: command
+    attributes:
+      label: "Command / Befehl"
+      placeholder: "sw clean --dry-run"
+    validations:
+      required: true
+  - type: textarea
+    id: version
+    attributes:
+      label: "Output of sw --version / Ausgabe von sw --version"
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: "Output or log (optional) / Ausgabe oder Protokoll (optional)"
+      render: text
