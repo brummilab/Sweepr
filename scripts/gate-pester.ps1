@@ -146,6 +146,12 @@ if ($loadErrors.Count -gt 0) {
     Write-Host "Test files failed to load: $(($loadErrors | ForEach-Object { $_.Item }) -join ', ')"
     exit 1
 }
+# An error around the tests, such as one in AfterAll, belongs to no test and so to no entry of the list.
+if ($result.FailedBlocksCount -gt 0 -or $result.FailedContainersCount -gt 0) {
+    Write-Host 'Failed outside of a single test:'
+    @($result.FailedBlocks) + @($result.FailedContainers) | Where-Object { $_ } | ForEach-Object { Write-Host "  $_ $($_.ErrorRecord)" }
+    exit 1
+}
 if ($new.Count -gt 0) {
     Write-Host "NEW failures not in ${knownPath}: $($new.Count)"
     $new | ForEach-Object { Write-Host "  $_" }

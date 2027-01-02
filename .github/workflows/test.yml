@@ -72,6 +72,11 @@ jobs:
           Import-Module -Name Pester -RequiredVersion $env:PESTER_VERSION
           ./scripts/test.ps1 -NoGo -Part $env:PART
           if ($LASTEXITCODE -ne 0) { exit 1 }
+          'PESTER_PASSED=true' | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Pester tests have run to their end
+        # A test that ends the whole process with code 0 would leave the step above green.
+        run: if ($env:PESTER_PASSED -ne 'true') { Write-Host 'The Pester tests have not run to their end.'; exit 1 }
 
       - name: Go tests
         if: matrix.shell == 'pwsh' && matrix.part == '1/4'

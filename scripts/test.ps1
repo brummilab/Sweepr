@@ -70,6 +70,9 @@ try {
                 $result.FailedCount -ne 0 -or $result.FailedBlocksCount -ne 0 -or $result.FailedContainersCount -ne 0) {
                 throw 'the run has not passed'
             }
+            # A file that ends before its first test would otherwise be missing without a word.
+            $empty = @($result.Containers | Where-Object { $_.TotalCount -eq 0 } | ForEach-Object { [string]$_.Item })
+            if ($empty.Count -gt 0) { throw "no test in $($empty -join ', ')" }
         }
         catch {
             Write-Host "Pester: $($_.Exception.Message)" -ForegroundColor Red
