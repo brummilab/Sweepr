@@ -88,18 +88,22 @@ function Invoke-SwBuildProgram {
 # Release files
 # ============================================================================
 
+function Get-SwBuildGitEnvironment {
+    # For Invoke-SwBuildTool: takes away the variables that would point git at another repository.
+    $environment = @{}
+    foreach ($name in $script:SwTuiGitEnvironment) {
+        if ($null -ne [System.Environment]::GetEnvironmentVariable($name)) { $environment[$name] = $null }
+    }
+    return $environment
+}
+
 function Get-SwBuildFiles {
     # The files of the repository that belong into the ZIP, with /, sorted by ordinal. Tracked means in the
     # index of Git. Whatever is unexpected is an error, so that nothing is left out without a word.
     param([string]$Root)
 
     $Root = Get-SwBuildPath $Root
-    # These variables would show the index of another repository.
-    $other = @{}
-    foreach ($name in $script:SwTuiGitEnvironment) {
-        if ($null -ne [System.Environment]::GetEnvironmentVariable($name)) { $other[$name] = $null }
-    }
-    $listing = Invoke-SwBuildTool -FilePath 'git' -ArgumentList @('ls-files', '-s', '-z') -WorkingDirectory $Root -Environment $other
+    $listing = Invoke-SwBuildTool -FilePath 'git' -ArgumentList @('ls-files', '-s', '-z') -WorkingDirectory $Root -Environment (Get-SwBuildGitEnvironment)
     if ($listing.ExitCode -ne 0) { throw "git ls-files failed in $Root with exit code $($listing.ExitCode)" }
 
     $fixed = 'install.ps1', 'sweepr.ps1', 'VERSION', 'LICENSE', 'NOTICE.md', 'README.md', 'README.de.md', 'CHANGELOG.md', 'CHANGELOG.de.md'
@@ -387,4 +391,102 @@ function Get-SwBuildNotes {
         '`SHA256SUMS.txt` holds the SHA-256 of both ZIP files and both programs. The files are not signed.'
     )
     return ($lines -join "`n") + "`n"
+}
+
+# ============================================================================
+# Conditions of a release
+# ============================================================================
+
+function Get-SwBuildRunState {
+    # The state of the run of one workflow for the push of a commit to main, from the answer of the GitHub
+    # API: Green, Waiting, Missing or Failed, and the address of the run. An answer that cannot be read is
+    # an error, so that it never counts as green.
+    param([string]$Json, [string]$Sha)
+
+    $unreadable = 'The answer is not a list of runs'
+    # Windows PowerShell and PowerShell 7 convert lists differently, so the text says what it is.
+    if (-not $Json.TrimStart().StartsWith('{', [System.StringComparison]::Ordinal)) { throw $unreadable }
+    $answer = ConvertFrom-Json -InputObject $Json -ErrorAction Stop
+    if ($answer.workflow_runs -isnot [System.Array]) { throw $unreadable }
+
+    $newest = $null
+    foreach ($run in $answer.workflow_runs) {
+        # Asked for these, and looked at again: a run of anything else says nothing about the commit.
+        if ($run.head_sha -cne $Sha -or $run.event -cne 'push' -or $run.head_branch -cne 'main') { continue }
+        # A repeated run keeps its number and shows the state of the last attempt.
+        if ($null -eq $newest -or [long]$run.run_number -gt [long]$newest.run_number) { $newest = $run }
+    }
+
+    $state = 'Failed'
+    if ($null -eq $newest) { $state = 'Missing' }
+    elseif ($newest.status -cne 'completed') { $state = 'Waiting' }
+    elseif ($newest.conclusion -ceq 'success') { $state = 'Green' }
+    $url = $null
+    if ($null -ne $newest) { $url = [string]$newest.html_url }
+    return [pscustomobject]@{ State = $state; Url = $url }
+}
+
+# ============================================================================
+# Trial run of a release
+# ============================================================================
+
+function New-SwBuildNextRelease {
+    # The release that the trial run updates to: the ZIP file of this one with the next patch version, its
+    # checksum file and a list of releases as the API returns it. Returns the version.
+    param([string]$Archive, [string]$OutputFolder)
+
+    Add-Type -AssemblyName System.IO.Compression
+    $OutputFolder = Get-SwBuildPath $OutputFolder
+    $draft = [System.IO.Path]::Combine($OutputFolder, 'next.zip')
+    [System.IO.File]::Copy((Get-SwBuildPath $Archive), $draft)
+    $stream = [System.IO.File]::Open($draft, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite)
+    try {
+        $zip = New-Object System.IO.Compression.ZipArchive($stream, [System.IO.Compression.ZipArchiveMode]::Update)
+        try {
+            $entry = $zip.GetEntry('VERSION')
+            $reader = New-Object System.IO.StreamReader($entry.Open())
+            try { $text = $reader.ReadToEnd() }
+            finally { $reader.Dispose() }
+            $current = $text.Trim()
+            if ($current -cnotmatch ('\A' + (Get-SwBuildVersionPattern) + '\z')) { throw "VERSION in the archive is not a version: '$current'" }
+            $number = [version]$current
+            $next = '{0}.{1}.{2}' -f $number.Major, $number.Minor, ($number.Build + 1)
+
+            $entry.Delete()
+            $writer = New-Object System.IO.StreamWriter($zip.CreateEntry('VERSION').Open(), [System.Text.Encoding]::ASCII)
+            try { $writer.Write($text.Replace($current, $next)) }
+            finally { $writer.Dispose() }
+        }
+        finally { $zip.Dispose() }
+    }
+    finally { $stream.Dispose() }
+
+    $name = "sweepr-$next-x64.zip"
+    [System.IO.File]::Move($draft, [System.IO.Path]::Combine($OutputFolder, $name))
+    New-SwBuildChecksums -Folder $OutputFolder -Name $name
+    $release = [ordered]@{
+        tag_name = "v$next"; draft = $false; prerelease = $false
+        assets = @(@{ name = $name; state = 'uploaded' }, @{ name = 'SHA256SUMS.txt'; state = 'uploaded' })
+    }
+    [System.IO.File]::WriteAllText([System.IO.Path]::Combine($OutputFolder, 'releases.json'),
+        (ConvertTo-Json -InputObject @($release) -Depth 4), [System.Text.Encoding]::ASCII)
+    return $next
+}
+
+function Add-SwBuildStandIn {
+    # Appends Text to a file of an installation and writes its new hash into the file list, so that the
+    # update and the removal still take the file for one that Sweepr installed.
+    param([string]$Root, [string]$File, [string]$Text)
+
+    $Root = Get-SwBuildPath $Root
+    $path = [System.IO.Path]::Combine($Root, $File)
+    $list = [System.IO.Path]::Combine($Root, 'sweepr-files.txt')
+    $lines = [System.IO.File]::ReadAllText($list).Split("`n")
+    # A line is 64 characters of hash, two spaces and the name.
+    $found = @(0..($lines.Count - 1) | Where-Object { $lines[$_].Length -gt 66 -and $lines[$_].Substring(66) -ceq $File })
+    if ($found.Count -ne 1) { throw "$File is not in the file list of $Root" }
+
+    [System.IO.File]::AppendAllText($path, "`r`n$Text`r`n")
+    $lines[$found[0]] = (Get-SwFileSha256 -Path $path) + '  ' + $File
+    [System.IO.File]::WriteAllText($list, ($lines -join "`n"), [System.Text.Encoding]::ASCII)
 }
