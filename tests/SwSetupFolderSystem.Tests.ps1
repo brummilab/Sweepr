@@ -371,7 +371,15 @@ foreach (`$name in 'ProgramFiles', 'ProgramFilesX86') { `$name + '=' + (Get-SwSe
             Desktop = 'DesktopDirectory'; Documents = 'MyDocuments'; System = 'System'; Windows = 'Windows'
             ProgramFiles = 'ProgramFiles'; ProgramFilesX86 = 'ProgramFilesX86'; ProgramData = 'CommonApplicationData'
         }
-        $expected = @(foreach ($name in $names.Keys) { $name + '=' + [System.Environment]::GetFolderPath($names[$name]) })
+        # Asked in a new process too: Windows remembers the folders per process, and tests before this one may
+        # have asked while the variables were changed.
+        $question = @"
+`$ProgressPreference = 'SilentlyContinue'
+$(@(foreach ($name in $names.Keys) { "'$name=' + [System.Environment]::GetFolderPath('$($names[$name])')" }) -join "`n")
+"@
+        $question = [System.Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($question))
+        $expected = @(& (Get-Process -Id $PID).Path -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $question)
+        $expected.Count | Should -Be $names.Count
         $code = @"
 `$ProgressPreference = 'SilentlyContinue'
 . '$($script:Module.Replace("'", "''"))'

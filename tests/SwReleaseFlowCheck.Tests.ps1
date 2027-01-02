@@ -229,6 +229,13 @@ function Invoke-SwBuildTool {
     }
 }
 
+AfterAll {
+    # Git writes its objects read-only, and Windows does not delete such files with the test folder.
+    foreach ($file in [System.IO.Directory]::GetFiles($script:Repo, '*', [System.IO.SearchOption]::AllDirectories)) {
+        [System.IO.File]::SetAttributes($file, [System.IO.FileAttributes]::Normal)
+    }
+}
+
 Describe 'check-release.ps1 in every run' {
     It 'is written in ASCII' {
         $file = Join-Path $script:Scripts 'check-release.ps1'

@@ -93,6 +93,9 @@ else {
 Import-Module Pester -RequiredVersion $pesterVersion
 Write-Host "Pester $pesterVersion"
 
+# Linux sets no TEMP, which a number of tests take as the folder for their files.
+if (-not $env:TEMP) { $env:TEMP = [System.IO.Path]::GetTempPath() }
+
 $config = New-PesterConfiguration
 $config.Run.Path = @('./tests')
 $config.Run.PassThru = $true
