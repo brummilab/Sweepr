@@ -1,41 +1,46 @@
-# Contributing to Sweepr
+# Contributing
 
-Thanks for helping. Development happens on `main`.
+Deutsch: [CONTRIBUTING.de.md](CONTRIBUTING.de.md)
 
-## Setup
+## Bugs and ideas
 
-- Windows 10 or 11 with the built-in Windows PowerShell 5.1
-- [Pester](https://pester.dev) 5 or newer: `Install-Module Pester -MinimumVersion 5.0.0 -Scope CurrentUser -Force -SkipPublisherCheck`
-- Go, for the `analyze` and `status` TUIs and the `sw.exe` launcher; the version is pinned by `toolchain` in `go.mod`
-- Git
+Both are welcome. Open an issue with the [bug form or the idea form](https://github.com/brummilab/Sweepr/issues/new/choose) and write in English or German. Issues are public, so remove user names, computer names and company names from paths and output first.
 
-## Development
+## Code
+
+Sweepr does not accept code from others at the moment, so please do not send pull requests. If you would like something changed, describe it in an issue; that helps.
+
+## Security
+
+Please do not report a vulnerability in a public issue. Report it privately as described in [SECURITY.md](SECURITY.md).
+
+## Build and check it yourself
+
+You need Git and Go 1.26 or newer. The PowerShell scripts run with Windows PowerShell 5.1 on Windows 10 or 11; their tests use Pester 5 or newer, which the test scripts install for your user when it is missing.
+
+On Windows, in the folder of a clone:
 
 ```powershell
-.\scripts\test.ps1                 # Pester tests and Go tests
-Invoke-Pester -Path .\tests        # PowerShell tests only
-go test ./cmd/...                  # Go tests only
-gofmt -l cmd                       # Must print nothing
-.\sweepr.ps1 clean --dry-run       # Try a change without deleting anything
+.\scripts\test.ps1              # Pester and Go tests
+.\scripts\build.ps1             # builds bin\analyze.exe and bin\status.exe
+.\sweepr.ps1 clean --dry-run    # preview from the source, removes nothing
 ```
 
-CI runs the Pester tests under both Windows PowerShell 5.1 and pwsh 7, so avoid syntax that only pwsh 7 understands, such as `??`, `?.`, the ternary operator, or `ForEach-Object -Parallel`. Keep scripts ASCII, or UTF-8 with a BOM.
+If Windows does not allow running scripts, start them like this: `powershell -ExecutionPolicy Bypass -File .\scripts\test.ps1`.
 
-## Safety Rules
+On Linux the Go code and a part of the PowerShell tests can be checked:
 
-The complete, current policy is in [docs/engineering-rules.md](docs/engineering-rules.md). In short:
+```bash
+gofmt -l cmd                    # prints nothing when the code is formatted
+go test ./cmd/...
+GOOS=windows go build ./cmd/...
+./scripts/gate.sh               # gofmt, go vet, Go tests, Windows build, PowerShell syntax and Pester
+```
 
+`gate.sh` needs PowerShell 7 (`pwsh`, or set `PWSH` to its path). Tests that need Windows fail there; the script accepts only the ones listed in `tests/linux-known-failures.txt`.
 
-- Delete only through the helpers in `lib/core/file_ops.ps1` (`Remove-SafeItem`, `Remove-SafeItems`, `Remove-OldFiles`, `Clear-DirectoryContents`). They check protected paths and the whitelist and honor dry-run mode. Never call `Remove-Item -Recurse` directly.
-- Every command that deletes or uninstalls must do nothing but report in `--dry-run` mode.
-- Never touch `C:\Windows`, `C:\Program Files`, Windows Defender folders, or the user profile root. Add protections to `lib/core/base.ps1` rather than working around them.
-- Prefer leaving something behind over deleting something that might be in use.
+Rules for changes to the code are in [docs/engineering-rules.md](docs/engineering-rules.md).
 
-## Pull Requests
+## License
 
-1. Branch from `main`.
-2. Add or update Pester tests for the behavior you change, and confirm a new test fails without your change.
-3. Run `.\scripts\test.ps1`.
-4. Describe what changed and how you verified it, including any `--dry-run` output.
-
-By contributing you agree that your work is released under the [GPL-3.0](LICENSE) license.
+GPL-3.0, see [LICENSE](LICENSE).

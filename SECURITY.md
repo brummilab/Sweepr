@@ -1,54 +1,55 @@
-# Security Policy
+# Security
 
-Sweepr is a local system maintenance tool. It includes high-risk operations such as cleanup, uninstall, optimization, and artifact removal, so safety boundaries, deletion logic, and release integrity are treated as security-sensitive.
+Deutsch: [SECURITY.de.md](SECURITY.de.md)
 
-## Reporting a Vulnerability
+## Report a vulnerability
 
-Please report suspected security issues privately through GitHub's private vulnerability reporting for this repository: <https://github.com/brummilab/sweepr/security/advisories/new>.
+Report it privately through [GitHub Security Advisories](https://github.com/brummilab/Sweepr/security/advisories/new). Please do not open a public issue for it.
 
-Do not open a public GitHub issue for an unpatched vulnerability.
+One person maintains Sweepr in their free time. Security reports come first, but an answer can take a while, and there are no fixed response times.
 
-Include as much of the following as possible:
+## What belongs in the report
 
-- Output of `sw --version` and how Sweepr was installed
-- Windows version
-- Exact command or workflow involved
-- Reproduction steps or proof of concept
-- Whether the issue involves deletion boundaries, junctions or symlinks, administrator access, path validation, or release and install integrity
+- the output of `sw --version` and how Sweepr was installed (installer, portable ZIP or Git clone)
+- the Windows version
+- the command with its options and the steps to reproduce
+- what happened and what you expected
+- for a removal: the affected path and the matching lines of the log (`%USERPROFILE%\.config\sweepr\operations.log`, portable `data\config\operations.log`)
 
-## Response Expectations
+Replace user names, computer names and company names.
 
-- We aim to acknowledge new reports within 7 calendar days.
-- We aim to provide a status update within 30 days if a fix or mitigation is not yet available.
-- We will coordinate disclosure after a fix, mitigation, or clear user guidance is ready.
+## Supported versions
 
-Response times are best-effort for a maintainer-led open source project, but security reports are prioritized over normal bug reports.
+Fixes go into the `main` branch and the latest release. Older releases get no fixes.
 
-## Supported Versions
+## What is a security problem
 
-Security fixes are only guaranteed for the current `main` branch and, once releases exist, the latest published `v<version>` release.
+- Sweepr deletes, moves or overwrites something that the limits below say it keeps.
+- A preview deletes, uninstalls or changes something on the PC.
+- Another program or user gains rights through Sweepr, or gets their own code run by it.
+- An installation or update unpacks or runs a release file that does not match the published checksum, or takes it from somewhere else.
 
-## What We Consider a Security Issue
+These are ordinary bugs; please use the [bug form](https://github.com/brummilab/Sweepr/issues/new?template=bug.yml):
 
-- Path validation bypasses, including through junctions, symlinks, or `..` segments
-- Deletion outside intended cleanup boundaries or of protected locations
-- Commands that change the system in `--dry-run` mode
-- Unexpected elevation or unsafe use of administrator access
-- Release, installation, update, signature, or checksum integrity issues
+- a crash, an error message or wrong output with none of the above
+- caches that applications have to build again after `sw clean`
+- what the uninstaller of another program does
+- warnings from Windows or antivirus software because the files are not signed
+- a case that needs someone who can already run programs under your account, as long as Sweepr gives them nothing they did not have
 
-## What Usually Does Not Qualify
+## Protective limits
 
-- Cleanup misses that leave recoverable junk behind
-- Sweepr refusing to clean something
-- Cosmetic UI problems
-- Requests for broader or more aggressive cleanup
+- Sweepr's delete functions refuse `C:\Windows`, `C:\Program Files`, `C:\Program Files (x86)` and the Windows Defender folders with everything in them, the profile folder itself, and the Windows credential and certificate stores. `sw clean` also keeps key folders such as `.ssh` and `.aws`, and browser profile data.
+- `--dry-run` (`clean`, `uninstall`, `purge`, `optimize`, `features`, `remove`) shows what would happen and removes nothing. The environment variable `SWEEPR_DRY_RUN=1` does the same for these commands; with it, `sw analyze` also moves nothing and the installer and `sw update` change nothing.
+- `sw clean` and `sw purge` delete permanently. `sw clean` does not ask first, `sw purge` does. Both keep the paths on the whitelist (`sw clean --whitelist`).
+- `sw analyze` only moves to the Recycle Bin. When that is not possible, the entry stays. It does not move links, cloud entries, protected folders or Sweepr's data folders, and it does not read the whitelist.
+- `sw uninstall` starts the program's own uninstaller (Store apps are removed together with their data) and deletes no folder itself.
+- In the program folder, `sw remove` deletes only files that are unchanged compared with Sweepr's file list or that Sweepr makes itself. Changed files and files from elsewhere stay.
+- Sweepr never asks for administrator rights. The installer, `sw update` and `sw remove` refuse a PowerShell that was elevated to administrator through UAC.
+- The release files that Sweepr downloads come from this repository's releases over HTTPS. They are unpacked or started only when their SHA-256 matches `SHA256SUMS.txt` of the same release.
 
-If you are unsure whether something is security-relevant, report it privately first.
+## What these limits do not cover
 
-## Safety Boundaries
-
-- PowerShell cleanup uses the helpers in `lib/core/file_ops.ps1`, which check protected paths and the whitelist and honor dry-run mode. Native Analyze and installer operations have separate guards.
-- `C:\Windows`, `C:\Program Files`, `C:\Program Files (x86)`, Windows Defender folders, and the user profile root are protected; an empty or unparsable path counts as protected.
-- Automatic cleanup generally deletes permanently. `sw uninstall` deletes and moves no files itself: it runs the vendor uninstaller or `Remove-AppxPackage` and names folders that are left behind. Analyze requests Recycle Bin behavior and a Windows warning if permanent deletion would be required. Third-party uninstallers retain their own removal semantics.
-- Installation, `sw update` and `sw remove` work for the current user only and refuse an elevated session, except on a PC without a normal one. In the program folder `sw remove` deletes files whose hash matches the file list of the installation and, by name, the files Sweepr makes itself: `analyze.exe`, `status.exe`, their unfinished downloads, the file list and the work files of an update. It also deletes the cache and, after a second question, the settings; each stays when a Git clone or the program folder lies in it. It never follows links and never deletes a Git clone.
-- Release assets are not code-signed; every release ships `SHA256SUMS.txt`. The one-line installation, `sw update` and the download of the prebuilt `analyze` and `status` tools accept a file only when its SHA-256 matches that list. The list comes from the same release as the file: it detects damaged or mixed-up downloads, but it is not a signature and does not protect against a compromised repository or release. A source review alone does not verify a published package.
+- The checksum comes from the same place as the file. It shows that a download is complete and is the published one, not who published it: releases are not code-signed.
+- The one-line commands in the README fetch a script from the `main` branch and run it without a check. To avoid that, download the release ZIP and compare its checksum by hand.
+- Uninstallers of other programs and the Windows tools that `sw optimize` starts work by their own rules.

@@ -229,7 +229,7 @@ Sweepr kann Dateien löschen, deshalb werden Pfade validiert und System- sowie P
 - Aktivitäten werden in `%USERPROFILE%\.config\sweepr\operations.log` protokolliert (portabel: `data\config\operations.log`; `sw history`; abschalten mit `SWEEPR_NO_OPLOG=1`)
 - `C:\Windows`, `C:\Program Files`, Windows-Defender-Ordner und das Profil-Stammverzeichnis werden nie angefasst
 
-Sicherheitslücken bitte privat über [GitHub Security Advisories](https://github.com/brummilab/Sweepr/security/advisories/new) melden, nicht als öffentliches Issue. Details: [SECURITY.md](SECURITY.md).
+Sicherheitslücken bitte privat über [GitHub Security Advisories](https://github.com/brummilab/Sweepr/security/advisories/new) melden, nicht als öffentliches Issue. Details: [SECURITY.de.md](SECURITY.de.md).
 
 ## Ordner
 
