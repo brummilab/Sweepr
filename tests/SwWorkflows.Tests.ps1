@@ -1,6 +1,7 @@
-# Sweepr - text checks of the GitHub workflows: pinned actions, credentials, rights, concurrency, jobs and limits.
+# Sweepr - checks of the GitHub workflows: pinned actions, credentials, rights, concurrency, jobs and limits.
 #
-# The files are read with a small reader for the part of YAML that the workflows use. Nothing is run.
+# The files are read with a small reader for the part of YAML that the workflows use. The commands of some steps
+# are taken out and run in a folder below TestDrive, with stand-ins for what they call.
 #
 # The rule numbers in the test names (RG- and S-) number the rules of the workflows and of the release.
 
@@ -132,6 +133,55 @@ BeforeAll {
     }
 }
 
+# ---------------------------------------------------------------- the commands of a step, run here
+
+BeforeAll {
+    $script:OnWindows = [System.Environment]::OSVersion.Platform -eq [System.PlatformID]::Win32NT
+
+    function script:Write-Text([string]$Path, [string]$Text) {
+        [void][System.IO.Directory]::CreateDirectory([System.IO.Path]::GetDirectoryName($Path))
+        [System.IO.File]::WriteAllText($Path, $Text)
+    }
+    function script:New-World {
+        $world = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        [void][System.IO.Directory]::CreateDirectory($world)
+        return $world
+    }
+    function script:Get-Step([string]$File, [string]$Name) {
+        $found = @(foreach ($job in (Get-Workflow $File)['jobs'].Values) { Get-Steps $job | Where-Object { [string]$_['name'] -like $Name } })
+        if ($found.Count -ne 1) { throw "expected one step named $Name in $File, found $($found.Count)" }
+        return $found[0]
+    }
+    # Runs the commands as a runner does for its PowerShell shells: they stop at the first error, and the exit
+    # code of the last program is that of the step. Returns Code and Text.
+    function script:Invoke-StepCommands([string]$Commands, [string]$World, [System.Collections.IDictionary]$Environment = @{}) {
+        $lines = @('$ErrorActionPreference = ''stop''', $Commands, 'if ((Test-Path -LiteralPath variable:\LASTEXITCODE)) { exit $LASTEXITCODE }')
+        # Not inside the folder: a step may look at every script below it.
+        $file = Join-Path $TestDrive ([guid]::NewGuid().ToString('N') + '.ps1')
+        Write-Text $file ($lines -join "`n")
+        $info = New-Object System.Diagnostics.ProcessStartInfo
+        $info.FileName = (Get-Process -Id $PID).Path
+        $info.Arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ". ''' + $file.Replace("'", "''") + '''"'
+        $info.WorkingDirectory = $World
+        $info.UseShellExecute = $false
+        $info.RedirectStandardInput = $true
+        $info.RedirectStandardOutput = $true
+        $info.RedirectStandardError = $true
+        $info.EnvironmentVariables.Remove('PESTER_PASSED')
+        foreach ($name in $Environment.Keys) { $info.EnvironmentVariables[$name] = [string]$Environment[$name] }
+        $process = [System.Diagnostics.Process]::Start($info)
+        try {
+            $process.StandardInput.Close()
+            $out = $process.StandardOutput.ReadToEndAsync()
+            $err = $process.StandardError.ReadToEndAsync()
+            if (-not $process.WaitForExit(120000)) { $process.Kill(); throw 'the commands of the step did not end' }
+            if (-not [System.Threading.Tasks.Task]::WaitAll([System.Threading.Tasks.Task[]]@($out, $err), 30000)) { throw 'the output of the step did not end' }
+            return [pscustomobject]@{ Code = $process.ExitCode; Text = $out.Result + $err.Result }
+        }
+        finally { $process.Dispose() }
+    }
+}
+
 Describe 'The reader of these tests' {
     It 'reads mappings, sequences, flow sequences, block scalars and comments' {
         $read = ConvertFrom-WorkflowText (@(
@@ -177,6 +227,15 @@ Describe 'Every workflow (RG-2)' {
         for ($i = 0; $i -lt $lines.Count; $i++) {
             if ($lines[$i] -notmatch '^\s*(-\s+)?uses\s*:') { continue }
             if ($lines[$i] -cnotmatch '^\s*(-\s+)?uses:\s+[\w.-]+(/[\w.-]+)+@[0-9a-f]{40}\s+#\s*v\d+(\.\d+)*\s*$') { $wrong += "line $($i + 1)" }
+        }
+        $wrong -join ', ' | Should -BeExactly ''
+    }
+
+    It 'Lets no step or job of <File> fail without failing the run (RG-2)' -ForEach $script:Workflows {
+        $lines = Get-WorkflowLines $File
+        $wrong = @()
+        for ($i = 0; $i -lt $lines.Count; $i++) {
+            if ($lines[$i] -match 'continue-on-error' -and $lines[$i] -notmatch '^\s*#') { $wrong += "line $($i + 1)" }
         }
         $wrong -join ', ' | Should -BeExactly ''
     }
@@ -244,7 +303,6 @@ Describe 'Check (RG-4)' {
         $steps = @(Get-Steps $script:Lint | Where-Object { (Get-Run $_) -cmatch 'gofmt -l cmd\b' })
         $steps.Count | Should -Be 1
         Test-Run $steps '\bexit 1\b|\bthrow\b' | Should -BeTrue -Because 'a listed file fails the job'
-        $steps[0].Contains('continue-on-error') | Should -BeFalse
     }
 
     It 'Runs golangci-lint v2.12.2 over cmd for at most 5 minutes, as advice only (RG-4)' {
@@ -253,12 +311,12 @@ Describe 'Check (RG-4)' {
         $text = ($steps | ForEach-Object {
                 $with = ''
                 if ($_['with']) { $with = Format-Map $_['with'] }
-                "$(Get-Run $_) $with timeout-minutes=$($_['timeout-minutes']) continue-on-error=$($_['continue-on-error'])"
+                "$(Get-Run $_) $with timeout-minutes=$($_['timeout-minutes'])"
             }) -join "`n"
         ($text -match 'v2\.12\.2') | Should -BeTrue -Because 'the version is fixed'
         ($text -match '\./cmd/\.\.\.') | Should -BeTrue -Because 'it looks at ./cmd/...'
         ($text -match '--timeout[= ]5m\b|timeout-minutes=5\b') | Should -BeTrue -Because 'it has 5 minutes'
-        ($text -match 'continue-on-error=true\b|--issues-exit-code[= ]0\b') | Should -BeTrue -Because 'its findings do not fail the job'
+        ($text -match '--issues-exit-code[= ]0\b') | Should -BeTrue -Because 'its findings do not fail the job'
     }
 
     It 'Parses every script with Windows PowerShell 5.1 (RG-4)' {
@@ -267,7 +325,6 @@ Describe 'Check (RG-4)' {
         # The default shell of a Windows runner is PowerShell 7, which reads a file without BOM as UTF-8.
         Get-Shell $script:Check $script:Lint $steps[0] | Should -BeExactly 'powershell'
         Test-Run $steps '\bexit\b|\bthrow\b' | Should -BeTrue -Because 'a syntax error fails the job'
-        $steps[0].Contains('continue-on-error') | Should -BeFalse
     }
 }
 
@@ -332,6 +389,58 @@ Describe 'Validation (RG-5)' {
         $condition | Should -Not -Match '\|\|'
     }
 
+    It 'Notes that the Pester tests have passed, as the last command after test.ps1 (RG-5)' {
+        $job = Get-Job $script:Validation $script:TestsName
+        $step = @(Get-Steps $job | Where-Object { [string]$_['name'] -ceq 'Pester tests' })
+        $step.Count | Should -Be 1
+        $commands = @((Get-Run $step[0]) -split "`n" | Where-Object { $_.Trim() -and -not $_.StartsWith('#') })
+        ($commands[-1] -match 'PESTER_PASSED=true\b' -and $commands[-1] -match '\$env:GITHUB_ENV\b' -and
+            $commands[-1] -match '-Append\b|>>') | Should -BeTrue -Because 'the last command adds the note to GITHUB_ENV'
+        @($commands | Where-Object { $_ -match 'PESTER_PASSED' }).Count | Should -Be 1
+        # Nothing else gives the note.
+        $written = @(Get-WorkflowLines 'test.yml' | Where-Object { $_ -match 'PESTER_PASSED=|\bPESTER_PASSED\s*:' })
+        $written.Count | Should -Be 1
+    }
+
+    It 'Writes the note only when test.ps1 has run to its end and passed: <Case> (RG-5)' -ForEach @(
+        @{ Case = 'it passes'; Behaviour = '0'; Noted = $true }
+        @{ Case = 'it fails'; Behaviour = '1'; Noted = $false }
+        @{ Case = 'a test ends the whole process with code 0'; Behaviour = 'end'; Noted = $false }
+    ) {
+        $world = New-World
+        Write-Text ([System.IO.Path]::Combine($world, 'scripts', 'test.ps1')) (
+            "if (`$env:SWEEPR_STANDIN -eq 'end') { [System.Environment]::Exit(0) }`nexit [int]`$env:SWEEPR_STANDIN`n")
+        $notes = [System.IO.Path]::Combine($world, 'github-env')
+        Write-Text $notes ''
+        $pester = @(Get-Module -Name Pester)[0]
+        $modules = Split-Path -Parent $pester.ModuleBase
+        if ((Split-Path -Leaf $modules) -eq 'Pester') { $modules = Split-Path -Parent $modules }
+        $run = Invoke-StepCommands (Get-Run (Get-Step 'test.yml' 'Pester tests')) $world @{
+            SWEEPR_STANDIN = $Behaviour; GITHUB_ENV = $notes; PART = '1/4'; PESTER_VERSION = [string]$pester.Version
+            PSModulePath = $modules + [System.IO.Path]::PathSeparator + $env:PSModulePath
+        }
+        ([System.IO.File]::ReadAllText($notes) -match 'PESTER_PASSED=true') | Should -Be $Noted -Because $run.Text
+        if ($Behaviour -eq '1') { $run.Code | Should -Not -Be 0 }
+    }
+
+    It 'Fails in a step of its own when the note is missing (RG-5)' {
+        $job = Get-Job $script:Validation $script:TestsName
+        $steps = @(Get-Steps $job)
+        $tests = @(0..($steps.Count - 1) | Where-Object { [string]$steps[$_]['name'] -ceq 'Pester tests' })
+        $tests.Count | Should -Be 1
+        $checks = @(foreach ($i in ($tests[0] + 1)..$steps.Count) {
+                if ($i -lt $steps.Count -and (Get-Run $steps[$i]) -match '\$env:PESTER_PASSED\b') { $steps[$i] }
+            })
+        $checks.Count | Should -Be 1 -Because 'a step after the tests looks for the note'
+        $checks[0].Contains('if') | Should -BeFalse
+        $checks[0].Contains('continue-on-error') | Should -BeFalse
+        Get-Shell $script:Validation $job $checks[0] | Should -Match '^\$\{\{\s*matrix\.shell\s*\}\}$'
+        $without = Invoke-StepCommands (Get-Run $checks[0]) (New-World)
+        $without.Code | Should -Not -Be 0 -Because $without.Text
+        $with = Invoke-StepCommands (Get-Run $checks[0]) (New-World) @{ PESTER_PASSED = 'true' }
+        $with.Code | Should -Be 0 -Because $with.Text
+    }
+
     It 'Builds the programs and then checks them, on Windows within 15 minutes (RG-5)' {
         $job = Get-Job $script:Validation 'Build'
         [string]$job['runs-on'] | Should -Match '^windows-'
@@ -362,6 +471,125 @@ Describe 'Validation (RG-5)' {
         [string]$job['runs-on'] | Should -Match '^ubuntu-'
         [string]$job['timeout-minutes'] | Should -BeExactly '50'
         (((Get-Steps $job | ForEach-Object { Get-Run $_ }) -join "`n") -match 'scripts/gate\.sh\b') | Should -BeTrue -Because 'the job runs the gate'
+    }
+}
+
+Describe 'The gofmt step of Check, run with a stand-in for gofmt (RG-4)' {
+    BeforeAll {
+        # A gofmt that writes what it was asked, lists the files it is told to and ends as it is told.
+        $script:Tools = New-World
+        if ($script:OnWindows) {
+            $text = "@echo off`r`n>>`"%SWEEPR_STANDIN_LOG%`" echo gofmt %*`r`nif not `"%SWEEPR_STANDIN_LISTS%`"==`"`" echo %SWEEPR_STANDIN_LISTS%`r`nexit /b %SWEEPR_STANDIN_CODE%`r`n"
+            Write-Text ([System.IO.Path]::Combine($script:Tools, 'gofmt.cmd')) $text
+        }
+        else {
+            $file = [System.IO.Path]::Combine($script:Tools, 'gofmt')
+            Write-Text $file "#!/bin/sh`necho `"gofmt `$*`" >> `"`$SWEEPR_STANDIN_LOG`"`n[ -n `"`$SWEEPR_STANDIN_LISTS`" ] && echo `"`$SWEEPR_STANDIN_LISTS`"`nexit `"`$SWEEPR_STANDIN_CODE`"`n"
+            & /bin/chmod +x $file
+        }
+        function script:Invoke-Gofmt([string]$Lists, [int]$Code) {
+            $world = New-World
+            $log = [System.IO.Path]::Combine($world, 'gofmt.log')
+            $run = Invoke-StepCommands (Get-Run (Get-Step 'check.yml' 'gofmt')) $world @{
+                PATH = $script:Tools + [System.IO.Path]::PathSeparator + $env:PATH
+                SWEEPR_STANDIN_LOG = $log; SWEEPR_STANDIN_LISTS = $Lists; SWEEPR_STANDIN_CODE = $Code
+            }
+            $calls = @()
+            if ([System.IO.File]::Exists($log)) { $calls = @([System.IO.File]::ReadAllLines($log)) }
+            $run | Add-Member -NotePropertyName Calls -NotePropertyValue $calls
+            return $run
+        }
+    }
+
+    It 'Passes when gofmt -l cmd lists nothing (RG-4)' {
+        $run = Invoke-Gofmt '' 0
+        $run.Code | Should -Be 0 -Because $run.Text
+        $run.Calls -join ', ' | Should -BeExactly 'gofmt -l cmd'
+    }
+
+    It 'Fails when <Case> (RG-4)' -ForEach @(
+        @{ Case = 'gofmt lists a file'; Lists = 'cmd/analyze/main.go'; Code = 0 }
+        @{ Case = 'gofmt fails'; Lists = ''; Code = 2 }
+    ) {
+        $run = Invoke-Gofmt $Lists $Code
+        $run.Code | Should -Not -Be 0 -Because $run.Text
+    }
+}
+
+Describe 'The syntax step of Check, run on a folder of its own (RG-4)' {
+    BeforeAll {
+        function script:Invoke-Parse([System.Collections.IDictionary]$Files) {
+            $world = New-World
+            foreach ($name in $Files.Keys) {
+                Write-Text ([System.IO.Path]::Combine([string[]](@($world) + $name.Split('/')))) $Files[$name]
+            }
+            return Invoke-StepCommands (Get-Run (Get-Step 'check.yml' 'Parse all scripts*')) $world
+        }
+    }
+
+    It 'Passes for scripts without a syntax error (RG-4)' {
+        $run = Invoke-Parse @{ 'one.ps1' = '$a = 1'; 'lib/core/two.ps1' = 'function Get-Two { 2 }' }
+        $run.Code | Should -Be 0 -Because $run.Text
+    }
+
+    It 'Fails for a script with a syntax error deep in the folder (RG-4)' {
+        $run = Invoke-Parse @{ 'one.ps1' = '$a = 1'; 'lib/core/two.ps1' = 'function Get-Two { 2' }
+        $run.Code | Should -Not -Be 0 -Because $run.Text
+        $run.Text | Should -Match 'two\.ps1'
+    }
+
+    It 'Fails when it finds no script (RG-4)' {
+        $run = Invoke-Parse @{ 'readme.txt' = 'no script here' }
+        $run.Code | Should -Not -Be 0 -Because $run.Text
+    }
+}
+
+Describe 'The protected folders step of Validation, run with a stand-in (RG-5)' {
+    BeforeAll {
+        # Test-SwProtectedPath answers as told for one folder and $true for all others.
+        function script:Invoke-Protected([string]$Folder, [string]$Answer) {
+            $world = New-World
+            $log = [System.IO.Path]::Combine($world, 'asked.log')
+            Write-Text ([System.IO.Path]::Combine($world, 'lib', 'core', 'base.ps1')) ''
+            $standin = @(
+                'function Test-SwProtectedPath {'
+                '    param([string]$Path)'
+                '    [System.IO.File]::AppendAllText($env:SWEEPR_STANDIN_LOG, $Path + "`n")'
+                '    if ($Path -ne $env:SWEEPR_STANDIN_FOLDER) { return $true }'
+                '    if ($env:SWEEPR_STANDIN_ANSWER -eq ''no'') { return $false }'
+                '}'
+            )
+            Write-Text ([System.IO.Path]::Combine($world, 'lib', 'core', 'file_ops.ps1')) ($standin -join "`n")
+            $run = Invoke-StepCommands (Get-Run (Get-Step 'test.yml' 'System folders are protected')) $world @{
+                SWEEPR_STANDIN_LOG = $log; SWEEPR_STANDIN_FOLDER = $Folder; SWEEPR_STANDIN_ANSWER = $Answer
+            }
+            $asked = [string[]]@()
+            if ([System.IO.File]::Exists($log)) { $asked = [string[]]@([System.IO.File]::ReadAllLines($log)) }
+            [System.Array]::Sort($asked, [System.StringComparer]::Ordinal)
+            $run | Add-Member -NotePropertyName Asked -NotePropertyValue $asked
+            return $run
+        }
+    }
+
+    It 'Asks about the four system folders and passes when all are protected (RG-5)' {
+        $run = Invoke-Protected '' 'no'
+        $run.Code | Should -Be 0 -Because $run.Text
+        $run.Asked -join ', ' | Should -BeExactly 'C:\Program Files, C:\Program Files (x86), C:\Windows, C:\Windows\System32'
+    }
+
+    It 'Fails when <Folder> is not protected (RG-5)' -ForEach @(
+        @{ Folder = 'C:\Windows' }
+        @{ Folder = 'C:\Windows\System32' }
+        @{ Folder = 'C:\Program Files' }
+        @{ Folder = 'C:\Program Files (x86)' }
+    ) {
+        $run = Invoke-Protected $Folder 'no'
+        $run.Code | Should -Not -Be 0 -Because $run.Text
+    }
+
+    It 'Fails when there is no answer for a folder (RG-5)' {
+        $run = Invoke-Protected 'C:\Windows' 'none'
+        $run.Code | Should -Not -Be 0 -Because $run.Text
     }
 }
 
