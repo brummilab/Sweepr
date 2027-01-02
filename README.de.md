@@ -6,7 +6,7 @@
   <p><b>Windows-PC aufräumen, Apps deinstallieren, optimieren, Speicher analysieren, System überwachen. Freies Open-Source-CLI.</b></p>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL_v3-blue.svg?style=flat-square" alt="License"></a>
   <p><b>Deutsch</b> · <a href="README.md">English</a></p>
-  <p><a href="https://brummilab.github.io/Sweepr/de/">Projektseite</a> · <a href="ROADMAP.de.md">Roadmap</a></p>
+  <p><a href="https://brummilab.github.io/Sweepr/de/">Projektseite</a> · <a href="ROADMAP.de.md">Roadmap</a> · <a href="CHANGELOG.de.md">Änderungsliste</a></p>
 </div>
 
 ## Funktionen

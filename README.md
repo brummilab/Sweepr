@@ -6,7 +6,7 @@
   <p><b>Clean up a Windows PC, uninstall apps, optimize, analyze disk usage, monitor the system. Free and open-source CLI.</b></p>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL_v3-blue.svg?style=flat-square" alt="License"></a>
   <p><a href="README.de.md">Deutsch</a> · <b>English</b></p>
-  <p><a href="https://brummilab.github.io/Sweepr/">Project page</a> · <a href="ROADMAP.md">Roadmap</a></p>
+  <p><a href="https://brummilab.github.io/Sweepr/">Project page</a> · <a href="ROADMAP.md">Roadmap</a> · <a href="CHANGELOG.md">Changelog</a></p>
 </div>
 
 ## Features
