@@ -216,8 +216,9 @@ function Get-SwSetupFolderKind {
         if (([System.IO.File]::GetAttributes($Path) -band [System.IO.FileAttributes]::Directory) -eq 0) { return 'Unknown' }
         $entries = [System.IO.Directory]::GetFileSystemEntries($Path)
     }
-    catch [System.IO.FileNotFoundException] { return 'Missing' }
-    catch [System.IO.DirectoryNotFoundException] { return 'Missing' }
+    # One clause for both types: as two, Windows PowerShell 5.1 can run the second one for any other error,
+    # and a folder that cannot be read would count as missing.
+    catch [System.IO.FileNotFoundException], [System.IO.DirectoryNotFoundException] { return 'Missing' }
     catch { return 'Unknown' }
 
     try {

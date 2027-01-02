@@ -99,8 +99,8 @@ function Open-SwProgramHold {
     $path = [System.IO.Path]::Combine($script:SWEEPR_CORE, 'base.ps1')
     for ($attempt = 1; $attempt -le 4; $attempt++) {
         try { return [System.IO.FileStream]::new($path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::Read) }
-        catch [System.IO.FileNotFoundException] { break }
-        catch [System.IO.DirectoryNotFoundException] { break }
+        # One clause for both types: as two, Windows PowerShell 5.1 can run the second one for any other error.
+        catch [System.IO.FileNotFoundException], [System.IO.DirectoryNotFoundException] { break }
         # An update that is about to start opens the file for a moment without sharing.
         catch { if ($attempt -lt 4) { Start-Sleep -Milliseconds 100 } }
     }
