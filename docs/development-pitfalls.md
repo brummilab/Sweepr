@@ -48,7 +48,7 @@ PowerShell also reads the typographic quotes U+2018 to U+201B as single quotes, 
 
 ### Deleting a folder that has gained entries
 
-`Remove-Item` without `-Recurse` asks the user when a folder is not empty, and a yes removes content that nothing has checked. Delete folders with `[System.IO.Directory]::Delete($path, $false)`, which fails instead. Guard: `tests/Core.Tests.ps1`.
+`Remove-Item` without `-Recurse` asks the user when a folder is not empty, and a yes removes content that nothing has checked. Delete folders with `[System.IO.Directory]::Delete($path, $false)`, which fails instead. Guard: `tests/SwFileOpsRemove.Tests.ps1`.
 
 ## Git
 
@@ -70,7 +70,7 @@ A junction in the test folder can lead the recursive cleanup out of it, or in a 
 
 ### Git objects are read-only
 
-Git writes its object files read-only, and Windows does not delete such files with the test folder. Clear the attribute in `AfterAll`. Examples: `tests/PurgeBoundary.Tests.ps1`, `tests/SwReleaseFlowCheck.Tests.ps1`.
+Git writes its object files read-only, and Windows does not delete such files with the test folder. Clear the attribute in `AfterAll`. Example: `tests/SwReleaseFlowCheck.Tests.ps1`.
 
 ### Known folders are remembered per process
 
