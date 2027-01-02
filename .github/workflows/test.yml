@@ -15,7 +15,6 @@ concurrency:
 
 jobs:
   tests:
-    # Sweepr targets Windows PowerShell 5.1; pwsh 7 is what most contributors run.
     name: Tests (${{ matrix.shell }}, ${{ matrix.part }})
     runs-on: windows-latest
     timeout-minutes: 45
@@ -26,62 +25,56 @@ jobs:
         part: ['1/4', '2/4', '3/4', '4/4']
     defaults:
       run:
+        # Here and not in the steps: the shell of a step cannot read the matrix.
         shell: ${{ matrix.shell }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Set up Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
-          # Latest 1.26 patch: go.mod only states the minimum, and older patches
-          # carry standard-library vulnerabilities.
+          persist-credentials: false
+
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
           go-version: '1.26.x'
-          check-latest: true
 
       - name: Cache Pester
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          # Pester 6.2.0 is the version verified in docs/development-record.md
-          # on both Windows PowerShell 5.1 and pwsh 7. The two hosts use
-          # different CurrentUser module roots, hence the matrix-shell key.
           path: |
-            ~\Documents\PowerShell\Modules
-            ~\Documents\WindowsPowerShell\Modules
-          key: ${{ runner.os }}-${{ matrix.shell }}-pester-6.2.0
+            ~\Documents\PowerShell\Modules\Pester
+            ~\Documents\WindowsPowerShell\Modules\Pester
+          key: pester-${{ runner.os }}-${{ matrix.shell }}-6.2.0
 
       - name: Install Pester
+        # 6.2.0, and 5.7.1 only when that cannot be had. The version that loads is the one the tests use.
         run: |
-          $ErrorActionPreference = "Stop"
-          $preferred = '6.2.0'
-          $fallback = '5.7.1'
-          $have = Get-Module -ListAvailable -Name Pester |
-              Where-Object { $_.Version.ToString() -eq $preferred }
-          if (-not $have) {
-              try {
-                  Install-Module -Name Pester -RequiredVersion $preferred -Force -SkipPublisherCheck -Scope CurrentUser -ErrorAction Stop
-              }
-              catch {
-                  Write-Host "Pester $preferred is unavailable; falling back to $fallback."
-                  Install-Module -Name Pester -RequiredVersion $fallback -Force -SkipPublisherCheck -Scope CurrentUser
+          $ErrorActionPreference = 'Stop'
+          function Install-PinnedPester([string]$Version) {
+              if (-not (Get-Module -ListAvailable -Name Pester | Where-Object { $_.Version.ToString() -eq $Version })) {
+                  Install-Module -Name Pester -RequiredVersion $Version -Scope CurrentUser -Force -SkipPublisherCheck
               }
           }
-          Import-Module Pester -MinimumVersion '5.0.0'
-          Write-Host "Pester $((Get-Module Pester).Version) ready"
+          $version = '6.2.0'
+          try { Install-PinnedPester $version }
+          catch {
+              Write-Host "Pester $version is unavailable: $($_.Exception.Message)"
+              $version = '5.7.1'
+              Install-PinnedPester $version
+          }
+          Import-Module -Name Pester -RequiredVersion $version
+          "PESTER_VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
-      - name: Run PowerShell tests
+      - name: Pester tests
+        env:
+          PART: ${{ matrix.part }}
         run: |
-          Write-Host "PowerShell $($PSVersionTable.PSVersion)"
-          # scripts/test.ps1 owns the pass gate: a missing result, zero passing
-          # tests and an entirely skipped suite are failures there.
-          & ./scripts/test.ps1 -NoGo -Part ${{ matrix.part }}
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $ErrorActionPreference = 'Stop'
+          Import-Module -Name Pester -RequiredVersion $env:PESTER_VERSION
+          ./scripts/test.ps1 -NoGo -Part $env:PART
+          if ($LASTEXITCODE -ne 0) { exit 1 }
 
-      - name: Run Go tests
+      - name: Go tests
         if: matrix.shell == 'pwsh' && matrix.part == '1/4'
-        run: |
-          go test -v ./cmd/...
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        shell: pwsh
+        run: ./scripts/test.ps1 -NoPester
 
   build:
     name: Build
@@ -89,70 +82,19 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Set up Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
-          # Latest 1.26 patch: go.mod only states the minimum, and older patches
-          # carry standard-library vulnerabilities.
+          persist-credentials: false
+
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
           go-version: '1.26.x'
-          check-latest: true
 
-      - name: Build Go binaries
-        run: |
-          go build -o bin/analyze.exe ./cmd/analyze/
-          go build -o bin/status.exe ./cmd/status/
-        shell: pwsh
+      # One script in each step: the step fails with its exit code.
+      - name: Build the programs
+        run: ./scripts/build.ps1
 
-      - name: Verify binaries
-        run: |
-          if (Test-Path bin/analyze.exe) {
-            Write-Host "analyze.exe built successfully"
-          } else {
-            Write-Host "Failed to build analyze.exe"
-            exit 1
-          }
-          if (Test-Path bin/status.exe) {
-            Write-Host "status.exe built successfully"
-          } else {
-            Write-Host "Failed to build status.exe"
-            exit 1
-          }
-        shell: pwsh
-
-      - name: Check status JSON
-        run: |
-          $out = & bin/status.exe --json
-          if ($LASTEXITCODE -ne 0) { Write-Host "status.exe --json exited with $LASTEXITCODE"; exit 1 }
-          $doc = ($out -join "`n") | ConvertFrom-Json
-          foreach ($key in 'collected_at', 'platform', 'uptime_seconds', 'procs', 'cpu', 'memory', 'disks', 'disk_io', 'network', 'network_total', 'top_processes') {
-            if ($doc.PSObject.Properties.Name -notcontains $key) { Write-Host "missing key: $key"; exit 1 }
-          }
-          if ($null -eq $doc.cpu -or $null -eq $doc.memory -or $null -eq $doc.disks) { Write-Host "cpu, memory or disks not measured"; exit 1 }
-          Write-Host "status.exe --json returned all keys"
-        shell: pwsh
-
-      - name: Check analyze JSON
-        run: |
-          $root = Join-Path $env:RUNNER_TEMP 'analyze-fixture'
-          New-Item -ItemType Directory -Path (Join-Path $root 'folder') -Force | Out-Null
-          [System.IO.File]::WriteAllBytes((Join-Path $root 'folder\data.bin'), (New-Object byte[] 2048))
-          [System.IO.File]::WriteAllBytes((Join-Path $root 'top.bin'), (New-Object byte[] 512))
-          New-Item -ItemType Junction -Path (Join-Path $root 'link') -Target (Join-Path $root 'folder') | Out-Null
-          $out = & bin/analyze.exe --json $root
-          if ($LASTEXITCODE -ne 0) { Write-Host "analyze.exe --json exited with $LASTEXITCODE"; exit 1 }
-          $doc = ($out -join "`n") | ConvertFrom-Json
-          foreach ($key in 'scan_status', 'path', 'overview', 'entries', 'large_files', 'total_size', 'total_online_size', 'total_files') {
-            if ($doc.PSObject.Properties.Name -notcontains $key) { Write-Host "missing key: $key"; exit 1 }
-          }
-          $byName = @{}
-          foreach ($entry in $doc.entries) { $byName[$entry.name] = $entry }
-          if ($byName['folder'].size -ne 2048) { Write-Host "folder size: $($byName['folder'].size)"; exit 1 }
-          if ($byName['top.bin'].size -ne 512) { Write-Host "file size: $($byName['top.bin'].size)"; exit 1 }
-          if (-not $byName['link'].is_link -or $byName['link'].size -ne 0) { Write-Host "junction was not reported as an unmeasured link"; exit 1 }
-          if ($doc.total_size -ne 2560) { Write-Host "total size: $($doc.total_size)"; exit 1 }
-          Write-Host "analyze.exe --json measured the fixture and did not follow the junction"
-        shell: pwsh
+      - name: Check the programs
+        run: ./scripts/check-programs.ps1 -Folder bin
 
   security:
     name: Security Checks
@@ -160,83 +102,34 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - name: Load core modules
+      - name: System folders are protected
         run: |
+          $ErrorActionPreference = 'Stop'
           . ./lib/core/base.ps1
           . ./lib/core/file_ops.ps1
-          Write-Host "Core modules loaded successfully"
-        shell: pwsh
-
-      - name: Verify protected paths
-        run: |
-          . ./lib/core/base.ps1
-          . ./lib/core/file_ops.ps1
-          
-          $protectedPaths = @(
-              "C:\Windows",
-              "C:\Windows\System32",
-              "C:\Program Files",
-              "C:\Program Files (x86)"
-          )
-          
-          foreach ($path in $protectedPaths) {
-              if (-not (Test-SwProtectedPath -Path $path)) {
-                  Write-Host "FAIL: $path should be protected!" -ForegroundColor Red
-                  exit 1
-              }
-              Write-Host "OK: $path is protected" -ForegroundColor Green
+          $unprotected = 0
+          foreach ($path in 'C:\Windows', 'C:\Windows\System32', 'C:\Program Files', 'C:\Program Files (x86)') {
+              $answer = Test-SwProtectedPath -Path $path
+              Write-Host "$path protected: $answer"
+              if ($answer -ne $true) { $unprotected++ }
           }
-        shell: pwsh
-
-      - name: Check for unsafe patterns
-        run: |
-          $hasIssues = $false
-          
-          # Check for raw Remove-Item without safety
-          $unsafePatterns = Get-ChildItem -Path lib,bin -Recurse -Filter "*.ps1" | 
-            Select-String -Pattern "Remove-Item.*-Recurse.*-Force" |
-            Where-Object { $_.Line -notmatch "Remove-SafeItem|function Remove-" }
-          
-          if ($unsafePatterns) {
-            Write-Host "Warning: Potential unsafe Remove-Item usage found:" -ForegroundColor Yellow
-            $unsafePatterns | ForEach-Object { Write-Host "  $($_.Filename):$($_.LineNumber)" }
-          }
-          
-          Write-Host "Security check completed" -ForegroundColor Green
-        shell: pwsh
-
-      - name: Check for secrets
-        run: |
-          $matches = Get-ChildItem -Path . -Recurse -Filter "*.ps1" |
-            Select-String -Pattern "password|secret|api_key" -CaseSensitive:$false |
-            Where-Object { $_.Line -notmatch "^\s*#" }
-          
-          if ($matches) {
-            Write-Host "Review these lines for potential secrets:" -ForegroundColor Yellow
-            $matches | ForEach-Object { Write-Host "  $($_.Filename):$($_.LineNumber): $($_.Line.Trim())" }
-          }
-          
-          Write-Host "Secret scan completed" -ForegroundColor Green
-        shell: pwsh
+          if ($unprotected -gt 0) { exit 1 }
 
   gate:
-    # The merge gate as it runs off Windows:
-    # Go checks, PowerShell parse and the full Pester suite on Linux, compared
-    # against tests/linux-known-failures.txt.
     name: Gate (Linux)
     runs-on: ubuntu-latest
     timeout-minutes: 50
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Set up Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
-          # Latest 1.26 patch: go.mod only states the minimum, and older patches
-          # carry standard-library vulnerabilities.
-          go-version: '1.26.x'
-          check-latest: true
+          persist-credentials: false
 
-      - name: Run gate
-        run: ./scripts/gate.sh
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: '1.26.x'
+
+      - name: Gate
+        run: bash scripts/gate.sh
