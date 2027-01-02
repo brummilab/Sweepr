@@ -107,9 +107,13 @@ function Test-SwSetupFileFree {
             [System.IO.File]::Open($Path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None).Dispose()
             return $true
         }
-        catch [System.IO.FileNotFoundException] { return $true }
-        catch [System.IO.DirectoryNotFoundException] { return $true }
-        catch { if ($watch.Elapsed.TotalSeconds -ge $script:SwSetupRetrySeconds) { return $false } }
+        catch {
+            # Sorted out here, not by typed clauses: once Windows PowerShell 5.1 has compiled a try with two
+            # typed clauses and a further one, it runs the second for errors that belong to the further one.
+            $problem = Get-SwSetupException -Problem $_
+            if ($problem -is [System.IO.FileNotFoundException] -or $problem -is [System.IO.DirectoryNotFoundException]) { return $true }
+            if ($watch.Elapsed.TotalSeconds -ge $script:SwSetupRetrySeconds) { return $false }
+        }
         Start-Sleep -Milliseconds 250
     }
 }
