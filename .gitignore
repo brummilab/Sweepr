@@ -1,76 +1,13 @@
-# Sweepr (Windows) - .gitignore
+# Programs built with scripts/build.ps1 or go build, and the ones the installer puts into a clone
+*.exe
+bin/.sweepr-*.download
 
-# OS files
-.DS_Store
-.DS_Store?
-._*
-.Spotlight-V100
-.Trashes
-ehthumbs.db
-Thumbs.db
+# Release files of scripts/build-release.ps1
+/release/
 
-# Editor files
-*~
-*.swp
-*.swo
-.idea/
-.vscode/
-*.code-workspace
-
-# Logs
-*.log
-logs/
-
-# Temporary files
-tmp/
-temp/
-*.tmp
-*.temp
-
-# Cache
-.cache/
-*.cache
-.gocache/
-.gomod/
-
-# Backup files
-*.bak
-*.backup
-
-# System files
-*.pid
-*.lock
-
-# Build artifacts
-/analyze
-/status
-bin/analyze-*
-bin/status-*
-bin/*.exe
-cmd/analyze/*.exe
-cmd/status/*.exe
-release/
-sweepr-windows.zip
-sweepr-*-x64.zip
-sweepr-*-x64.exe
-SHA256SUMS.txt
-
-# Test artifacts
-*.test
-*.out
-coverage.out
-coverage.html
-coverage-go.out
-coverage-pester.xml
-test-results.xml
-tests/tmp-*/
-tests/*.tmp
-tests/*.log
-
-# Branch-specific local notes
-windows-readme-update.md
-run_tests.ps1
-session.json
-journal/2026-03-11-safe-remove-design.md
+# Launchers that install.ps1 writes when it runs in a clone
 sweepr.cmd
 sw.cmd
+
+# Results of Invoke-Pester -CI
+testResults.xml
