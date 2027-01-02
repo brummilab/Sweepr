@@ -35,6 +35,9 @@ BeforeAll {
             'skip' { return "Describe '$Name' { It 'waits' -Skip { } }" }
             'nothing' { return "Describe '$Name' { }" }
             'broken' { return "throw 'this file cannot be loaded'" }
+            # Both end the file before its first test is found, without an error.
+            'return' { return "return`nDescribe '$Name' { It 'runs' { $mark } }" }
+            'exit' { return "exit 0`nDescribe '$Name' { It 'runs' { $mark } }" }
             'teardown' { return "Describe '$Name' { AfterAll { throw 'the cleanup failed' }; It 'runs' { $mark } }" }
         }
         throw "no such kind of test file: $Kind"
@@ -184,6 +187,10 @@ BeforeAll {
         'no test'          = @{ Files = @{ 'a' = 'nothing' }; Words = '-NoGo' }
         'a broken file'    = @{ Files = @{ 'a' = 'pass'; 'b' = 'broken' }; Words = '-NoGo' }
         'a broken cleanup' = @{ Files = @{ 'a' = 'teardown' }; Words = '-NoGo' }
+        'returns early'    = @{ Files = @{ 'a' = 'pass'; 'b' = 'return' }; Words = '-NoGo' }
+        'exits early'      = @{ Files = @{ 'a' = 'pass'; 'b' = 'exit' }; Words = '-NoGo' }
+        'empty beside'     = @{ Files = @{ 'a' = 'pass'; 'b' = 'nothing' }; Words = '-NoGo' }
+        'skipped beside'   = @{ Files = @{ 'a' = 'pass'; 'b' = 'skip' }; Words = '-NoGo' }
         'go test fails'    = @{ Files = $one; GoTestExit = 1 }
         'go version fails' = @{ Files = $one; GoVersionExit = 1 }
         'no go'            = @{ Files = $one; Go = @() }
@@ -304,6 +311,22 @@ Describe 'When the tests have passed (RG-1)' {
     ) {
         $run = Get-Run $Name
         $run.Code | Should -Be 1 -Because $run.Text
+    }
+
+    It 'Fails when a test file <Case>, although another file passes (RG-1)' -ForEach @(
+        @{ Case = 'returns before its first Describe'; Name = 'returns early' }
+        @{ Case = 'calls exit before its first Describe'; Name = 'exits early' }
+        @{ Case = 'has a Describe without a test'; Name = 'empty beside' }
+    ) {
+        $run = Get-Run $Name
+        $run.Code | Should -Be 1 -Because $run.Text
+        ($run.Files -join ' ') | Should -BeExactly 'a' -Because 'the other file has run'
+    }
+
+    It 'Passes with a file of only skipped tests beside a passing one (RG-1)' {
+        $run = Get-Run 'skipped beside'
+        $run.Code | Should -Be 0 -Because $run.Text
+        ($run.Files -join ' ') | Should -BeExactly 'a'
     }
 }
 
