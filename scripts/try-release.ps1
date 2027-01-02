@@ -139,6 +139,38 @@ function Get-Snapshot {
     return $lines -join "`n"
 }
 
+function Assert-Installation {
+    # What has to be there after the installation and again after the update: what the ZIP file holds, without
+    # the change lists and sw.exe, and the two launchers, each as the file list says, the PATH entry and the
+    # shortcut. Only VERSION is judged by the version it names, which the update raises.
+    param([string]$Version)
+
+    $list = Read-SwSetupFileList -Path ([System.IO.Path]::Combine($install, 'sweepr-files.txt'))
+    Assert-That ($null -ne $list) 'There is no valid file list.'
+    $files = @([System.IO.Directory]::GetFiles($package, '*', [System.IO.SearchOption]::AllDirectories) |
+            ForEach-Object { $_.Substring($package.Length + 1).Replace('\', '/') } |
+            Where-Object { $_ -cnotmatch '\A(CHANGELOG(\.de)?\.md|sw\.exe)\z' })
+    $wanted = [string[]]@($files + 'sw.cmd' + 'sweepr.cmd')
+    $listed = [string[]]@($list.Keys)
+    [System.Array]::Sort($wanted, [System.StringComparer]::Ordinal)
+    [System.Array]::Sort($listed, [System.StringComparer]::Ordinal)
+    Assert-That (($listed -join '|') -ceq ($wanted -join '|')) "The file list names '$($listed -join ', ')' instead of '$($wanted -join ', ')'."
+    foreach ($name in $listed) {
+        $file = [System.IO.Path]::Combine($install, $name)
+        Assert-That ([System.IO.File]::Exists($file)) "$name is missing."
+        $hash = Get-SwFileSha256 -Path $file
+        Assert-That ($hash -ceq $list[$name]) "$name does not have the hash of the file list."
+        if ($name -ceq 'VERSION') {
+            Assert-That ([System.IO.File]::ReadAllText($file).Trim() -ceq $Version) "VERSION does not name $Version."
+        }
+        elseif ($files -ccontains $name) {
+            Assert-That ($hash -ceq (Get-SwFileSha256 -Path ([System.IO.Path]::Combine($package, $name)))) "$name is not the file of the ZIP file."
+        }
+    }
+    Assert-That ((Get-UserPathEntries) -contains $install) 'The PATH of the user does not name the program folder.'
+    Assert-That ([System.IO.File]::Exists($shortcut)) 'There is no start menu shortcut.'
+}
+
 try {
     . ([System.IO.Path]::Combine($PSScriptRoot, 'release-functions.ps1'))
     . ([System.IO.Path]::Combine((Split-Path -Parent $PSScriptRoot), 'lib', 'setup', 'recovery.ps1'))
@@ -176,27 +208,7 @@ try {
 
     Start-Step 'Installation'
     $null = Invoke-Script -File ([System.IO.Path]::Combine($package, 'install.ps1')) -Arguments '-NoPrompt -Components path,shortcut,analyze,status'
-    $list = Read-SwSetupFileList -Path ([System.IO.Path]::Combine($install, 'sweepr-files.txt'))
-    Assert-That ($null -ne $list) 'There is no valid file list.'
-    # Installed is what the ZIP file holds, without the change lists and sw.exe, and the two launchers.
-    $files = @([System.IO.Directory]::GetFiles($package, '*', [System.IO.SearchOption]::AllDirectories) |
-            ForEach-Object { $_.Substring($package.Length + 1).Replace('\', '/') } |
-            Where-Object { $_ -cnotmatch '\A(CHANGELOG(\.de)?\.md|sw\.exe)\z' })
-    $wanted = [string[]]@($files + 'sw.cmd' + 'sweepr.cmd')
-    $listed = [string[]]@($list.Keys)
-    [System.Array]::Sort($wanted, [System.StringComparer]::Ordinal)
-    [System.Array]::Sort($listed, [System.StringComparer]::Ordinal)
-    Assert-That (($listed -join '|') -ceq ($wanted -join '|')) "The file list names '$($listed -join ', ')' instead of '$($wanted -join ', ')'."
-    foreach ($name in $listed) {
-        $file = [System.IO.Path]::Combine($install, $name)
-        Assert-That ([System.IO.File]::Exists($file)) "$name is missing."
-        Assert-That ((Get-SwFileSha256 -Path $file) -ceq $list[$name]) "$name does not have the hash of the file list."
-        if ($files -ccontains $name) {
-            Assert-That ($list[$name] -ceq (Get-SwFileSha256 -Path ([System.IO.Path]::Combine($package, $name)))) "$name is not the file of the ZIP file."
-        }
-    }
-    Assert-That ((Get-UserPathEntries) -contains $install) 'The PATH of the user does not name the program folder.'
-    Assert-That ([System.IO.File]::Exists($shortcut)) 'There is no start menu shortcut.'
+    Assert-Installation -Version $version
 
     Start-Step 'Commands'
     Assert-Version (Invoke-Sw '--version') $version
@@ -244,8 +256,7 @@ function Invoke-SwReleaseRequest {
     $left = @([System.IO.Directory]::GetFileSystemEntries($install) | ForEach-Object { [System.IO.Path]::GetFileName($_) } |
             Where-Object { $_ -like 'kept-*' -or $_ -eq '.sweepr-update' })
     Assert-That ($left.Count -eq 0) "The update left $($left -join ', ')."
-    Assert-That ((Get-SwFileSha256 -Path ([System.IO.Path]::Combine($install, 'lib', 'setup', 'release.ps1'))) -ceq
-        (Get-SwFileSha256 -Path ([System.IO.Path]::Combine($package, 'lib', 'setup', 'release.ps1')))) 'lib/setup/release.ps1 is not the file of the ZIP file again.'
+    Assert-Installation -Version $nextVersion
 
     Start-Step 'Preview of the removal'
     $before = Get-Snapshot
@@ -271,6 +282,7 @@ function Invoke-SwReleaseRequest {
     Assert-Json (Invoke-Program -FileName $launcher -Arguments 'status --json')
     Assert-That ([System.IO.Directory]::Exists([System.IO.Path]::Combine($portable, 'data'))) 'There is no folder data.'
     Assert-That (-not (Test-Path -LiteralPath $install)) "The portable version created $install."
+    Assert-That (-not (Test-Path -LiteralPath $cache)) "The portable version created $cache."
 
     Write-Host "The trial run of $version passed."
     exit 0
