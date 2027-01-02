@@ -182,8 +182,12 @@ jobs:
             release/SHA256SUMS.txt "${assets[@]/#/release/}" ||
             fail "The draft could not be created. Delete an incomplete draft if there is one. If main has changed its workflow files since this run began, GitHub refuses the older commit: start Release again on the current main."
 
-          # Read back what GitHub holds now.
-          found=$(releases_with_tag) || fail "The draft could not be read back."
+          # Read back what GitHub holds now. The list may show a new draft a few seconds late.
+          for pause in 2 5 10 0; do
+            found=$(releases_with_tag) || fail "The draft could not be read back."
+            [ "$(jq length <<< "$found")" = 0 ] || break
+            sleep "$pause"
+          done
           names=$(jq -cn '$ARGS.positional | sort' --args SHA256SUMS.txt "${assets[@]}")
           jq -e --arg commit "$GITHUB_SHA" --argjson names "$names" \
             'length == 1 and .[0].draft == true and .[0].target_commitish == $commit
