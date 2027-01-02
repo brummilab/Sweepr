@@ -171,6 +171,7 @@ BeforeAll {
         $out = $process.StandardOutput.ReadToEndAsync()
         $err = $process.StandardError.ReadToEndAsync()
         if (-not $process.WaitForExit(120000)) { $process.Kill(); throw 'child PowerShell timed out' }
+        if (-not [System.Threading.Tasks.Task]::WaitAll([System.Threading.Tasks.Task[]]@($out, $err), 30000)) { throw 'the output of the child process did not end' }
         $clean = [regex]::Replace($err.Result, '(?s)<Obj S="progress".*?</Obj>', '')
         return [pscustomobject]@{ ExitCode = $process.ExitCode; Out = $out.Result; Err = [regex]::Replace($clean, '\x1b\[[0-9;]*m', '') }
     }
@@ -288,9 +289,14 @@ Describe 'What Repair-SwSetup does (LB-9)' {
             [void](New-Item -ItemType $kind -Path $used -Target $root)
         }
         elseif ($Case -eq 'a folder above it') {
+            # The link must not lead to a folder that holds the link: the cleanup of TestDrive would
+            # follow such a circle without end.
+            $holder = New-TestFolder
+            $target = Join-Parts $holder 'app'
+            [System.IO.Directory]::Move($root, $target)
             $above = Join-Parts (New-TestFolder) 'linked'
-            [void](New-Item -ItemType $kind -Path $above -Target ([System.IO.Path]::GetDirectoryName($root)))
-            $used = Join-Parts $above ([System.IO.Path]::GetFileName($root))
+            [void](New-Item -ItemType $kind -Path $above -Target $holder)
+            $used = Join-Parts $above 'app'
         }
         else {
             $elsewhere = Join-Parts (New-TestFolder) 'work'

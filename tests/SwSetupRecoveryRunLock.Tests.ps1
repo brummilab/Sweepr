@@ -54,6 +54,7 @@ BeforeAll {
         return [pscustomobject]@{ Shell = $shell; Handle = $shell.BeginInvoke() }
     }
     function script:Complete-Later($Later) {
+        if (-not $Later.Handle.AsyncWaitHandle.WaitOne(60000)) { throw 'the second runspace did not end' }
         [void]$Later.Shell.EndInvoke($Later.Handle)
         $Later.Shell.Dispose()
     }

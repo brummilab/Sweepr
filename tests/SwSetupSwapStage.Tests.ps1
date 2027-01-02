@@ -327,7 +327,10 @@ Describe 'Whether a file is free (LB-3)' {
         [void]$shell.AddScript('param($Open) Start-Sleep -Milliseconds 600; $Open.Dispose()').AddArgument($stream)
         $handle = $shell.BeginInvoke()
         try { Test-SwSetupFileFree -Path $script:File | Should -BeTrue }
-        finally { [void]$shell.EndInvoke($handle); $shell.Dispose(); $script:SwSetupRetrySeconds = 1 }
+        finally {
+            if (-not $handle.AsyncWaitHandle.WaitOne(30000)) { throw 'the second runspace did not end' }
+            [void]$shell.EndInvoke($handle); $shell.Dispose(); $script:SwSetupRetrySeconds = 1
+        }
     }
 }
 

@@ -109,7 +109,7 @@ function Start-SwReleaseProcess {
     $info.Arguments = $CommandLine
     $info.UseShellExecute = $false
     $process = [System.Diagnostics.Process]::Start($info)
-    $process.WaitForExit()
+    if (-not $process.WaitForExit(100000)) { $process.Kill(); throw 'the installer did not end' }
     return $process.ExitCode
 }
 '@
@@ -196,6 +196,7 @@ function Resolve-SwTuiBinary { param($Name, $WindowsDir, $DestinationPath, $Sour
             $process.Kill()
             throw 'the program did not end'
         }
+        if (-not [System.Threading.Tasks.Task]::WaitAll([System.Threading.Tasks.Task[]]@($outputTask, $errorTask), 30000)) { throw 'the output of the program did not end' }
         $output = $outputTask.Result -replace '\x1B\[[0-9;]*[A-Za-z]', ''
         return [pscustomobject]@{ Code = $process.ExitCode; Output = $output; Errors = $errorTask.Result; Text = ($output + "`n" + $errorTask.Result) }
     }

@@ -113,6 +113,7 @@ if ($env:SW_TEST_THROW) { throw 'boom' }
         $out = $process.StandardOutput.ReadToEndAsync()
         $err = $process.StandardError.ReadToEndAsync()
         if (-not $process.WaitForExit(120000)) { $process.Kill(); throw 'child PowerShell timed out' }
+        if (-not [System.Threading.Tasks.Task]::WaitAll([System.Threading.Tasks.Task[]]@($out, $err), 30000)) { throw 'the output of the child process did not end' }
         $strip = { param($Text) [regex]::Replace([regex]::Replace($Text, '(?s)<Obj S="progress".*?</Obj>', ''), '\x1b\[[0-9;]*m', '') }
         $log = @()
         if ([System.IO.File]::Exists($script:Log)) { $log = @([System.IO.File]::ReadAllLines($script:Log)) }

@@ -146,6 +146,7 @@ exit $Code
             $process.Kill()
             throw 'the starter did not end'
         }
+        if (-not [System.Threading.Tasks.Task]::WaitAll([System.Threading.Tasks.Task[]]@($outputTask, $errorTask), 30000)) { throw 'the output of the child process did not end' }
         return [pscustomobject]@{ Code = $process.ExitCode; Output = $outputTask.Result; Errors = $errorTask.Result }
     }
 }
