@@ -258,7 +258,8 @@ function Resolve-SwTuiBinary { param($Name, $WindowsDir, $DestinationPath, $Sour
     New-ReleaseTree $next '0.2.0'
     Add-File $next 'lib/added.ps1' '# a module that only the newer version has'
     $zip = Get-PathBelow $script:World 'web/sweepr-0.2.0-x64.zip'
-    & (Get-PathBelow $script:RepoRoot 'scripts/new-release-zip.ps1') -SourceDir $next -Destination $zip
+    . (Get-PathBelow $script:RepoRoot 'scripts/release-functions.ps1')
+    New-SwBuildArchive -SourceDir $next -Destination $zip
     $sha = [System.Security.Cryptography.SHA256]::Create()
     try { $hash = [System.BitConverter]::ToString($sha.ComputeHash([System.IO.File]::ReadAllBytes($zip))).Replace('-', '').ToLowerInvariant() }
     finally { $sha.Dispose() }

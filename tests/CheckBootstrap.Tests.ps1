@@ -27,7 +27,7 @@
 BeforeAll {
     $script:RepoRoot = Split-Path -Parent $PSScriptRoot
     $script:CheckPath = Join-Path $script:RepoRoot "check.ps1"
-    $script:NewZip = Join-Path $script:RepoRoot "scripts/new-release-zip.ps1"
+    . (Join-Path $script:RepoRoot "scripts/release-functions.ps1")
     $script:Runner = (Get-Process -Id $PID).Path
     $script:LatestBase = "https://github.com/brummilab/Sweepr/releases/latest/download/"
     $script:OneLiner = '[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 3072; iwr -useb https://raw.githubusercontent.com/brummilab/Sweepr/main/check.ps1 | iex'
@@ -77,7 +77,7 @@ Write-Output 'FAKE-SWEEPR-RAN'
             Set-Content -LiteralPath (Join-Path $src "bin/check.ps1") -Value "# check" -Encoding ASCII
         }
         $zipName = "sweepr-9.9.9-x64-portable.zip"
-        & $script:NewZip -SourceDir $src -Destination (Join-Path $out $zipName)
+        New-SwBuildArchive -SourceDir $src -Destination (Join-Path $out $zipName)
         Set-Content -LiteralPath (Join-Path $out "sweepr-9.9.9-x64.zip") -Value "installer zip" -Encoding ASCII
         $hash = (Get-FileHash -LiteralPath (Join-Path $out $zipName) -Algorithm SHA256).Hash.ToLowerInvariant()
         if ($BadHash) { $hash = "0" * 64 }
