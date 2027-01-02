@@ -332,12 +332,13 @@ Describe 'Validation (RG-5)' {
     BeforeAll {
         $script:Validation = Get-Workflow 'test.yml'
         $script:TestsName = 'Tests (${{ matrix.shell }}, ${{ matrix.part }})'
+        $script:GateName = 'Gate (Linux, ${{ matrix.part }})'
     }
 
-    It 'Has exactly the jobs Tests, Build, Security Checks and Gate (Linux) (RG-5)' {
+    It 'Has exactly the jobs Tests, Build, Security Checks and the gate on Linux (RG-5)' {
         $names = [string[]]@($script:Validation['jobs'].Values | ForEach-Object { [string]$_['name'] })
         [System.Array]::Sort($names, [System.StringComparer]::Ordinal)
-        $names -join ' | ' | Should -BeExactly ('Build | Gate (Linux) | Security Checks | ' + $script:TestsName)
+        $names -join ' | ' | Should -BeExactly ('Build | ' + $script:GateName + ' | Security Checks | ' + $script:TestsName)
     }
 
     It 'Runs the tests on Windows in eight combinations, each for at most 45 minutes (RG-5)' {
@@ -466,11 +467,26 @@ Describe 'Validation (RG-5)' {
         ($runs -match 'Remove-Item|password') | Should -BeFalse -Because 'searches that only print lines check nothing'
     }
 
-    It 'Runs the gate on Linux for at most 50 minutes (RG-5)' {
-        $job = Get-Job $script:Validation 'Gate (Linux)'
+    It 'Runs the gate on Linux in four parts, each for at most 30 minutes (RG-5)' {
+        $job = Get-Job $script:Validation $script:GateName
         [string]$job['runs-on'] | Should -Match '^ubuntu-'
-        [string]$job['timeout-minutes'] | Should -BeExactly '50'
-        (((Get-Steps $job | ForEach-Object { Get-Run $_ }) -join "`n") -match 'scripts/gate\.sh\b') | Should -BeTrue -Because 'the job runs the gate'
+        [string]$job['timeout-minutes'] | Should -BeExactly '30'
+        [string]$job['strategy']['fail-fast'] | Should -BeExactly 'false'
+        $matrix = $job['strategy']['matrix']
+        $matrix.Count | Should -Be 1
+        @($matrix['part']) -join ' ' | Should -BeExactly '1/4 2/4 3/4 4/4'
+        $job.Contains('if') | Should -BeFalse
+    }
+
+    It 'Runs gate.sh for the part of the matrix, in every job of the gate (RG-5)' {
+        $job = Get-Job $script:Validation $script:GateName
+        $steps = @(Get-Steps $job | Where-Object { (Get-Run $_) -match 'scripts/gate\.sh\b' })
+        $steps.Count | Should -Be 1
+        $steps[0].Contains('if') | Should -BeFalse
+        $text = Get-Run $steps[0]
+        ($text -match 'scripts/gate\.sh\s+--part\s') | Should -BeTrue -Because 'each job runs its part'
+        if ($steps[0]['env']) { $text += ' ' + (Format-Map $steps[0]['env']) }
+        ($text -match 'matrix\.part') | Should -BeTrue -Because 'the part comes from the matrix'
     }
 }
 
