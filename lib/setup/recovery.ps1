@@ -147,7 +147,9 @@ function Add-SwSetupContent {
                     $Result.Own.Add($name)
                     $found = $true
                 }
-                elseif ($null -ne $FileList -and $FileList.Contains($name)) {
+                # A list names ASCII only. A table that compares by culture would also take a look-alike for one
+                # of its names, such as the Kelvin sign for k.
+                elseif ($null -ne $FileList -and $name -cnotmatch '[^\x00-\x7F]' -and $FileList.Contains($name)) {
                     if ((Get-SwSetupHash -Path $entry) -ceq $FileList[$name]) { $Result.Own.Add($name) }
                     else { $Result.Changed.Add($name) }
                     $found = $true
