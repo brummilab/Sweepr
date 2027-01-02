@@ -158,6 +158,14 @@ BeforeAll {
         [void](New-Item -ItemType $kind -Path ([System.Management.Automation.WildcardPattern]::Escape($Path)) -Target $Target)
     }
 
+    # Sorted without regard to the culture: Windows PowerShell 5.1 passes over hyphens, PowerShell 7 does not.
+    function Get-Ordered($Items) {
+        # An empty result that is passed on arrives as $null, which is no item.
+        $list = [string[]]@($Items | Where-Object { $null -ne $_ })
+        [System.Array]::Sort($list, [System.StringComparer]::OrdinalIgnoreCase)
+        return $list
+    }
+
     # Every entry below a folder: "name/" for folders, "name=content" for files, "name=<link>" for links,
     # which are not entered. Write protection is marked.
     function Get-Entries([string]$Folder) {
@@ -178,11 +186,11 @@ BeforeAll {
                 }
             }
         }
-        return @($found.ToArray() | Sort-Object)
+        return @(Get-Ordered $found.ToArray())
     }
     # Everything a removal could change: all folders of the case and the user PATH.
     function Get-Snapshot { return @(Get-Entries $script:Case) + @("PATH[$($script:PathKind)]=$($script:PathValue)") }
-    function Get-Files([string]$Folder) { return @(Get-Entries $Folder | Where-Object { -not $_.EndsWith('/') } | ForEach-Object { $_.Substring(0, $_.IndexOf('=')) } | Sort-Object) }
+    function Get-Files([string]$Folder) { return @(Get-Ordered (Get-Entries $Folder | Where-Object { -not $_.EndsWith('/') } | ForEach-Object { $_.Substring(0, $_.IndexOf('=')) })) }
 
     # ---------------------------------------------------------------- the case
 
@@ -329,6 +337,9 @@ AfterAll {
 
 BeforeAll {
     $script:Changed = [ordered]@{ 'lib/core/ui.ps1' = 'my ui'; 'install.ps1' = 'my installer' }
+    # Nothing here comes free by waiting: a held file stays held and an ended process stays ended. The
+    # waiting itself is tested with the other runs.
+    $script:SwSetupRetrySeconds = 0
     $script:Foreign = @{}
     foreach ($name in $script:Own.Keys) { $script:Foreign[$name] = $script:Own[$name] }
 
@@ -529,6 +540,8 @@ Describe 'A file that becomes held or unreadable after any change (LD-7, S-1, S-
         $script:Content = $content
         $script:Failure = $Failure
         $failures = New-Object System.Collections.Generic.List[string]
+        # The continuations run once for each state that a run stopped in.
+        $continued = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::Ordinal)
         $n = 0
         while ($n -le 200) {
             Restore-State $start
@@ -548,8 +561,9 @@ Describe 'A file that becomes held or unreadable after any change (LD-7, S-1, S-
             $script:Hook = $null
             $script:Held = @{}
             $script:Unreadable = @()
-            if ($code -ne 0) {
-                $stopped = Save-State
+            $stopped = $null
+            if ($code -ne 0) { $stopped = Save-State }
+            if ($null -ne $stopped -and $continued.Add(($stopped.Entries -join "`n") + "`n" + $stopped.Path)) {
                 foreach ($reinstall in $false, $true) {
                     Restore-State $stopped
                     # Without a new installation the second run can only work while the folder is one.

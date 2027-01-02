@@ -117,6 +117,20 @@ BeforeAll {
         @($Ast.FindAll({ param($n) $n -is $Type }.GetNewClosure(), $true))
     }
 
+    # The functions that a setup module defines, read once: parsing is what takes the time.
+    $script:Defined = @{}
+    function script:Get-DefinedNames([string]$File) {
+        if (-not $script:Defined.ContainsKey($File)) {
+            $module = [System.IO.Path]::Combine($script:SetupFolder, $File)
+            $names = @()
+            if ([System.IO.File]::Exists($module)) {
+                $names = @(Find-Nodes (Get-FileAst $module) ([System.Management.Automation.Language.FunctionDefinitionAst]) | ForEach-Object { [string]$_.Name })
+            }
+            $script:Defined[$File] = $names
+        }
+        $script:Defined[$File]
+    }
+
     # The list of violations, one line of text each. Name is the file name whose rules apply.
     function script:Get-Violations([string]$Path, [string]$Name) {
         $ast = Get-FileAst $Path
@@ -128,12 +142,7 @@ BeforeAll {
             $modules += 'swap.ps1', 'removal.ps1'
             $commands += $script:RemovalCommands
         }
-        $defined = @(foreach ($file in $modules) {
-                $other = [System.IO.Path]::Combine($script:SetupFolder, $file)
-                if ([System.IO.File]::Exists($other)) {
-                    Find-Nodes (Get-FileAst $other) ([System.Management.Automation.Language.FunctionDefinitionAst]) | ForEach-Object { [string]$_.Name }
-                }
-            })
+        $defined = @(foreach ($file in $modules) { Get-DefinedNames $file })
 
         foreach ($command in (Find-Nodes $ast ([System.Management.Automation.Language.CommandAst]))) {
             $line = $command.Extent.StartLineNumber
@@ -291,14 +300,21 @@ Describe 'Setup modules: syntax tree' {
         $violations.Count | Should -Be 0 -Because ($violations -join "`n")
     }
 
-    It 'S-5 finds <Label> added to a copy of each module' -ForEach $script:Mutants {
+    # Every rule judges one node or one piece of text, so the extra lines are checked alone, under the rules
+    # of each module; the modules themselves have no violation (the test above).
+    It 'S-5 finds <Label> under the rules of each module' -ForEach $script:Mutants {
+        $copy = Join-Path $TestDrive ([guid]::NewGuid().ToString('N') + '.ps1')
+        [System.IO.File]::WriteAllText($copy, $Extra + "`r`n")
         foreach ($file in 'recovery.ps1', 'folder.ps1', 'integration.ps1', 'removal.ps1') {
-            $path = [System.IO.Path]::Combine($script:SetupFolder, $file)
-            [System.IO.File]::Exists($path) | Should -BeTrue
-            $copy = Join-Path $TestDrive ([guid]::NewGuid().ToString('N') + '.ps1')
-            [System.IO.File]::WriteAllText($copy, [System.IO.File]::ReadAllText($path) + "`r`n" + $Extra + "`r`n")
-            @(Get-Violations $copy $file).Count | Should -BeGreaterThan @(Get-Violations $path $file).Count -Because "in $file"
+            @(Get-Violations $copy $file).Count | Should -BeGreaterThan 0 -Because "in $file"
         }
+    }
+
+    It 'S-5 finds a line added at the end of a whole module: <File>' -ForEach $script:Files {
+        $path = [System.IO.Path]::Combine($script:SetupFolder, $File)
+        $copy = Join-Path $TestDrive ([guid]::NewGuid().ToString('N') + '.ps1')
+        [System.IO.File]::WriteAllText($copy, [System.IO.File]::ReadAllText($path) + "`r`nRemove-Item -LiteralPath C:\Example\a`r`n")
+        @(Get-Violations $copy $File).Count | Should -Be 1
     }
 
     It 'LA-9 accepts ordinal comparisons added to a copy of each module' {

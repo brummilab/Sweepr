@@ -49,12 +49,18 @@ BeforeAll {
 
     function New-Sim([int]$DieAt = [int]::MaxValue) {
         return @{ Changes = 0; DieAt = $DieAt; Dead = $false; Busy = @{}; Hook = $null; BeforeLock = $null; Damage = $false; Damaged = $false
-            MustExist = @(); Problems = (New-Object System.Collections.Generic.List[string])
+            MustExist = @(); Problems = (New-Object System.Collections.Generic.List[string]); FirstHit = -1
         }
     }
     function Stop-SimProcess { throw (New-Object System.IO.IOException('the process has ended')) }
+    # FirstHit: the change at which a run first met a held file, or -1.
     function Test-Held($Sim, [string]$Path) {
         if ($null -eq $Sim -or $Sim.Busy.Count -eq 0) { return $false }
+        $held = Test-HeldContent $Sim $Path
+        if ($held -and $Sim.FirstHit -lt 0) { $Sim.FirstHit = $Sim.Changes - 1 }
+        return $held
+    }
+    function Test-HeldContent($Sim, [string]$Path) {
         if ([System.IO.File]::Exists($Path)) { return $Sim.Busy.ContainsKey([System.IO.File]::ReadAllText($Path)) }
         if ([System.IO.Directory]::Exists($Path)) {
             foreach ($file in [System.IO.Directory]::GetFiles($Path, '*', [System.IO.SearchOption]::AllDirectories)) {
@@ -234,12 +240,25 @@ BeforeAll {
         }
         return [pscustomobject]@{ Folders = $folders.ToArray(); Files = $files }
     }
+    # Writes only what differs from what is there: creating files is what takes the time on Windows.
     function Restore-State($State) {
-        Reset-Root
-        if ($null -eq $State) { return }
+        if ($null -eq $State) { Reset-Root; return }
         [void][System.IO.Directory]::CreateDirectory($script:Root)
+        $there = @{}
+        foreach ($file in [System.IO.Directory]::GetFiles($script:Root, '*', [System.IO.SearchOption]::AllDirectories)) {
+            $relative = Get-Relative $file
+            if (-not $State.Files.ContainsKey($relative)) { [System.IO.File]::Delete($file) }
+            elseif ([System.IO.File]::ReadAllText($file) -ceq $State.Files[$relative]) { $there[$relative] = $true }
+        }
+        $folders = @{}
+        foreach ($folder in $State.Folders) { $folders[$folder] = $true }
+        $extra = @([System.IO.Directory]::GetDirectories($script:Root, '*', [System.IO.SearchOption]::AllDirectories) | Where-Object { -not $folders.ContainsKey((Get-Relative $_)) })
+        # A folder is empty once the deeper ones are gone.
+        foreach ($folder in @($extra | Sort-Object -Property Length -Descending)) { [System.IO.Directory]::Delete($folder, $false) }
         foreach ($folder in $State.Folders) { [void][System.IO.Directory]::CreateDirectory((Join-Relative $script:Root $folder)) }
-        foreach ($name in $State.Files.Keys) { [System.IO.File]::WriteAllText((Join-Relative $script:Root $name), $State.Files[$name], $script:Utf8) }
+        foreach ($name in $State.Files.Keys) {
+            if (-not $there.ContainsKey($name)) { [System.IO.File]::WriteAllText((Join-Relative $script:Root $name), $State.Files[$name], $script:Utf8) }
+        }
     }
     # Text of a state, without the timestamps of kept folders.
     function Get-Signature($State, [switch]$FilesOnly) {
@@ -330,10 +349,14 @@ BeforeAll {
         $key = Get-Signature $state
         if (-not $script:Snapshots.Contains($key)) { $script:Snapshots[$key] = $state }
     }
-    # The files and the content of the work folder: what another installation can stumble over.
+    # What another installation can stumble over: the files outside the kept folders, which no run reads,
+    # and what lies directly in the work area. Without a journal all of it is disposable and removed as a
+    # whole, so how far an entry was emptied before does not matter.
     function Get-EndKey($State) {
         if ($null -eq $State) { return '<no folder>' }
-        return (Get-Signature $State -FilesOnly) + '#' + (@($State.Folders | Where-Object { $_ -like '.sweepr-update*' } | Sort-Object) -join '|')
+        $files = @($State.Files.Keys | Where-Object { $_ -notmatch '^(\.sweepr-update|kept-[^/]+)/' } | Sort-Object | ForEach-Object { $_ + '=' + $State.Files[$_] })
+        $work = @(@($State.Folders) + @($State.Files.Keys) | Where-Object { $_ -match '^\.sweepr-update(/[^/]+)?$' } | Sort-Object -Unique)
+        return ($files -join '|') + '#' + ($work -join '|')
     }
 
     # Ends the install after every change n. The recovery of that state then runs once, and the folder is
@@ -554,19 +577,25 @@ Describe 'Something that appears where a unit is missing after a stop (LB-7, LB-
 
         # Collect first: one state of every shape that has a unit missing.
         $states = [ordered]@{}
+        $looked = @{}
         $n = 0
         while ($n -le 200) {
             Restore-State $start
             $sim = New-Sim -DieAt $n
             [void](Invoke-In $sim { Invoke-Install $script:V2 })
             $stopped = Save-State
-            $script:Snapshots = [ordered]@{}
-            $second = New-Sim -DieAt 200
-            $second.Hook = { param($Sim) Add-Snapshot }
-            [void](Invoke-In $second { Repair-SwSetup -Root $script:Root })
-            foreach ($state in @($stopped) + @($script:Snapshots.Values)) {
-                $shape = Get-Shape $state
-                if ($shape.Missing.Count -gt 0 -and -not $states.Contains($shape.Key)) { $states[$shape.Key] = [pscustomobject]@{ State = $state; Missing = $shape.Missing; Journal = $shape.Journal; N = $n } }
+            # The same stopped state has the same recovery.
+            $key = Get-Signature $stopped
+            if (-not $looked.ContainsKey($key)) {
+                $looked[$key] = $true
+                $script:Snapshots = [ordered]@{}
+                $second = New-Sim -DieAt 200
+                $second.Hook = { param($Sim) Add-Snapshot }
+                [void](Invoke-In $second { Repair-SwSetup -Root $script:Root })
+                foreach ($state in @($stopped) + @($script:Snapshots.Values)) {
+                    $shape = Get-Shape $state
+                    if ($shape.Missing.Count -gt 0 -and -not $states.Contains($shape.Key)) { $states[$shape.Key] = [pscustomobject]@{ State = $state; Missing = $shape.Missing; Journal = $shape.Journal; N = $n } }
+                }
             }
             if (-not $sim.Dead) { break }
             $n++
@@ -621,6 +650,7 @@ Describe 'A file changed by hand after a stop (LB-7, S-1)' {
         $mine = "$Name=EDITED by hand"
         $failures = New-Object System.Collections.Generic.List[string]
         $seen = @{}
+        $recovered = @{}
         $edits = 0
         $n = 0
         while ($n -le 200) {
@@ -642,6 +672,10 @@ Describe 'A file changed by hand after a stop (LB-7, S-1)' {
                     $m = -1
                     foreach ($halfway in @($script:Snapshots.Values)) {
                         $m++
+                        # The recoveries of two stopped states pass through the same states.
+                        $halfwayKey = Get-Signature $halfway
+                        if ($recovered.ContainsKey($halfwayKey)) { continue }
+                        $recovered[$halfwayKey] = $true
                         Restore-State $halfway
                         $found = @(Complete-Recovery)
                         $end = Save-State
@@ -752,6 +786,8 @@ Describe 'A file that becomes held after any change (LB-1, S-18)' {
                 $sim.Hook = { param($Sim) if ($Sim.Changes -ge $Sim.HeldFrom) { $Sim.Busy[$Sim.Content] = $true; $Sim.Fired = $true } }
                 $result = Invoke-In $sim { Invoke-Install $script:V2 }
                 if ($result.Success -and (Get-ProgramSignature (Save-State)) -cne $new) { $failures.Add("$content n=${n}: success without the new version") }
+                $hit = $sim.FirstHit
+                $changes = $sim.Changes
                 # The next command starts while the file is still held.
                 $sim.Hook = $null
                 [void](Invoke-In $sim { Repair-SwSetup -Root $script:Root })
@@ -759,7 +795,10 @@ Describe 'A file that becomes held after any change (LB-1, S-18)' {
                 if ($sim.Damaged) { $keep += [pscustomobject]@{ Path = 'lib/core/ui.ps1'; Content = 'DAMAGED ui' } }
                 foreach ($problem in (@(Complete-Recovery) + @(Get-Problems -Start $start -Programs @($old, $new) -Keep $keep))) { $failures.Add("$content n=${n}: $problem") }
                 if (-not $sim.Fired -or $failures.Count -gt 20) { break }
-                $n++
+                # A file that is held from change n on and first matters at a later change gives the same
+                # run for every n up to that change. One that never matters gives the same run until it is
+                # no longer held at all.
+                if ($hit -ge 0) { $n = [Math]::Max($n, $hit) + 1 } else { $n = [Math]::Max($n + 1, $changes) }
             }
         }
         $failures.Count | Should -Be 0 -Because (Format-Failures $failures)
