@@ -291,7 +291,7 @@ function Select-SwRelease {
     $highest = $null
     foreach ($entry in @($entries)) {
         if ($entry.draft -isnot [bool] -or $entry.draft -or $entry.prerelease -isnot [bool] -or $entry.prerelease -or $entry.tag_name -isnot [string]) { continue }
-        $match = [regex]::Match($entry.tag_name, '\AV([0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5})-windows\z')
+        $match = [regex]::Match($entry.tag_name, '\Av([0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5})\z')
         if (-not $match.Success) { continue }
         $version = [version]$match.Groups[1].Value
         if ($null -ne $highest -and $version -le $highest) { continue }

@@ -482,11 +482,10 @@ function Restore-SwTuiRelease {
         Downloads the release file of a tool, verifies it and puts it at DestinationPath.
     .DESCRIPTION
         Returns ok, unavailable or mismatch. The fixed download addresses are used (never the GitHub API,
-        which allows 60 requests per hour and address), the tags V<version>-windows and then
-        v<version>-windows; the first tag whose SHA256SUMS.txt answers decides, and the file must be
-        listed there. The download goes to a uniquely named temporary file next to the destination, that
-        file is hashed, and only a match is moved into place; a mismatch deletes it. Nothing is started.
-        Without a published checksum nothing is downloaded.
+        which allows 60 requests per hour and address), the tag v<version>; the file must be listed
+        in the SHA256SUMS.txt of that release. The download goes to a uniquely named temporary file
+        next to the destination, that file is hashed, and only a match is moved into place; a
+        mismatch deletes it. Nothing is started. Without a published checksum nothing is downloaded.
     #>
     param(
         [string]$Name,
@@ -516,23 +515,16 @@ function Restore-SwTuiRelease {
         }
         catch { $null = $_ }
 
-        $sums = $null
-        $base = $null
-        foreach ($tag in @(('V' + $Version + '-windows'), ('v' + $Version + '-windows'))) {
-            $candidate = $script:SwTuiReleaseRoot + '/' + $tag
-            try {
-                $response = Invoke-WebRequest -Uri ($candidate + '/SHA256SUMS.txt') -UseBasicParsing -UserAgent $script:SwTuiUserAgent -TimeoutSec 20
-                if ($null -eq $response) { continue }
-                $content = $response.Content
-                # A file served as application/octet-stream arrives as bytes.
-                if ($content -is [byte[]]) { $sums = [System.Text.Encoding]::UTF8.GetString($content) }
-                else { $sums = [string]$content }
-                $base = $candidate
-                break
-            }
-            catch { $null = $_ }
+        $base = $script:SwTuiReleaseRoot + '/v' + $Version
+        try {
+            $response = Invoke-WebRequest -Uri ($base + '/SHA256SUMS.txt') -UseBasicParsing -UserAgent $script:SwTuiUserAgent -TimeoutSec 20
+            if ($null -eq $response) { return 'unavailable' }
+            $content = $response.Content
+            # A file served as application/octet-stream arrives as bytes.
+            if ($content -is [byte[]]) { $sums = [System.Text.Encoding]::UTF8.GetString($content) }
+            else { $sums = [string]$content }
         }
-        if ($null -eq $base) { return 'unavailable' }
+        catch { return 'unavailable' }
 
         $expected = Get-SwPublishedChecksum -SumsText $sums -AssetName $asset
         if ($null -eq $expected) { return 'unavailable' }
@@ -658,10 +650,9 @@ function Test-SwSourceMatchesRelease {
     .DESCRIPTION
         Only then may a source installation take the verified release file instead of building. True
         requires a .git folder or file, a git program, none of the git variables that move the repository,
-        no change and no new or ignored file below cmd/<name> or in go.mod and go.sum, and an empty difference to the
-        tag V<version>-windows or v<version>-windows. Anything else, an error, an unusable version and a
-        git that fails or times out included, is false. Git only reads here and is limited to 30 seconds
-        per call.
+        no change and no new or ignored file below cmd/<name> or in go.mod and go.sum, and an empty
+        difference to the tag v<version>. Anything else, an error, an unusable version and a git that
+        fails or times out included, is false. Git only reads here and is limited to 30 seconds per call.
     #>
     param([string]$WindowsDir, [string]$Name, [AllowNull()][AllowEmptyString()][string]$Version)
 
@@ -684,14 +675,11 @@ function Test-SwSourceMatchesRelease {
         if ($status.TimedOut -or [int]$status.ExitCode -ne 0) { return $false }
         if (-not [string]::IsNullOrWhiteSpace([string]$status.StdOut)) { return $false }
 
-        foreach ($tag in @(('V' + $Version + '-windows'), ('v' + $Version + '-windows'))) {
-            $diff = Invoke-SwNativeTool -FilePath $git -ArgumentList ($prefix + @('diff', '--name-only', '--no-renames', '--no-ext-diff', '--no-textconv', ('refs/tags/' + $tag), '--') + $paths) -WorkingDirectory $WindowsDir -TimeoutSeconds 30
-            if ($diff.TimedOut -or [int]$diff.ExitCode -ne 0) { continue }
-            if ([string]::IsNullOrWhiteSpace([string]$diff.StdOut)) { return $true }
-        }
+        $diff = Invoke-SwNativeTool -FilePath $git -ArgumentList ($prefix + @('diff', '--name-only', '--no-renames', '--no-ext-diff', '--no-textconv', ('refs/tags/v' + $Version), '--') + $paths) -WorkingDirectory $WindowsDir -TimeoutSeconds 30
+        if ($diff.TimedOut -or [int]$diff.ExitCode -ne 0) { return $false }
+        return [string]::IsNullOrWhiteSpace([string]$diff.StdOut)
     }
     catch { return $false }
-    return $false
 }
 
 # ============================================================================

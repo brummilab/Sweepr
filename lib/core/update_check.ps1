@@ -364,7 +364,7 @@ function Get-SwLatestVersion {
                 if ($null -eq $props['tag_name'] -or $null -eq $props['draft'] -or $null -eq $props['prerelease']) { continue }
                 if ($props['draft'].Value -ne $false -or $props['prerelease'].Value -ne $false) { continue }
                 # Only the tag counts (case-sensitive); release titles are free text.
-                $match = [regex]::Match([string]$props['tag_name'].Value, '\AV([0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5})-windows\z')
+                $match = [regex]::Match([string]$props['tag_name'].Value, '\Av([0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5})\z')
                 if ($match.Success) { $candidates.Add($match.Groups[1].Value) }
             }
         }
