@@ -157,6 +157,14 @@ BeforeAll {
         [void](New-Item -ItemType $kind -Path ([System.Management.Automation.WildcardPattern]::Escape($Path)) -Target $Target)
     }
 
+    # Sorted without regard to the culture: Windows PowerShell 5.1 passes over hyphens, PowerShell 7 does not.
+    function Get-Ordered($Items) {
+        # An empty result that is passed on arrives as $null, which is no item.
+        $list = [string[]]@($Items | Where-Object { $null -ne $_ })
+        [System.Array]::Sort($list, [System.StringComparer]::OrdinalIgnoreCase)
+        return $list
+    }
+
     # Every entry below a folder: "name/" for folders, "name=content" for files, "name=<link>" for links,
     # which are not entered. Write protection is marked.
     function Get-Entries([string]$Folder) {
@@ -177,11 +185,11 @@ BeforeAll {
                 }
             }
         }
-        return @($found.ToArray() | Sort-Object)
+        return @(Get-Ordered $found.ToArray())
     }
     # Everything a removal could change: all folders of the case and the user PATH.
     function Get-Snapshot { return @(Get-Entries $script:Case) + @("PATH[$($script:PathKind)]=$($script:PathValue)") }
-    function Get-Files([string]$Folder) { return @(Get-Entries $Folder | Where-Object { -not $_.EndsWith('/') } | ForEach-Object { $_.Substring(0, $_.IndexOf('=')) } | Sort-Object) }
+    function Get-Files([string]$Folder) { return @(Get-Ordered (Get-Entries $Folder | Where-Object { -not $_.EndsWith('/') } | ForEach-Object { $_.Substring(0, $_.IndexOf('=')) })) }
 
     # ---------------------------------------------------------------- the case
 
@@ -334,7 +342,7 @@ Describe 'The plan of a removal (LD-3)' {
         Write-Text (Join-Parts $script:Root 'notizen.txt') 'my notes'
         Write-Text (Join-Parts $script:Root 'kept-20270101-120000' 'alt.ps1') 'kept earlier'
         $plan = Get-SwSetupRemovalPlan -Root $script:Root
-        @($plan.ProgramFiles | ForEach-Object { ConvertTo-Name $_ } | Sort-Object) | Should -Be @('bin/clean.ps1', 'sweepr-files.txt', 'sweepr.ps1')
+        @(Get-Ordered ($plan.ProgramFiles | ForEach-Object { ConvertTo-Name $_ })) | Should -Be @('bin/clean.ps1', 'sweepr-files.txt', 'sweepr.ps1')
         @($plan.KeptProgram).Count | Should -Be 3
         Get-Reason $plan.KeptProgram 'lib/core/ui.ps1' | Should -BeExactly 'changed after installation'
         Get-Reason $plan.KeptProgram 'notizen.txt' | Should -BeExactly 'not from Sweepr'
@@ -417,7 +425,7 @@ Describe 'The plan of a removal (LD-3)' {
         New-Install
         Write-Text (Join-Parts $script:Settings 'own' 'x.txt') 'mine'
         $plan = Get-SwSetupRemovalPlan -Root $script:Root
-        @($plan.Settings | ForEach-Object { ConvertTo-Name $_ $script:Settings } | Sort-Object) | Should -Be @($script:Deletable | Sort-Object)
+        @(Get-Ordered ($plan.Settings | ForEach-Object { ConvertTo-Name $_ $script:Settings })) | Should -Be @(Get-Ordered $script:Deletable)
         foreach ($name in $script:Staying.Keys) { Get-Reason $plan.KeptSettings $name $script:Settings | Should -BeExactly $script:Staying[$name] }
         Get-Reason $plan.KeptSettings 'own' $script:Settings | Should -BeExactly 'not from Sweepr'
     }

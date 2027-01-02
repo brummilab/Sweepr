@@ -123,7 +123,9 @@ BeforeAll {
     }
     # The table that the file list gives, made by hand: every path with the hash of the default content.
     function script:New-Table([string[]]$Paths) {
-        $table = [ordered]@{}
+        # Ordinal like the table that is read from a list: [ordered]@{} of Windows PowerShell 5.1 compares
+        # by culture and finds a name with the Kelvin sign under K.
+        $table = [System.Collections.Specialized.OrderedDictionary]::new([System.StringComparer]::OrdinalIgnoreCase)
         foreach ($path in $Paths) { $table[$path] = Get-TextHash 'content' }
         return $table
     }

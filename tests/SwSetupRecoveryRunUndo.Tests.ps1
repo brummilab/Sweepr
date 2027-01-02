@@ -675,10 +675,10 @@ Describe 'What stands in the way on the way back and while tidying up' {
         @{ Folder = 'copy'; Name = 'sweepr.ps1' }
     ) {
         $root = New-Swapped
-        $script:Left = Join-Relative (Join-Parts $root '.sweepr-update' $Folder) $Name
+        $script:Left = [System.IO.Path]::GetFullPath((Join-Relative (Join-Parts $root '.sweepr-update' $Folder) $Name))
         $script:RealRemove = (Get-Command -Name Remove-SwSetupEntry -CommandType Function).ScriptBlock
         # Says nothing and removes nothing.
-        Mock Remove-SwSetupEntry { if ($Path -ne $script:Left) { & $script:RealRemove -Path $Path } }
+        Mock Remove-SwSetupEntry { if ([System.IO.Path]::GetFullPath($Path) -ne $script:Left) { & $script:RealRemove -Path $Path } }
         $result = Invoke-Complete $root
         $result.Finished | Should -BeFalse
         [System.IO.File]::Exists($script:Left) | Should -BeTrue
@@ -731,11 +731,12 @@ Describe 'What stands in the way on the way back and while tidying up' {
     ) {
         $root = New-MidSwap -Done 10
         $back = Join-Parts $root '.sweepr-update' 'back'
-        $script:Left = Join-Parts $back 'lib' 'core' 'ui.ps1'
+        $script:Left = [System.IO.Path]::GetFullPath((Join-Parts $back 'lib' 'core' 'ui.ps1'))
         $script:Throws = $Throws
         $script:RealRemove = (Get-Command -Name Remove-SwSetupEntry -CommandType Function).ScriptBlock
         Mock Remove-SwSetupEntry {
-            if ($Path -ne $script:Left) { & $script:RealRemove -Path $Path }
+            # The same file may be named with either separator.
+            if ([System.IO.Path]::GetFullPath($Path) -ne $script:Left) { & $script:RealRemove -Path $Path }
             elseif ($script:Throws) { throw (New-Object System.IO.IOException('in use')) }
         }
         $result = Invoke-Undo $root

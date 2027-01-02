@@ -152,6 +152,14 @@ BeforeAll {
         [void](New-Item -ItemType $kind -Path ([System.Management.Automation.WildcardPattern]::Escape($Path)) -Target $Target)
     }
 
+    # Sorted without regard to the culture: Windows PowerShell 5.1 passes over hyphens, PowerShell 7 does not.
+    function Get-Ordered($Items) {
+        # An empty result that is passed on arrives as $null, which is no item.
+        $list = [string[]]@($Items | Where-Object { $null -ne $_ })
+        [System.Array]::Sort($list, [System.StringComparer]::OrdinalIgnoreCase)
+        return $list
+    }
+
     # Every entry below a folder: "name/" for folders, "name=content" for files, "name=<link>" for links,
     # which are not entered. Write protection is marked.
     function Get-Entries([string]$Folder) {
@@ -172,11 +180,11 @@ BeforeAll {
                 }
             }
         }
-        return @($found.ToArray() | Sort-Object)
+        return @(Get-Ordered $found.ToArray())
     }
     # Everything a removal could change: all folders of the case and the user PATH.
     function Get-Snapshot { return @(Get-Entries $script:Case) + @("PATH[$($script:PathKind)]=$($script:PathValue)") }
-    function Get-Files([string]$Folder) { return @(Get-Entries $Folder | Where-Object { -not $_.EndsWith('/') } | ForEach-Object { $_.Substring(0, $_.IndexOf('=')) } | Sort-Object) }
+    function Get-Files([string]$Folder) { return @(Get-Ordered (Get-Entries $Folder | Where-Object { -not $_.EndsWith('/') } | ForEach-Object { $_.Substring(0, $_.IndexOf('=')) })) }
 
     # ---------------------------------------------------------------- the case
 
@@ -689,7 +697,7 @@ Describe 'What stays and what is said after a removal (LD-7, LD-8)' {
         [System.IO.File]::Exists($script:Shortcut) | Should -BeFalse
         $script:PathValue | Should -BeExactly 'C:\other;%JAVA%\bin'
         $script:PathKind | Should -BeExactly 'ExpandString'
-        @(Get-Files $script:Settings) | Should -Be @($script:Staying.Keys | Sort-Object)
+        @(Get-Files $script:Settings) | Should -Be @(Get-Ordered $script:Staying.Keys)
     }
 
     It 'Keeps your files, a changed file and a kept folder, and names them with their reason (S-1)' {
@@ -698,7 +706,7 @@ Describe 'What stays and what is said after a removal (LD-7, LD-8)' {
         Invoke-Remove -Answer 'y', 'y' | Should -Be 0
         foreach ($name in $script:Own.Keys) { [System.IO.File]::ReadAllText((Join-Relative $script:Root $name)) | Should -BeExactly $script:Own[$name] }
         [System.IO.File]::ReadAllText((Join-Parts $script:Root 'lib' 'core' 'ui.ps1')) | Should -BeExactly 'my ui'
-        @(Get-Files $script:Root) | Should -Be @(@($script:Own.Keys) + 'lib/core/ui.ps1' | Sort-Object)
+        @(Get-Files $script:Root) | Should -Be @(Get-Ordered (@($script:Own.Keys) + 'lib/core/ui.ps1'))
         $kept = (@(Get-Lines '^\W*Kept: ') -join "`n").Replace('\', '/')
         $kept | Should -Match 'bin/mein\.ps1 \(not from Sweepr\)'
         $kept | Should -Match 'lib/core/ui\.ps1 \(changed after installation\)'

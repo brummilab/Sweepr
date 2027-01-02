@@ -160,6 +160,14 @@ BeforeAll {
         [void](New-Item -ItemType $kind -Path ([System.Management.Automation.WildcardPattern]::Escape($Path)) -Target $Target)
     }
 
+    # Sorted without regard to the culture: Windows PowerShell 5.1 passes over hyphens, PowerShell 7 does not.
+    function Get-Ordered($Items) {
+        # An empty result that is passed on arrives as $null, which is no item.
+        $list = [string[]]@($Items | Where-Object { $null -ne $_ })
+        [System.Array]::Sort($list, [System.StringComparer]::OrdinalIgnoreCase)
+        return $list
+    }
+
     # Every entry below a folder: "name/" for folders, "name=content" for files, "name=<link>" for links,
     # which are not entered. Write protection is marked.
     function Get-Entries([string]$Folder) {
@@ -180,11 +188,11 @@ BeforeAll {
                 }
             }
         }
-        return @($found.ToArray() | Sort-Object)
+        return @(Get-Ordered $found.ToArray())
     }
     # Everything a removal could change: all folders of the case and the user PATH.
     function Get-Snapshot { return @(Get-Entries $script:Case) + @("PATH[$($script:PathKind)]=$($script:PathValue)") }
-    function Get-Files([string]$Folder) { return @(Get-Entries $Folder | Where-Object { -not $_.EndsWith('/') } | ForEach-Object { $_.Substring(0, $_.IndexOf('=')) } | Sort-Object) }
+    function Get-Files([string]$Folder) { return @(Get-Ordered (Get-Entries $Folder | Where-Object { -not $_.EndsWith('/') } | ForEach-Object { $_.Substring(0, $_.IndexOf('=')) })) }
 
     # ---------------------------------------------------------------- the case
 
@@ -698,7 +706,7 @@ Describe 'Held and unreadable files (LD-7)' {
         $parts = $Name.Split('/')
         $expected = @($Name, 'sweepr-files.txt')
         for ($i = 1; $i -lt $parts.Count; $i++) { $expected += ($parts[0..($i - 1)] -join '/') + '/' }
-        @(Get-Entries $script:Root | ForEach-Object { $_.Split('=')[0] } | Sort-Object) | Should -Be @($expected | Sort-Object)
+        @(Get-Ordered (Get-Entries $script:Root | ForEach-Object { $_.Split('=')[0] })) | Should -Be @(Get-Ordered $expected)
         Get-SwSetupFolderKind -Path $script:Root | Should -BeExactly 'Installed'
 
         $script:Hook = $null
@@ -893,7 +901,7 @@ Describe 'Held and unreadable files (LD-7)' {
             Invoke-Remove -Answer 'y', 'y' | Should -Be 0
             Get-Output | Should -Match 'is still open in another window\. Delete it yourself\.'
         }
-        finally { $process.Kill(); $process.WaitForExit() }
+        finally { $process.Kill(); [void]$process.WaitForExit(30000) }
     }
 
     It 'Refuses when <Name>, which cannot be listed, appears after the plan (LD-3)' -ForEach @(
@@ -1635,6 +1643,7 @@ function Write-SwOperation { param(`$Action, `$Path, `$Detail) }
         $out = $process.StandardOutput.ReadToEndAsync()
         $err = $process.StandardError.ReadToEndAsync()
         if (-not $process.WaitForExit(120000)) { $process.Kill(); throw 'child PowerShell timed out' }
+        if (-not [System.Threading.Tasks.Task]::WaitAll([System.Threading.Tasks.Task[]]@($out, $err), 30000)) { throw 'the output of the child process did not end' }
         $out.Result | Should -Match 'CODE=0' -Because ($out.Result + $err.Result)
         [System.IO.Directory]::Exists($script:Root) | Should -BeFalse
     }
