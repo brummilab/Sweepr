@@ -273,8 +273,6 @@ Status Command.Help Display.Should mention system metrics in help
 Status Command.Help Display.Should show help without error
 Sweepr.SwSpinner.LG-39 [W] writes the Braille characters to the standard output handle of a real console buffer and keeps the code page
 System Cleanup Module.Admin Requirements.Should check for admin when needed
-Test runner exit status.passes when the native Go checks pass
-Test runner exit status.passes when two Go installs are on PATH
 Test-SwAdmin.A-16 [W] returns a bool that matches the elevation of the current process
 Test-SwAdmin.A-16 [W] returns the same value on every call
 Test-SwProtectedPath links and aliases [W].B-10 protects a junction to the profile root itself but not what lies below the target
