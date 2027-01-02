@@ -1,6 +1,6 @@
 # Sweepr - tests for lib\clean\apps.ps1, the section "Applications": the order of the five groups, the rows of every
 # group (sink, path, description, process names), Office and Drive files with an age and an owner check, OneDrive
-# and Google Drive logs, Adobe, the game launchers, path building from the environment, loading, the old names and
+# and Google Drive logs, Adobe, the game launchers, path building from the environment, loading and
 # the end-to-end behavior with real removal helpers below $TestDrive.
 #
 # The rule numbers in the test names (CD-, CA-, S- and so on) number the rules and the safety invariants
@@ -12,8 +12,6 @@
 #   Invoke-SwAppCleanup [-IncludeGameMedia] [-GameMediaDaysOld <int> = 90]    the section "Applications" (CA-1)
 #   Clear-SwOfficeCache, Clear-SwOneDriveCache, Clear-SwGoogleDriveCache, Clear-SwAdobeCaches, Clear-SwGamePlatformCaches
 #   Clear-SwGameMedia [-DaysOld <int> = 90]                                   the section "Game media (>Nd old)" (SwCleanAppsMedia)
-#   Old names: Invoke-AppCleanup (-IncludeOrphaned accepted and ignored), Clear-OfficeCache, Clear-OneDriveCache,
-#   Clear-GoogleDriveCache, Clear-AdobeData, Clear-GamingPlatformCaches, Clear-GameMediaFiles
 #
 # Seams used with Mock: Clear-SwDirectoryContents, Remove-SwItems, Remove-SwOldFiles and Clear-SwAppCache (spies that
 # record every call in order), Get-SwBoundedFileScan (spy with answers per root), Test-SwCacheOwnerIdle, Get-Date
@@ -44,13 +42,6 @@ BeforeDiscovery {
     $script:RootCases = @(
         @{ Variable = 'LOCALAPPDATA'; Group = 'Clear-SwOneDriveCache' }
         @{ Variable = 'APPDATA'; Group = 'Clear-SwAdobeCaches' }
-    )
-    $script:Forwards = @(
-        @{ Old = 'Clear-OfficeCache'; New = 'Clear-SwOfficeCache' }
-        @{ Old = 'Clear-OneDriveCache'; New = 'Clear-SwOneDriveCache' }
-        @{ Old = 'Clear-GoogleDriveCache'; New = 'Clear-SwGoogleDriveCache' }
-        @{ Old = 'Clear-AdobeData'; New = 'Clear-SwAdobeCaches' }
-        @{ Old = 'Clear-GamingPlatformCaches'; New = 'Clear-SwGamePlatformCaches' }
     )
     $script:GoneNames = @(
         @{ Name = 'Clear-AutodeskData' }, @{ Name = 'Clear-SwAutodeskCaches' }, @{ Name = 'Find-OrphanedAppData' }
@@ -835,7 +826,7 @@ Describe 'CA-1 the section of Invoke-SwAppCleanup' {
         Test-AnyUnder (@(Get-CallPaths) + @(Get-ScanRoots)) (P $script:Roam 'Autodesk') | Should -BeFalse
     }
 
-    It 'CA-14 has no functions for orphaned app data, installed programs or Autodesk, also no forwarding function: <Name>' -ForEach $script:GoneNames {
+    It 'CA-14 has no functions for orphaned app data, installed programs or Autodesk: <Name>' -ForEach $script:GoneNames {
         $null -eq (Get-Command -Name $Name -ErrorAction SilentlyContinue) | Should -BeTrue
     }
 }
@@ -1389,56 +1380,5 @@ Describe 'CD-1 loading apps.ps1' {
         @(($result.Out -split "`r?`n") | Where-Object { $_ -ne '' }) | Should -Be @('done')
         $after = @($watched | ForEach-Object { (Get-ChildListing (P $script:Work $_)) -join '|' })
         ($after -join "`n") | Should -BeExactly ($before -join "`n")
-    }
-}
-
-Describe 'Old names of the application functions are forwarding functions' {
-    BeforeEach {
-        Set-StrictMode -Version Latest
-        $ErrorActionPreference = 'Stop'
-        Initialize-Case -NoNet
-    }
-    AfterEach { Stop-Case }
-
-    It 'Old name <Old> is a function with no parameters and no CmdletBinding, not an alias, and calls <New> once' -ForEach $script:Forwards {
-        (Get-Command -Name $Old -ErrorAction Stop).CommandType | Should -Be 'Function'
-        @(Get-Alias -Name $Old -ErrorAction SilentlyContinue).Count | Should -Be 0
-        (Get-Command -Name $Old).CmdletBinding | Should -BeFalse
-        (Get-ParamCount $Old) | Should -Be 0
-        $script:Forwarded = [System.Collections.Generic.List[string]]::new()
-        Mock $New ([scriptblock]::Create('$script:Forwarded.Add(' + [char]39 + $New + [char]39 + ')'))
-        (Invoke-Captured { & $Old }).Count | Should -Be 0
-        $script:Forwarded.Count | Should -Be 1
-        $script:Forwarded[0] | Should -Be $New
-    }
-
-    It 'Old name CA-14 Invoke-AppCleanup keeps the switches IncludeOrphaned and IncludeGameMedia and GameMediaDaysOld (default 90)' {
-        (Get-ParamLine 'Invoke-AppCleanup' 'IncludeOrphaned') | Should -BeLike 'IncludeOrphaned|System.Management.Automation.SwitchParameter|*'
-        (Get-ParamLine 'Invoke-AppCleanup' 'IncludeGameMedia') | Should -BeLike 'IncludeGameMedia|System.Management.Automation.SwitchParameter|*'
-        (Get-ParamLine 'Invoke-AppCleanup' 'GameMediaDaysOld') | Should -BeLike 'GameMediaDaysOld|System.Int32|*|mandatory=False|default=90'
-        (Get-ParamCount 'Invoke-AppCleanup') | Should -Be 3
-        (Get-Command -Name Invoke-AppCleanup).CmdletBinding | Should -BeFalse
-    }
-
-    It 'Old name Invoke-AppCleanup calls Invoke-SwAppCleanup once with the media switch and the days, and ignores -IncludeOrphaned' {
-        $script:Seen = [System.Collections.Generic.List[object]]::new()
-        Mock Invoke-SwAppCleanup { $script:Seen.Add([pscustomobject]@{ Media = [bool]$IncludeGameMedia; Days = $GameMediaDaysOld; Bound = @($PesterBoundParameters.Keys | Sort-Object) }) }
-        Invoke-AppCleanup -IncludeOrphaned -IncludeGameMedia -GameMediaDaysOld 30
-        Invoke-AppCleanup
-        $script:Seen.Count | Should -Be 2
-        $script:Seen[0].Media | Should -BeTrue
-        $script:Seen[0].Days | Should -Be 30
-        $script:Seen[0].Bound | Should -Not -Contain 'IncludeOrphaned'
-        $script:Seen[1].Media | Should -BeFalse
-    }
-
-    It 'Old name Clear-GameMediaFiles keeps DaysOld (int, position 0, default 90) and calls Clear-SwGameMedia -DaysOld once' {
-        (Get-ParamLine 'Clear-GameMediaFiles' 'DaysOld') | Should -Be 'DaysOld|System.Int32|pos=0|mandatory=False|default=90'
-        (Get-ParamCount 'Clear-GameMediaFiles') | Should -Be 1
-        $script:Seen = [System.Collections.Generic.List[object]]::new()
-        Mock Clear-SwGameMedia { $script:Seen.Add($DaysOld) }
-        Clear-GameMediaFiles 45
-        Clear-GameMediaFiles
-        @($script:Seen) | Should -Be @(45, 90)
     }
 }

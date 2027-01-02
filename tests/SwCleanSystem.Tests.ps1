@@ -6,15 +6,14 @@
 # The other clean test files are SwCleanMain, SwCleanRun, SwCleanEditor (the command script),
 # SwCleanGuard, SwCleanUser, SwCleanCaches and SwCleanSafety (static and cross checks).
 #
-# Interface pinned here (new name; the old name stays as a forwarding function, not an alias):
+# Interface pinned here:
 #   Invoke-SwSystemCleanup                                  the section, nothing to the pipeline
-#   Old name: Invoke-SystemCleanup (-IncludeComponentStore, -IncludeDiskCleanup accepted, no effect)
 #   system.ps1 loads user.ps1, so Clear-SwReportRoot exists after loading system.ps1 alone.
 #
 # Seams used with Mock: Test-SwAdmin ($true, $false or an exception; no test asks the real system),
 # Clear-SwReportRoot and the removal helpers as spies (in the end-to-end tests the real ones),
 # Get-SwPathSnapshot and Test-SwPathSnapshot (substitute objects), Start-Process (throws: nothing may
-# start), Start-SwSection and Stop-SwSection, the writers of the log module, Write-SweeprOperation.
+# start), Start-SwSection and Stop-SwSection, the writers of the log module, Write-SwOperation.
 #
 # Platform notes:
 #   - Paths are built from $TestDrive with the separator of the host (host paths).
@@ -351,7 +350,7 @@ BeforeAll {
         Mock Start-SwSection { $script:Sections.Add('start:' + $Title) }
         Mock Stop-SwSection { $script:Sections.Add('stop') }
         Mock Add-SwNotMeasured { $script:NotMeasured.Add([pscustomobject]@{ Name = $Name; Reason = $Reason }) }
-        Mock Write-SweeprOperation { $script:Ops.Add([pscustomobject]@{ Action = $Action; Path = $Path; Detail = $Detail }) }
+        Mock Write-SwOperation { $script:Ops.Add([pscustomobject]@{ Action = $Action; Path = $Path; Detail = $Detail }) }
         $script:Ops = [System.Collections.Generic.List[object]]::new()
     }
     # All text a code path wrote: writer lines and host lines.
@@ -560,17 +559,12 @@ Describe 'system.ps1 interface' {
         $ErrorActionPreference = 'Stop'
     }
 
-    It 'CL-36 defines the section and its old name' {
-        Assert-Defined @('Invoke-SwSystemCleanup', 'Invoke-SystemCleanup')
+    It 'CL-36 defines the section' {
+        Assert-Defined @('Invoke-SwSystemCleanup')
     }
 
     It 'SI-7 loads user.ps1 itself, so Clear-SwReportRoot exists after loading system.ps1 alone' {
         Assert-Defined @('Invoke-SwSystemCleanup', 'Clear-SwReportRoot')
-    }
-
-    It 'keeps the old signature of Invoke-SystemCleanup, with the removed switches accepted' {
-        (Get-ParamLine 'Invoke-SystemCleanup' 'IncludeComponentStore') | Should -BeLike 'IncludeComponentStore|System.Management.Automation.SwitchParameter|*'
-        (Get-ParamLine 'Invoke-SystemCleanup' 'IncludeDiskCleanup') | Should -BeLike 'IncludeDiskCleanup|System.Management.Automation.SwitchParameter|*'
     }
 
     It 'does not define the removed target <_>' -ForEach $script:RemovedNames {
@@ -581,30 +575,6 @@ Describe 'system.ps1 interface' {
     It 'S-6 defines no function named Clear-RecycleBin' {
         Assert-Defined @('Invoke-SwSystemCleanup')
         Get-Command -Name Clear-RecycleBin -CommandType Function -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
-    }
-}
-
-Describe 'system.ps1 forwarder' {
-    BeforeEach {
-        Set-StrictMode -Version Latest
-        $ErrorActionPreference = 'Stop'
-        Initialize-Case
-        Use-HelperSpies
-        Use-NoProcess
-        $script:Seen = 0
-        Mock Invoke-SwSystemCleanup { $script:Seen++ }
-    }
-    AfterEach { Stop-Case }
-
-    It 'Invoke-SystemCleanup calls Invoke-SwSystemCleanup once' {
-        Invoke-SystemCleanup
-        $script:Seen | Should -Be 1
-    }
-
-    It 'Invoke-SystemCleanup accepts the removed switches and they change nothing' {
-        { Invoke-SystemCleanup -IncludeComponentStore -IncludeDiskCleanup } | Should -Not -Throw
-        $script:Seen | Should -Be 1
-        $script:Calls.Count | Should -Be 0
     }
 }
 

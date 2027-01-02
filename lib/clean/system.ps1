@@ -51,19 +51,6 @@ function Invoke-SwSystemCleanup {
     finally { Stop-SwSection }
 }
 
-# ============================================================================
-# Old name, kept as a forwarding function (not an alias, so a test mock of either name behaves) until
-# the caller moves to the new one. The switches of the removed targets are accepted and do nothing.
-# ============================================================================
-
-function Invoke-SystemCleanup {
-    param(
-        [switch]$IncludeComponentStore,
-        [switch]$IncludeDiskCleanup
-    )
-    Invoke-SwSystemCleanup
-}
-
 # Other modules rely on these for the rest of their run.
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'

@@ -465,29 +465,6 @@ function Get-SwCacheProfiles {
     catch { Write-SwDebug "profiles not listed, ${Root}: $($_.Exception.Message)" }
 }
 
-# ============================================================================
-# Old names, kept as forwarding functions (not aliases, so a test mock of either name behaves) until
-# the callers move to the new ones. Get-SweeprCacheProfiles had no caller outside and has no forwarder.
-# ============================================================================
-
-function Test-SweeprCacheOwnerIdle {
-    param(
-        [Parameter(Position = 0)][string[]]$Names,
-        [Parameter(Position = 1)][string]$LockPath = ''
-    )
-    Test-SwCacheOwnerIdle @PSBoundParameters
-}
-
-function Clear-SweeprAppCache {
-    param(
-        [Parameter(Position = 0)][string]$Path,
-        [Parameter(Position = 1)][string]$Description,
-        [Parameter(Position = 2)][string[]]$Processes,
-        [Parameter(Position = 3)][string]$LockPath = ''
-    )
-    Clear-SwAppCache @PSBoundParameters
-}
-
 # Other modules rely on these for the rest of their run.
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'

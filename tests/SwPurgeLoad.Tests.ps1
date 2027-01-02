@@ -1,6 +1,5 @@
 # Sweepr - tests for the structure of the purge command: bin\purge.ps1 and lib\clean\projects.ps1 as files
-# (parameter block, loading and dot-sourcing, load markers, the functions and their parameters, the forwarding
-# function of the old preview name), the check of the installation path (Get-SwPurgePathCollision), the text
+# (parameter block, loading and dot-sourcing, load markers, the functions and their parameters), the check of the installation path (Get-SwPurgePathCollision), the text
 # cleaning (ConvertTo-SwPurgeText), the read-only preview and the structure checks over both syntax trees
 # (what the files may call).
 #
@@ -23,11 +22,10 @@
 #   lib\clean\projects.ps1  marker $script:SWEEPR_CLEAN_PROJECTS_LOADED; functions Get-SwPurgePreview,
 #                        Get-SwPurgeDefaultRoots, Get-SwPurgeDisplayPath, Invoke-SwGitQuery,
 #                        Get-SwPurgeFolderMarker, Get-SwPurgeChangeState, Get-SwPurgeNow, Get-SwPurgeDriveType,
-#                        Get-SwPurgeReparseKind, Test-SwPurgePlainFile, Get-SwPurgeDocumentsFolder, and the
-#                        forwarding function Get-SweeprPurgePreview with the old parameters
+#                        Get-SwPurgeReparseKind, Test-SwPurgePlainFile, Get-SwPurgeDocumentsFolder
 #
-# Seams used with Mock: Get-SwPurgePreview (forwarding), the delete helpers and the commands that change
-# something (read-only check of the preview). Loading and the whole script are checked in child PowerShell
+# Seams used with Mock: the delete helpers and the commands that change something (read-only check of
+# the preview). Loading and the whole script are checked in child PowerShell
 # processes below $TestDrive, with the environment variables pointing there, without input and without any
 # real editor or removal.
 #
@@ -73,11 +71,6 @@ BeforeDiscovery {
         @{ Function = 'Get-SwPurgeDriveType'; Parameter = 'Path'; Type = 'System.String'; Default = '' }
         @{ Function = 'Get-SwPurgeReparseKind'; Parameter = 'Path'; Type = 'System.String'; Default = '' }
         @{ Function = 'Test-SwPurgePlainFile'; Parameter = 'Path'; Type = 'System.String'; Default = '' }
-        @{ Function = 'Get-SweeprPurgePreview'; Parameter = 'SearchPaths'; Type = 'System.String[]'; Default = '' }
-        @{ Function = 'Get-SweeprPurgePreview'; Parameter = 'MaxDepth'; Type = 'System.Int32'; Default = '4' }
-        @{ Function = 'Get-SweeprPurgePreview'; Parameter = 'MaxSecondsPerRoot'; Type = 'System.Int32'; Default = '15' }
-        @{ Function = 'Get-SweeprPurgePreview'; Parameter = 'MaxTotalSeconds'; Type = 'System.Int32'; Default = '120' }
-        @{ Function = 'Get-SweeprPurgePreview'; Parameter = 'MaxSizeFiles'; Type = 'System.Int32'; Default = '50000' }
     )
     $script:ScriptFunctions = @(
         'Invoke-SwPurgeMain', 'Show-SwPurgeHelp', 'Get-SwPurgeSearchRoots', 'Edit-SwPurgePaths', 'Select-SwPurgeArtifacts',
@@ -88,7 +81,7 @@ BeforeDiscovery {
     $script:ProjectsFunctions = @(
         'Get-SwPurgePreview', 'Get-SwPurgeDefaultRoots', 'Get-SwPurgeDisplayPath', 'Invoke-SwGitQuery', 'Get-SwPurgeFolderMarker',
         'Get-SwPurgeChangeState', 'Get-SwPurgeNow', 'Get-SwPurgeDriveType', 'Get-SwPurgeReparseKind', 'Test-SwPurgePlainFile',
-        'Get-SwPurgeDocumentsFolder', 'Get-SweeprPurgePreview'
+        'Get-SwPurgeDocumentsFolder'
     ) | ForEach-Object { @{ Name = $_ } }
     $script:OldNames = @(
         'Find-Projects', 'Find-ProjectArtifacts', 'Get-PurgeProjectDirectories', 'Test-PurgeArtifactKind', 'Test-PurgeArtifactContent',
@@ -419,7 +412,7 @@ BeforeAll {
             $script:RawText.Add($joined)
             $script:Timeline.Add('TEXT|' + $joined)
         }
-        Mock Write-SweeprOperation { $script:Ops.Add([pscustomobject]@{ Action = $Action; Path = $Path; Detail = $Detail }) }
+        Mock Write-SwOperation { $script:Ops.Add([pscustomobject]@{ Action = $Action; Path = $Path; Detail = $Detail }) }
     }
     # Everything a code path wrote, with colors removed: writer lines, diagnostic lines and host lines.
     function script:Get-AllText { (@($script:Log) + @($script:Diag) + @($script:HostLines)) -join "`n" }
@@ -831,45 +824,12 @@ Describe 'bin\purge.ps1 and lib\clean\projects.ps1 loaded by dot-sourcing' {
         Get-Command -Name $Name -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
     }
 
-    It 'PU-1 keeps the old preview name Get-SweeprPurgePreview as a function, not as an alias' {
-        $command = Get-Command -Name 'Get-SweeprPurgePreview' -ErrorAction Stop
-        $command.CommandType | Should -Be 'Function'
-    }
-
-    It 'PU-1 declares the old preview function with [CmdletBinding()] and the old order of parameters' {
-        $names = @(Get-ParamSignature 'Get-SweeprPurgePreview' | ForEach-Object { $_.Split('|')[0] })
-        $names | Should -Be @('SearchPaths', 'MaxDepth', 'MaxSecondsPerRoot', 'MaxTotalSeconds', 'MaxSizeFiles')
-        $ast = (Get-Command -Name 'Get-SweeprPurgePreview').ScriptBlock.Ast
-        $text = $ast.Extent.Text
-        $text | Should -Match '\[CmdletBinding\(\)\]'
-    }
-
-    It 'PU-1 the old preview function forwards only the bound parameters, and gives the result unchanged' {
-        $script:Answer = [pscustomobject]@{ Projects = @(); Marker = 'unchanged' }
-        $script:Seen = [System.Collections.Generic.List[string]]::new()
-        Mock Get-SwPurgePreview { $script:Seen.Add((@($PesterBoundParameters.Keys | Sort-Object) -join ',')); $script:Answer }
-        $first = Get-SweeprPurgePreview
-        $first | Should -Be $script:Answer
-        $second = Get-SweeprPurgePreview -SearchPaths @('/example/a') -MaxDepth 2
-        $second | Should -Be $script:Answer
-        $third = Get-SweeprPurgePreview -MaxSecondsPerRoot 3 -MaxTotalSeconds 9 -MaxSizeFiles 7
-        $third | Should -Be $script:Answer
-        $script:Seen[0] | Should -BeExactly ''
-        $script:Seen[1] | Should -BeExactly 'MaxDepth,SearchPaths'
-        $script:Seen[2] | Should -BeExactly 'MaxSecondsPerRoot,MaxSizeFiles,MaxTotalSeconds'
-    }
-
-    It 'PU-1 a mock of the old preview name takes the call (it is a function, so Mock finds it)' {
-        Mock Get-SweeprPurgePreview { [pscustomobject]@{ Marker = 'mocked' } }
-        (Get-SweeprPurgePreview).Marker | Should -BeExactly 'mocked'
-    }
-
-    It 'PU-1 the old preview function without -SearchPaths leaves the standard folders, and never reads purge_paths.txt' {
+    It 'PU-1 the preview without -SearchPaths leaves the standard folders, and never reads purge_paths.txt' {
         $empty = New-Dir (P $script:Work 'empty')
         $other = New-Dir (P $script:Work 'other')
         $script:DefaultSearchPaths = @($empty)
         $null = New-Text (P $script:Config.ConfigPath 'purge_paths.txt') $other
-        $result = Get-SweeprPurgePreview
+        $result = Get-SwPurgePreview
         @($result.Roots).Count | Should -Be 1
         (Fold $result.Roots[0].Path) | Should -Be (Fold $empty)
     }

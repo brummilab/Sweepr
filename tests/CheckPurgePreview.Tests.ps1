@@ -1,8 +1,8 @@
-# Sweepr - project artifacts as data (Get-SweeprPurgePreview)
+# Sweepr - project artifacts as data (Get-SwPurgePreview)
 #
 # Checks the interface that `sw check` builds on. The discovery of `sw purge` lives in
-#   lib/clean/projects.ps1  Get-SwPurgePreview, and the old name Get-SweeprPurgePreview forwards to it:
-#                           Get-SweeprPurgePreview -SearchPaths <string[]>
+#   lib/clean/projects.ps1
+#                           Get-SwPurgePreview -SearchPaths <string[]>
 #                             [-MaxDepth <int> = 4] [-MaxSecondsPerRoot <int> = 15] [-MaxTotalSeconds <int>]
 #                             [-MaxSizeFiles <int>]
 #
@@ -43,7 +43,7 @@ BeforeAll {
     $script:ChangingCommands = @(
         'New-Item', 'Set-Content', 'Add-Content', 'Out-File', 'Move-Item', 'Copy-Item', 'Rename-Item', 'Clear-Content', 'New-ItemProperty', 'Stop-Service', 'Set-Service', 'Restart-Service',
         'Remove-Item', 'Start-Process', 'Stop-Process', 'Set-ItemProperty', 'Remove-ItemProperty',
-        'Remove-SafeItem', 'Remove-SafeItems', 'Remove-SafeDirectoryTree', 'Clear-DirectoryContents', 'Clear-Host', 'Read-Host'
+        'Remove-SwItem', 'Remove-SwItems', 'Remove-SwDirectoryTree', 'Clear-SwDirectoryContents', 'Clear-Host', 'Read-Host'
     )
 
     function script:Write-Bytes {
@@ -89,7 +89,7 @@ BeforeAll {
     }
 }
 
-Describe 'Get-SweeprPurgePreview' {
+Describe 'Get-SwPurgePreview' {
     BeforeEach {
         $script:Base = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
         $script:App = Join-Path $script:Base 'app'
@@ -112,7 +112,7 @@ Describe 'Get-SweeprPurgePreview' {
 
     Context 'Interface' {
         It 'Exists in lib/clean/projects.ps1 with the documented parameters' {
-            $command = Get-Command Get-SweeprPurgePreview -ErrorAction SilentlyContinue
+            $command = Get-Command Get-SwPurgePreview -ErrorAction SilentlyContinue
             $command | Should -Not -BeNullOrEmpty
             foreach ($parameter in @('SearchPaths', 'MaxDepth', 'MaxSecondsPerRoot', 'MaxTotalSeconds', 'MaxSizeFiles')) {
                 $command.Parameters.Keys | Should -Contain $parameter
@@ -122,7 +122,7 @@ Describe 'Get-SweeprPurgePreview' {
 
     Context 'Result shape' {
         It 'Describes a project with its artifacts, sizes in bytes and language' {
-            $result = Get-SweeprPurgePreview -SearchPaths @($script:Base)
+            $result = Get-SwPurgePreview -SearchPaths @($script:Base)
             # @() keeps the array: a single hit unrolls to one object, which has no Count under strict mode in PS 5.1.
             $project = @(Find-Hit $result $script:App)
             $project.Count | Should -Be 1
@@ -144,7 +144,7 @@ Describe 'Get-SweeprPurgePreview' {
         }
 
         It 'Lists the largest project first and sums the total' {
-            $result = Get-SweeprPurgePreview -SearchPaths @($script:Base)
+            $result = Get-SwPurgePreview -SearchPaths @($script:Base)
             @($result.Projects | ForEach-Object Name) | Should -Be @('py', 'app')
             $result.TotalBytes | Should -BeOfType [long]
             $result.TotalBytes | Should -Be 4500
@@ -152,7 +152,7 @@ Describe 'Get-SweeprPurgePreview' {
 
         It 'Never reports a log file as an artifact and does not count its size' {
             Write-Bytes -Path (Join-Path $script:App 'debug.log') -Count 200
-            $result = Get-SweeprPurgePreview -SearchPaths @($script:Base)
+            $result = Get-SwPurgePreview -SearchPaths @($script:Base)
             $project = (Find-Hit $result $script:App)[0]
             @($project.Artifacts | Where-Object Name -eq 'debug.log').Count | Should -Be 0
             @($project.Artifacts | Where-Object { $_.Type -ne 'Directory' }).Count | Should -Be 0
@@ -163,13 +163,13 @@ Describe 'Get-SweeprPurgePreview' {
         It 'Does not list a folder without a project marker, and not a project without artifacts' {
             Write-Bytes -Path (Join-Path $script:Base 'plain\node_modules\x.js') -Count 100
             Write-Bytes -Path (Join-Path $script:Base 'clean\package.json') -Count 10
-            $result = Get-SweeprPurgePreview -SearchPaths @($script:Base)
+            $result = Get-SwPurgePreview -SearchPaths @($script:Base)
             @($result.Projects | ForEach-Object Name) | Should -Not -Contain 'plain'
             @($result.Projects | ForEach-Object Name) | Should -Not -Contain 'clean'
         }
 
         It 'Lists a project once when search roots overlap' {
-            $result = Get-SweeprPurgePreview -SearchPaths @($script:Base, $script:App)
+            $result = Get-SwPurgePreview -SearchPaths @($script:Base, $script:App)
             @($result.Projects | Where-Object Path -eq $script:App).Count | Should -Be 1
             $result.TotalBytes | Should -Be 4500
             @($result.Roots).Count | Should -Be 2
@@ -177,7 +177,7 @@ Describe 'Get-SweeprPurgePreview' {
 
         It 'Reports every search root, also a missing one, without failing' {
             $missing = Join-Path $script:Base 'does-not-exist'
-            $result = Get-SweeprPurgePreview -SearchPaths @($missing, $script:Base)
+            $result = Get-SwPurgePreview -SearchPaths @($missing, $script:Base)
             @($result.Roots | ForEach-Object Path) | Should -Be @($missing, $script:Base)
             $result.Roots[0].Exists | Should -BeFalse
             $result.Roots[0].TimedOut | Should -BeFalse
@@ -203,17 +203,17 @@ Describe 'Get-SweeprPurgePreview' {
             @{ Depth = 3; Expected = @('app', 'deep', 'depth1', 'py') }
         ) {
             param($Depth, $Expected)
-            $result = Get-SweeprPurgePreview -SearchPaths @($script:Base) -MaxDepth $Depth
+            $result = Get-SwPurgePreview -SearchPaths @($script:Base) -MaxDepth $Depth
             @($result.Projects | ForEach-Object Name | Sort-Object) | Should -Be $Expected
         }
 
         It 'Finds the deep project by default (depth 4)' {
-            $result = Get-SweeprPurgePreview -SearchPaths @($script:Base)
+            $result = Get-SwPurgePreview -SearchPaths @($script:Base)
             @($result.Projects | ForEach-Object Name) | Should -Contain 'deep'
         }
 
         It 'Does not start a root whose time budget is already used up' {
-            $result = Get-SweeprPurgePreview -SearchPaths @($script:Base) -MaxSecondsPerRoot 0
+            $result = Get-SwPurgePreview -SearchPaths @($script:Base) -MaxSecondsPerRoot 0
             @($result.Projects).Count | Should -Be 0
             $result.Roots[0].TimedOut | Should -BeTrue
             $result.Complete | Should -BeFalse
@@ -223,7 +223,7 @@ Describe 'Get-SweeprPurgePreview' {
             $second = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
             Write-Bytes -Path (Join-Path $second 'other\package.json') -Count 10
             Write-Bytes -Path (Join-Path $second 'other\node_modules\a') -Count 100
-            $result = Get-SweeprPurgePreview -SearchPaths @($script:Base, $second) -MaxTotalSeconds 0
+            $result = Get-SwPurgePreview -SearchPaths @($script:Base, $second) -MaxTotalSeconds 0
             @($result.Projects).Count | Should -Be 0
             @($result.Roots).Count | Should -Be 2
             @($result.Roots | Where-Object TimedOut).Count | Should -Be 2
@@ -231,7 +231,7 @@ Describe 'Get-SweeprPurgePreview' {
         }
 
         It 'Keeps a normal run complete and unlimited by time within the defaults' {
-            $result = Get-SweeprPurgePreview -SearchPaths @($script:Base)
+            $result = Get-SwPurgePreview -SearchPaths @($script:Base)
             $result.Complete | Should -BeTrue
             @($result.Roots | Where-Object TimedOut).Count | Should -Be 0
         }
@@ -239,7 +239,7 @@ Describe 'Get-SweeprPurgePreview' {
         It 'Measures an artifact only up to the file limit and says the size is a lower bound' {
             foreach ($index in 1..10) { Write-Bytes -Path (Join-Path $script:Py "venv\file$index") -Count 100 }
             Write-Bytes -Path (Join-Path $script:Py 'venv\pyvenv.cfg') -Count 0
-            $result = Get-SweeprPurgePreview -SearchPaths @($script:Py) -MaxSizeFiles 3
+            $result = Get-SwPurgePreview -SearchPaths @($script:Py) -MaxSizeFiles 3
             $project = (Find-Hit $result $script:Py)[0]
             $venv = @($project.Artifacts | Where-Object Name -eq 'venv')[0]
             $venv | Should -Not -BeNullOrEmpty -Because 'a truncated measurement still reports the artifact'
@@ -253,7 +253,7 @@ Describe 'Get-SweeprPurgePreview' {
         It 'Measures the full size when the limit is not reached' {
             foreach ($index in 1..10) { Write-Bytes -Path (Join-Path $script:Py "venv\file$index") -Count 100 }
             Write-Bytes -Path (Join-Path $script:Py 'venv\pyvenv.cfg') -Count 0
-            $result = Get-SweeprPurgePreview -SearchPaths @($script:Py) -MaxSizeFiles 50
+            $result = Get-SwPurgePreview -SearchPaths @($script:Py) -MaxSizeFiles 50
             $venv = @((Find-Hit $result $script:Py)[0].Artifacts | Where-Object Name -eq 'venv')[0]
             $venv.SizeComplete | Should -BeTrue
             $venv.SizeBytes | Should -Be 1000
@@ -265,7 +265,7 @@ Describe 'Get-SweeprPurgePreview' {
         It 'Leaves out an artifact in a repository when Git cannot confirm it, and says so' {
             [void][IO.Directory]::CreateDirectory((Join-Path $script:App '.git'))
             Mock Invoke-SwGitQuery { $null }
-            $result = Get-SweeprPurgePreview -SearchPaths @($script:App)
+            $result = Get-SwPurgePreview -SearchPaths @($script:App)
             @($result.Projects).Count | Should -Be 0
             $result.SkippedUnverified | Should -BeGreaterThan 0
             $result.Complete | Should -BeFalse
@@ -286,7 +286,7 @@ Describe 'Get-SweeprPurgePreview' {
             try {
                 $script:Config.ConfigPath = $config
                 $script:DefaultSearchPaths = @($defaults)
-                $result = Get-SweeprPurgePreview
+                $result = Get-SwPurgePreview
             }
             finally {
                 $script:Config.ConfigPath = $savedConfigPath
@@ -299,14 +299,14 @@ Describe 'Get-SweeprPurgePreview' {
 
     Context 'Read-only and non-interactive' {
         It 'Returns one object and writes nothing to the console' {
-            $all = @(Get-SweeprPurgePreview -SearchPaths @($script:Base) *>&1)
+            $all = @(Get-SwPurgePreview -SearchPaths @($script:Base) *>&1)
             @($all | Where-Object { $_ -is [System.Management.Automation.InformationRecord] }).Count | Should -Be 0
             @($all | Where-Object { $_ -isnot [System.Management.Automation.InformationRecord] }).Count | Should -Be 1
         }
 
         It 'Removes nothing, calls no changing cmdlet, asks nothing and never clears the screen' {
-            Set-DryRunMode -Enabled $false
-            $null = Get-SweeprPurgePreview -SearchPaths @($script:Base)
+            Set-SwDryRunMode -Enabled $false
+            $null = Get-SwPurgePreview -SearchPaths @($script:Base)
             Test-Path -LiteralPath (Join-Path $script:App 'node_modules/a.js') | Should -BeTrue
             Test-Path -LiteralPath (Join-Path $script:Py '.venv/bin/python') | Should -BeTrue
             foreach ($name in $script:ChangingCommands) {
@@ -318,10 +318,10 @@ Describe 'Get-SweeprPurgePreview' {
 
 Describe 'lib/clean/projects.ps1 on its own' {
     It 'Loads on its own in a new process and defines its functions' {
-        $result = Invoke-FreshLoad -File (Join-Path $script:LibDir 'clean\projects.ps1') -Functions @('Get-SwPurgePreview', 'Get-SweeprPurgePreview')
+        $result = Invoke-FreshLoad -File (Join-Path $script:LibDir 'clean\projects.ps1') -Functions @('Get-SwPurgePreview')
         $result.Err | Should -BeNullOrEmpty
         $result.ExitCode | Should -Be 0
-        foreach ($name in @('Get-SwPurgePreview', 'Get-SweeprPurgePreview')) {
+        foreach ($name in @('Get-SwPurgePreview')) {
             $result.Out | Should -Match "FOUND $name"
         }
     }

@@ -43,10 +43,6 @@ $script:CheckLibDir = Join-Path $script:CheckRootDir "lib"
 . "$script:CheckLibDir\clean\preview.ps1"
 . "$script:CheckLibDir\clean\projects.ps1"
 
-# Get-SweeprPurgePreview reads this counter of projects.ps1 under strict mode; it must exist in
-# this script scope, whatever the load order was.
-if (-not (Get-Variable -Name 'PurgeUnverified' -Scope Script -ErrorAction SilentlyContinue)) { $script:PurgeUnverified = 0 }
-
 # 0 the check ran, 1 --report was asked and the report could not be made, 2 usage (set by the router).
 $script:CheckExitCode = 0
 
@@ -615,7 +611,7 @@ function Invoke-CheckCommand {
         # Projects (the built-in folders; the limits are bound here, not left to the defaults)
         try {
             $limits = Get-CheckLimits
-            $purge = Get-SweeprPurgePreview -MaxDepth $limits.ProjectMaxDepth -MaxSecondsPerRoot $limits.ProjectSecondsPerRoot -MaxTotalSeconds $limits.ProjectSecondsTotal -MaxSizeFiles $limits.ProjectSizeFiles
+            $purge = Get-SwPurgePreview -MaxDepth $limits.ProjectMaxDepth -MaxSecondsPerRoot $limits.ProjectSecondsPerRoot -MaxTotalSeconds $limits.ProjectSecondsTotal -MaxSizeFiles $limits.ProjectSizeFiles
             $sections['Projects'] = Get-CheckProjectsSection -Preview $purge
             if (-not $sections['Projects'].Complete) {
                 $why = if ($sections['Projects'].TimedOut) { 'time limit' } else { 'incomplete' }

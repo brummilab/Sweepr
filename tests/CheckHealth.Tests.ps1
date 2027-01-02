@@ -194,8 +194,8 @@ Describe 'System state data' {
         Mock Invoke-SwCimQuery { Get-FakeCim -ClassName $ClassName -Namespace $Namespace -Filter $Filter }
         Mock Get-SwSystemDrive { 'C:' }
         Mock Test-SwAdmin { $false }
-        Mock Start-Spinner {}
-        Mock Stop-Spinner {}
+        Mock Start-SwSpinner {}
+        Mock Stop-SwSpinner {}
         Mock Get-SwImageHealth { throw 'the image check is not part of the system state' }
         Mock Get-SwPowerState { throw 'the power state is not part of the system state' }
         Set-StartSources
@@ -362,7 +362,7 @@ Describe 'System state data' {
             Should -Invoke Wait-Job -Exactly -Times 1 -ParameterFilter { $Timeout -eq 10 }
             Should -Invoke Receive-Job -Exactly -Times 1
             Should -Invoke Remove-Job -Exactly -Times 1
-            Should -Invoke Start-Spinner -Exactly -Times 0
+            Should -Invoke Start-SwSpinner -Exactly -Times 0
         }
 
         It 'Searches the local catalog only, for updates that are neither installed nor hidden' {
@@ -563,7 +563,7 @@ Describe 'System state data' {
             $all = @(Get-SwHealth -Now $script:Now *>&1)
             @($all | Where-Object { $_ -is [System.Management.Automation.InformationRecord] }).Count | Should -Be 0
             @($all | Where-Object { $_ -isnot [System.Management.Automation.InformationRecord] }).Count | Should -Be 1
-            Should -Invoke Start-Spinner -Times 0 -Exactly
+            Should -Invoke Start-SwSpinner -Times 0 -Exactly
         }
 
         It 'Returns what it can without administrator rights and marks the rest' {

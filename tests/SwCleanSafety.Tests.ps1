@@ -13,7 +13,7 @@
 # parses them and never runs them in the static part. Real runs happen below $TestDrive only.
 #
 # Seams used with Mock: the removal helpers as spies, Get-SwPathSnapshot and Test-SwPathSnapshot
-# (substitute objects), Test-SwAdmin, Get-Process, Write-SwOperation and Write-SweeprOperation, and
+# (substitute objects), Test-SwAdmin, Get-Process, Write-SwOperation, and
 # throwing mocks of every cmdlet that a section must never call.
 #
 # Platform notes:
@@ -366,7 +366,7 @@ BeforeAll {
         Mock Start-SwSection { $script:Sections.Add('start:' + $Title) }
         Mock Stop-SwSection { $script:Sections.Add('stop') }
         Mock Add-SwNotMeasured { $script:NotMeasured.Add([pscustomobject]@{ Name = $Name; Reason = $Reason }) }
-        Mock Write-SweeprOperation { $script:Ops.Add([pscustomobject]@{ Action = $Action; Path = $Path; Detail = $Detail }) }
+        Mock Write-SwOperation { $script:Ops.Add([pscustomobject]@{ Action = $Action; Path = $Path; Detail = $Detail }) }
         $script:Ops = [System.Collections.Generic.List[object]]::new()
     }
     # All text a code path wrote: writer lines and host lines.
@@ -763,7 +763,7 @@ Describe 'S-1 S-3 S-4 S-5 S-6 S-9 the forbidden list over <Name>' -ForEach $scri
 
     It 'S-1 calls none of Remove-Item, Move-Item, Copy-Item, Rename-Item, Invoke-Item, Clear-RecycleBin, Start-Job, cmd, cmd.exe, schtasks' {
         Assert-NoViolations (Find-Commands $script:Ast @('Remove-Item', 'Move-Item', 'Copy-Item', 'Rename-Item', 'Invoke-Item', 'Clear-RecycleBin', 'Start-Job', 'cmd', 'cmd.exe', 'schtasks', 'taskkill', 'taskkill.exe', 'runas', 'Invoke-Expression'))
-        (Get-DefinedFunctions $script:Ast).Count | Should -BeGreaterThan 0 -Because 'the file must define functions'
+        @(Get-DefinedFunctions $script:Ast).Count | Should -BeGreaterThan 0 -Because 'the file must define functions'
     }
 
     It 'S-1 calls no low-level removal and no Recycle Bin function of the file helpers, and no old name of a helper' {

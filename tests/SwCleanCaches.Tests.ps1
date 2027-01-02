@@ -1,23 +1,22 @@
 # Sweepr - tests for lib\clean\caches.ps1: the sections "Browser caches", "Application caches" and
 # "GPU shader caches" with their target tables, the neighbours that must stay, path building from the
-# environment, one-time offers, isolation of targets and the old names.
+# environment, one-time offers and isolation of targets.
 #
 # The rule numbers in the test names (CL-, SI-, S-, K- and so on) number the rules and the
 # safety invariants of the cleanup core's behavior; each rule and invariant has at least one test.
 # The other clean test files are SwCleanMain, SwCleanRun, SwCleanEditor (the command script),
 # SwCleanGuard, SwCleanUser, SwCleanSystem and SwCleanSafety (static and cross checks).
 #
-# Interface pinned here (new names; the old names stay as forwarding functions, not aliases):
+# Interface pinned here:
 #   Clear-SwBrowserCaches                   section "Browser caches"        (CL-33)
 #   Clear-SwAppCaches                       section "Application caches"    (CL-34)
 #   Clear-SwGpuShaderCaches                 section "GPU shader caches"     (CL-35)
-#   Old names: Clear-BrowserCaches, Clear-AppCaches, Clear-GPUShaderCaches
 # caches.ps1 loads cache_guard.ps1, so Clear-SwAppCache and Get-SwCacheProfiles exist after loading it.
 #
 # Seams used with Mock: Clear-SwAppCache (spy), the removal helpers (spies; in the end-to-end tests the
 # real ones), Get-SwCacheProfiles (real, or a fixed answer), Get-Item, Get-Process, Get-SwPathSnapshot and
 # Test-SwPathSnapshot (substitute objects), Add-SwNotMeasured, Start-SwSection and Stop-SwSection, the
-# writers of the log module, Write-SweeprOperation.
+# writers of the log module, Write-SwOperation.
 #
 # Platform notes:
 #   - Paths are built from $TestDrive with the separator of the host (host paths).
@@ -385,7 +384,7 @@ BeforeAll {
         Mock Start-SwSection { $script:Sections.Add('start:' + $Title) }
         Mock Stop-SwSection { $script:Sections.Add('stop') }
         Mock Add-SwNotMeasured { $script:NotMeasured.Add([pscustomobject]@{ Name = $Name; Reason = $Reason }) }
-        Mock Write-SweeprOperation { $script:Ops.Add([pscustomobject]@{ Action = $Action; Path = $Path; Detail = $Detail }) }
+        Mock Write-SwOperation { $script:Ops.Add([pscustomobject]@{ Action = $Action; Path = $Path; Detail = $Detail }) }
         $script:Ops = [System.Collections.Generic.List[object]]::new()
     }
     # All text a code path wrote: writer lines and host lines.
@@ -705,7 +704,7 @@ AfterAll {
 }
 
 # ============================================================================
-# Interface, loading and old names
+# Interface and loading
 # ============================================================================
 
 Describe 'caches.ps1 interface' {
@@ -714,35 +713,12 @@ Describe 'caches.ps1 interface' {
         $ErrorActionPreference = 'Stop'
     }
 
-    It 'CL-33 CL-34 CL-35 defines the three sections and their old names' {
-        Assert-Defined @('Clear-SwBrowserCaches', 'Clear-SwAppCaches', 'Clear-SwGpuShaderCaches', 'Clear-BrowserCaches', 'Clear-AppCaches', 'Clear-GPUShaderCaches')
+    It 'CL-33 CL-34 CL-35 defines the three sections' {
+        Assert-Defined @('Clear-SwBrowserCaches', 'Clear-SwAppCaches', 'Clear-SwGpuShaderCaches')
     }
 
     It 'SI-7 loads cache_guard.ps1 itself, so the shared functions exist after loading caches.ps1 alone' {
         Assert-Defined @('Clear-SwBrowserCaches', 'Clear-SwAppCache', 'Get-SwCacheProfiles', 'Test-SwCacheOwnerIdle')
-    }
-
-    It 'gives the three old names no parameters' -ForEach @(
-        @{ Name = 'Clear-BrowserCaches' }
-        @{ Name = 'Clear-AppCaches' }
-        @{ Name = 'Clear-GPUShaderCaches' }
-    ) {
-        (Get-ParamSignature $Name).Count | Should -Be 0
-    }
-
-    It 'SI-1 CL-33 CL-34 CL-35 the old name <Old> calls <New> once' -ForEach @(
-        @{ Old = 'Clear-BrowserCaches'; New = 'Clear-SwBrowserCaches' }
-        @{ Old = 'Clear-AppCaches'; New = 'Clear-SwAppCaches' }
-        @{ Old = 'Clear-GPUShaderCaches'; New = 'Clear-SwGpuShaderCaches' }
-    ) {
-        Initialize-Case
-        try {
-            $script:Seen = 0
-            Mock $New { $script:Seen++ }
-            & $Old
-            $script:Seen | Should -Be 1
-        }
-        finally { Stop-Case }
     }
 }
 

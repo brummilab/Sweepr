@@ -260,17 +260,6 @@ function Clear-SwGpuShaderCaches {
     finally { Stop-SwSection }
 }
 
-# ============================================================================
-# Old names, kept as forwarding functions (not aliases, so a test mock of either name behaves) until
-# the callers move to the new ones.
-# ============================================================================
-
-function Clear-BrowserCaches { Clear-SwBrowserCaches }
-
-function Clear-AppCaches { Clear-SwAppCaches }
-
-function Clear-GPUShaderCaches { Clear-SwGpuShaderCaches }
-
 # Other modules rely on these for the rest of their run.
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'

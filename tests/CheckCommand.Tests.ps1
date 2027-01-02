@@ -4,7 +4,7 @@
 # command without the HTML report (see CheckReport.Tests.ps1): --report only calls a hook.
 #
 # Platform neutral: the command functions are lifted out of bin\check.ps1 by AST extraction, so its
-# top level never runs. The four data sources (Get-SweeprCleanPreview, Get-SweeprPurgePreview,
+# top level never runs. The four data sources (Get-SweeprCleanPreview, Get-SwPurgePreview,
 # Get-SwHealth, Get-SweeprFeatureInventory) are mocks, every changing cmdlet is a mock that
 # throws, the profile is a fake one (C:\Users\Alice), nothing real is read or changed.
 #
@@ -17,7 +17,7 @@
 #   clean\projects. Never core\update_check.ps1, never another bin\*.ps1 (no Main of a command script).
 #   The script ends with
 #       try { Invoke-CheckCommand -Json:$Json -Report:$Report -NoOpen:$NoOpen -DryRun:$DryRun -ShowHelp:$ShowHelp }
-#       finally { Stop-Spinner }
+#       finally { Stop-SwSpinner }
 #   followed by `exit $script:CheckExitCode` when that is not 0.
 #
 #   Top-level functions (all lifted by the tests):
@@ -44,14 +44,14 @@
 #     1  --report was requested and the report could not be made (hook throws or does not exist)
 #     2  usage (unknown option), set by the router
 #
-#   Flow: the command switches the global dry-run mode on for the whole run (Set-DryRunMode $true), sets
+#   Flow: the command switches the global dry-run mode on for the whole run (Set-SwDryRunMode $true), sets
 #   $env:SWEEPR_NO_OPLOG = '1' and puts both back to what they were in a finally. Then, each area in its own
 #   try/catch, so one failing area never stops the others:
-#     Clean     Get-SweeprCleanPreview -SkipExternalTools [-System]   (-System only when Test-IsAdmin; GameMedia
+#     Clean     Get-SweeprCleanPreview -SkipExternalTools [-System]   (-System only when Test-SwAdmin; GameMedia
 #               and GpuShaders are not asked for)
 #     Apps      Get-SweeprFeatureInventory                            (no arguments)
 #     System    Get-SwHealth -Now (Get-Date)   (never the image, power or volume check or an action of sw optimize)
-#     Projects  Get-SweeprPurgePreview with the limits bound explicitly and no -SearchPaths (the built-in
+#     Projects  Get-SwPurgePreview with the limits bound explicitly and no -SearchPaths (the built-in
 #               folders): -MaxDepth 1..4, -MaxSecondsPerRoot 1..15, -MaxTotalSeconds 1..60 (and not less than
 #               the per-root limit), -MaxSizeFiles 1..50000
 #   No self-elevation, no Start-Process, no operations log, no update notice or update-check.json, no
@@ -119,7 +119,7 @@
 #                                                          (only without administrator rights)
 #     Report: <path>                                       (only when the hook returned a path)
 #     Nothing was changed.
-#   Sizes come from Format-ByteSize.
+#   Sizes come from Format-SwByteSize.
 
 BeforeAll {
     $script:WindowsDir = Split-Path -Parent $PSScriptRoot
@@ -156,9 +156,9 @@ BeforeAll {
         'New-Item', 'Set-Content', 'Add-Content', 'Out-File', 'Move-Item', 'Copy-Item', 'Rename-Item', 'Clear-Content', 'New-ItemProperty',
         'Remove-Item', 'Clear-RecycleBin', 'Remove-AppxPackage', 'Remove-AppxProvisionedPackage', 'Disable-WindowsOptionalFeature',
         'Enable-WindowsOptionalFeature', 'Start-Process', 'Stop-Process', 'Stop-Service', 'Set-Service', 'Restart-Service', 'Restart-Computer',
-        'Set-ItemProperty', 'Remove-ItemProperty', 'Remove-SafeItem', 'Remove-SafeItems', 'Remove-SafeDirectoryTree', 'Remove-OldFiles',
-        'Clear-DirectoryContents', 'Clear-Host', 'Read-Host', 'Invoke-RestMethod', 'Invoke-WebRequest',
-        'Start-SweeprUpdateCheck', 'Show-SweeprUpdateNotice'
+        'Set-ItemProperty', 'Remove-ItemProperty', 'Remove-SwItem', 'Remove-SwItems', 'Remove-SwDirectoryTree', 'Remove-SwOldFiles',
+        'Clear-SwDirectoryContents', 'Clear-Host', 'Read-Host', 'Invoke-RestMethod', 'Invoke-WebRequest',
+        'Start-SwUpdateProbe', 'Write-SwUpdateHint'
     )
     $script:ReasonList = @('external tool', 'needs administrator', 'time limit', 'incomplete', 'not available', 'error')
     $script:AllowedPaths = @(
@@ -364,7 +364,7 @@ BeforeAll {
         $script:Config.CachePath = $script:CacheDir
         $script:SweeprOperationsLogFile = Join-Path $script:ConfigDir 'operations.log'
         $script:SweeprOperationsLogStarted = $false
-        Set-DryRunMode -Enabled $false
+        Set-SwDryRunMode -Enabled $false
 
         $script:IsAdmin = $true
         $script:AsJson = $false
@@ -382,7 +382,7 @@ BeforeAll {
         $script:CheckExitCode = 0
         Set-DefaultData
 
-        Mock Test-IsAdmin { return $script:IsAdmin }
+        Mock Test-SwAdmin { return $script:IsAdmin }
         Mock Test-CheckOutputAsJson { return $script:AsJson }
         Mock Get-CheckVersion { return '9.8.7' }
         Mock Write-Host {
@@ -395,7 +395,7 @@ BeforeAll {
         }
         Mock Get-SweeprCleanPreview {
             $script:Order.Add('Clean')
-            $script:Seen.Add("Clean dry=$(Test-DryRunMode) oplog=$($env:SWEEPR_NO_OPLOG)")
+            $script:Seen.Add("Clean dry=$(Test-SwDryRunMode) oplog=$($env:SWEEPR_NO_OPLOG)")
             $script:PreviewArgs = @{
                 System = $System.IsPresent; Skip = $SkipExternalTools.IsPresent; GameMedia = $GameMedia.IsPresent; GpuShaders = $GpuShaders.IsPresent
             }
@@ -405,7 +405,7 @@ BeforeAll {
         Mock Get-SweeprFeatureInventory {
             $script:InventoryCatalog = $Catalog
             $script:Order.Add('Apps')
-            $script:Seen.Add("Apps dry=$(Test-DryRunMode) oplog=$($env:SWEEPR_NO_OPLOG)")
+            $script:Seen.Add("Apps dry=$(Test-SwDryRunMode) oplog=$($env:SWEEPR_NO_OPLOG)")
             if ($script:Fail.Apps) { throw $script:Fail.Apps }
             return $script:AppsData
         }
@@ -413,13 +413,13 @@ BeforeAll {
         Mock Get-SwHealth {
             $script:HealthArgs = @{ Keys = @($PesterBoundParameters.Keys); Now = $PesterBoundParameters['Now'] }
             $script:Order.Add('System')
-            $script:Seen.Add("System dry=$(Test-DryRunMode) oplog=$($env:SWEEPR_NO_OPLOG)")
+            $script:Seen.Add("System dry=$(Test-SwDryRunMode) oplog=$($env:SWEEPR_NO_OPLOG)")
             if ($script:Fail.System) { throw $script:Fail.System }
             return $script:HealthData
         }
-        Mock Get-SweeprPurgePreview {
+        Mock Get-SwPurgePreview {
             $script:Order.Add('Projects')
-            $script:Seen.Add("Projects dry=$(Test-DryRunMode) oplog=$($env:SWEEPR_NO_OPLOG)")
+            $script:Seen.Add("Projects dry=$(Test-SwDryRunMode) oplog=$($env:SWEEPR_NO_OPLOG)")
             $script:PurgeArgs = @{
                 SearchPaths = $SearchPaths; MaxDepth = $MaxDepth; MaxSecondsPerRoot = $MaxSecondsPerRoot
                 MaxTotalSeconds = $MaxTotalSeconds; MaxSizeFiles = $MaxSizeFiles
@@ -432,19 +432,19 @@ BeforeAll {
             function global:Invoke-SweeprCheckReport { param($Result, [switch]$NoOpen) throw 'stub of the report hook' }
             Mock Invoke-SweeprCheckReport {
                 $script:Order.Add('Report')
-                $script:Seen.Add("Report dry=$(Test-DryRunMode) oplog=$($env:SWEEPR_NO_OPLOG)")
+                $script:Seen.Add("Report dry=$(Test-SwDryRunMode) oplog=$($env:SWEEPR_NO_OPLOG)")
                 $script:HookArgs = @{ Result = $Result; NoOpen = [bool]$NoOpen.IsPresent }
                 if ($script:HookFails) { throw 'report failed for C:\Users\Alice on CONTOSO-PC01' }
                 return $script:HookResult
             }
         }
-        Mock Write-SweeprOperation { }
+        Mock Write-SwOperation { }
         foreach ($name in $script:ChangingCommands) { Mock $name ([scriptblock]::Create("throw '$name must not run in sw check'")) }
     }
 
     function script:Restore-CheckEnvironment {
         Remove-HookStub
-        Set-DryRunMode -Enabled $false
+        Set-SwDryRunMode -Enabled $false
         $env:USERPROFILE = $script:Saved.UserProfile
         $env:USERNAME = $script:Saved.UserName
         $env:COMPUTERNAME = $script:Saved.ComputerName
@@ -581,7 +581,7 @@ Describe 'sw check files and interface' {
         $code | Should -Not -Match '(?i)\b(Set-Service|Stop-Service|Set-ItemProperty|New-ItemProperty|Remove-ItemProperty|Disable-ScheduledTask|Unregister-ScheduledTask)\b'
         $code | Should -Not -Match '(?i)\b(Remove-Item|Set-Content|Add-Content|Out-File|New-Item|Move-Item|Copy-Item)\b'
         $code | Should -Not -Match '(?i)\b(Invoke-RestMethod|Invoke-WebRequest|Start-BitsTransfer)\b'
-        $code | Should -Not -Match '(?i)\b(Remove-SafeItem|Remove-SafeItems|Remove-SafeDirectoryTree|Clear-DirectoryContents)\b'
+        $code | Should -Not -Match '(?i)\b(Remove-SwItem|Remove-SwItems|Remove-SwDirectoryTree|Clear-SwDirectoryContents|Remove-SafeItem|Remove-SafeItems|Remove-SafeDirectoryTree|Clear-DirectoryContents)\b'
     }
 }
 
@@ -647,7 +647,7 @@ Describe 'sw check router and help' {
         $run.Text | Should -Match '--report'
         $run.Exit | Should -Be 0
         Should -Invoke Get-SweeprCleanPreview -Times 0 -Exactly
-        Should -Invoke Get-SweeprPurgePreview -Times 0 -Exactly
+        Should -Invoke Get-SwPurgePreview -Times 0 -Exactly
         Should -Invoke Get-SwHealth -Times 0 -Exactly
         Should -Invoke Get-SweeprFeatureInventory -Times 0 -Exactly
         Should -Invoke Invoke-SweeprCheckReport -Times 0 -Exactly
@@ -664,7 +664,7 @@ Describe 'sw check run' {
         Should -Invoke Get-SweeprCleanPreview -Times 1 -Exactly
         Should -Invoke Get-SweeprFeatureInventory -Times 1 -Exactly
         Should -Invoke Get-SwHealth -Times 1 -Exactly
-        Should -Invoke Get-SweeprPurgePreview -Times 1 -Exactly
+        Should -Invoke Get-SwPurgePreview -Times 1 -Exactly
         Should -Invoke Invoke-SweeprCheckReport -Times 0 -Exactly
     }
 
@@ -758,22 +758,22 @@ Describe 'sw check guarantees' {
     AfterEach { Restore-CheckEnvironment }
 
     It 'Runs every source in dry-run mode and with the operations log off, and puts both back (before: off)' {
-        Set-DryRunMode -Enabled $false
+        Set-SwDryRunMode -Enabled $false
         $null = Invoke-Check -Params @{ Report = $true }
         $script:Seen.Count | Should -Be 5
         foreach ($entry in $script:Seen) {
             $entry | Should -Match 'dry=True'
             $entry | Should -Match 'oplog=1$'
         }
-        Test-DryRunMode | Should -BeFalse
+        Test-SwDryRunMode | Should -BeFalse
         $env:SWEEPR_NO_OPLOG | Should -BeNullOrEmpty
     }
 
     It 'Puts the dry-run mode and the log switch back to what they were (before: on / set)' {
-        Set-DryRunMode -Enabled $true
+        Set-SwDryRunMode -Enabled $true
         $env:SWEEPR_NO_OPLOG = '0'
         $null = Invoke-Check
-        Test-DryRunMode | Should -BeTrue
+        Test-SwDryRunMode | Should -BeTrue
         $env:SWEEPR_NO_OPLOG | Should -BeExactly '0'
     }
 
@@ -788,20 +788,20 @@ Describe 'sw check guarantees' {
     ) {
         $script:Fail[$Area] = 'boom'
         $null = Invoke-Check
-        Test-DryRunMode | Should -BeFalse
+        Test-SwDryRunMode | Should -BeFalse
         $env:SWEEPR_NO_OPLOG | Should -BeNullOrEmpty
     }
 
     It 'Puts the modes back when the report hook fails' {
         $script:HookFails = $true
         $null = Invoke-Check -Params @{ Report = $true }
-        Test-DryRunMode | Should -BeFalse
+        Test-SwDryRunMode | Should -BeFalse
         $env:SWEEPR_NO_OPLOG | Should -BeNullOrEmpty
     }
 
     It 'Writes no operations log, no update check file, no clean list and nothing else into the data folders' {
         $null = Invoke-Check -Params @{ Report = $true }
-        Should -Invoke Write-SweeprOperation -Times 0 -Exactly
+        Should -Invoke Write-SwOperation -Times 0 -Exactly
         Test-Path -LiteralPath (Join-Path $script:ConfigDir 'operations.log') | Should -BeFalse
         Test-Path -LiteralPath (Join-Path $script:CacheDir 'update-check.json') | Should -BeFalse
         Test-Path -LiteralPath (Join-Path $script:ConfigDir 'clean-list.txt') | Should -BeFalse
@@ -811,8 +811,8 @@ Describe 'sw check guarantees' {
 
     It 'Starts no update lookup and shows no update notice' {
         $null = Invoke-Check
-        Should -Invoke Start-SweeprUpdateCheck -Times 0 -Exactly
-        Should -Invoke Show-SweeprUpdateNotice -Times 0 -Exactly
+        Should -Invoke Start-SwUpdateProbe -Times 0 -Exactly
+        Should -Invoke Write-SwUpdateHint -Times 0 -Exactly
         Should -Invoke Invoke-RestMethod -Times 0 -Exactly
         Should -Invoke Invoke-WebRequest -Times 0 -Exactly
     }
@@ -1147,14 +1147,14 @@ Describe 'sw check console' {
         $run.Exit | Should -Be 0
         $run.Output.Count | Should -Be 0
         $text = $run.Host
-        $text | Should -Match ('Cleanup potential:\s+' + [regex]::Escape((Format-ByteSize $script:CleanData.TotalBytes)) + ' in 845 files')
+        $text | Should -Match ('Cleanup potential:\s+' + [regex]::Escape((Format-SwByteSize $script:CleanData.TotalBytes)) + ' in 845 files')
         $text | Should -Match 'Apps and features:\s+3 can be removed with sw features'
         $text | Should -Match 'System health:'
-        $text | Should -Match ('Disk C:\s+' + [regex]::Escape((Format-ByteSize (120GB))) + ' free of ' + [regex]::Escape((Format-ByteSize (500GB))))
+        $text | Should -Match ('Disk C:\s+' + [regex]::Escape((Format-SwByteSize (120GB))) + ' free of ' + [regex]::Escape((Format-SwByteSize (500GB))))
         $text | Should -Match 'Memory:\s+62\.5% used'
         $text | Should -Match 'Uptime:\s+5\.2 days'
         $text | Should -Match 'Startup programs:\s+3'
-        $text | Should -Match ('Project artifacts:\s+' + [regex]::Escape((Format-ByteSize (1200MB))) + ' in 3 projects')
+        $text | Should -Match ('Project artifacts:\s+' + [regex]::Escape((Format-SwByteSize (1200MB))) + ' in 3 projects')
         $text | Should -Match 'Nothing was changed'
     }
 
@@ -1346,7 +1346,7 @@ Describe 'sw check when an area fails' {
         $r.Run.Exit | Should -Be 0
         foreach ($area in @('Clean', 'Apps', 'System', 'Projects')) { $r.Json.Sections.$area.Status | Should -BeExactly 'error' }
         Should -Invoke Invoke-SweeprCheckReport -Times 1 -Exactly
-        Test-DryRunMode | Should -BeFalse
+        Test-SwDryRunMode | Should -BeFalse
     }
 
     It 'Does not call a failed area an error when the preview only lists an error entry' {

@@ -9,7 +9,7 @@
 #
 #   ConvertTo-SweeprCheckHtml -Result <object>          pure: returns ONE string, the whole HTML document. It
 #       depends only on -Result (no clock, no environment, no file access): same input, same output. Sizes are
-#       written with Format-ByteSize (core\base.ps1), counts and numbers as plain invariant text (1234, 62.5).
+#       written with Format-SwByteSize (core\base.ps1), counts and numbers as plain invariant text (1234, 62.5).
 #   Get-SweeprCheckReportDir                            the folder of the report: $env:TEMP, else the .NET temp
 #       path. A function so that tests can mock it.
 #   Open-SweeprCheckReport -Path <string>               opens the file in the default browser. The ONLY place
@@ -202,7 +202,7 @@ Describe 'Source of lib\core\report.ps1' {
 
     It 'Deletes and changes nothing but the one report file' {
         $code = (Get-Content -LiteralPath $script:ReportFile -Raw) -replace '(?m)^\s*#.*$', ''
-        $code | Should -Not -Match '(?i)Remove-Item|Remove-Safe|Clear-DirectoryContents|Set-ItemProperty|New-ItemProperty|Remove-ItemProperty|\[Environment\]::SetEnvironmentVariable|Set-ExecutionPolicy|Stop-Process|Stop-Service|Restart-Service'
+        $code | Should -Not -Match '(?i)Remove-Item|Remove-Safe|Remove-Sw|Clear-SwDirectoryContents|Clear-DirectoryContents|Set-ItemProperty|New-ItemProperty|Remove-ItemProperty|\[Environment\]::SetEnvironmentVariable|Set-ExecutionPolicy|Stop-Process|Stop-Service|Restart-Service'
         $code | Should -Not -Match '(?i)\$env:\w+\s*='
     }
 
@@ -310,11 +310,11 @@ Describe 'ConvertTo-SweeprCheckHtml content' {
 
     It 'Shows the total, the count and every group of the cleanup area' {
         $clean = Get-Section $script:Html 'clean'
-        $clean | Should -Match ([regex]::Escape((Format-ByteSize (5 * $script:Gb))))
+        $clean | Should -Match ([regex]::Escape((Format-SwByteSize (5 * $script:Gb))))
         $clean | Should -Match '\b1234\b'
         $clean | Should -Match 'User essentials'
         $clean | Should -Match 'Browser caches'
-        $clean | Should -Match ([regex]::Escape((Format-ByteSize (4 * $script:Gb))))
+        $clean | Should -Match ([regex]::Escape((Format-SwByteSize (4 * $script:Gb))))
         $clean | Should -Match '\b1134\b'
     }
 
@@ -331,7 +331,7 @@ Describe 'ConvertTo-SweeprCheckHtml content' {
             $at | Should -BeGreaterThan $last -Because 'the order of the result is kept'
             $last = $at
         }
-        $details | Should -Match ([regex]::Escape((Format-ByteSize 20MB)))
+        $details | Should -Match ([regex]::Escape((Format-SwByteSize 20MB)))
     }
 
     It 'Shows at most 20 paths per list even when given more' {
@@ -364,8 +364,8 @@ Describe 'ConvertTo-SweeprCheckHtml content' {
     It 'Shows the system health values' {
         $system = Get-Section $script:Html 'system'
         $system | Should -Match 'C:'
-        $system | Should -Match ([regex]::Escape((Format-ByteSize (125 * $script:Gb))))
-        $system | Should -Match ([regex]::Escape((Format-ByteSize (500 * $script:Gb))))
+        $system | Should -Match ([regex]::Escape((Format-SwByteSize (125 * $script:Gb))))
+        $system | Should -Match ([regex]::Escape((Format-SwByteSize (500 * $script:Gb))))
         $system | Should -Match '62\.5'
         $system | Should -Match '5\.2'
         $system | Should -Match 'KB5000001'
@@ -389,7 +389,7 @@ Describe 'ConvertTo-SweeprCheckHtml content' {
 
     It 'Shows the projects: total, count, top paths in one details element' {
         $projects = Get-Section $script:Html 'projects'
-        $projects | Should -Match ([regex]::Escape((Format-ByteSize (2 * $script:Gb))))
+        $projects | Should -Match ([regex]::Escape((Format-SwByteSize (2 * $script:Gb))))
         $projects | Should -Match '\b2\b'
         ([regex]::Matches($projects, '(?i)<details[\s>]')).Count | Should -Be 1
         $details = [regex]::Match($projects, '(?is)<details[\s>].*?</details>').Value
@@ -707,13 +707,13 @@ Describe 'Invoke-SweeprCheckReport' {
 
     It 'Changes nothing but the report file' {
         $before = @(Get-ChildItem -LiteralPath $TestDrive -Recurse -Force | ForEach-Object { $_.FullName })
-        $savedDry = Test-DryRunMode
+        $savedDry = Test-SwDryRunMode
         $savedOplog = $env:SWEEPR_NO_OPLOG
         $out = Invoke-SweeprCheckReport -Result (New-TestResult)
         $after = @(Get-ChildItem -LiteralPath $TestDrive -Recurse -Force | ForEach-Object { $_.FullName })
         @($after | Where-Object { $before -notcontains $_ }) | Should -Be @($out)
         @($before | Where-Object { $after -notcontains $_ }).Count | Should -Be 0
-        Test-DryRunMode | Should -Be $savedDry
+        Test-SwDryRunMode | Should -Be $savedDry
         $env:SWEEPR_NO_OPLOG | Should -Be $savedOplog
         Should -Invoke Invoke-WebRequest -Times 0 -Exactly
         Should -Invoke Invoke-RestMethod -Times 0 -Exactly

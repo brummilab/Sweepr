@@ -413,7 +413,7 @@ BeforeAll {
             $script:RawText.Add($joined)
             $script:Timeline.Add('TEXT|' + $joined)
         }
-        Mock Write-SweeprOperation { $script:Ops.Add([pscustomobject]@{ Action = $Action; Path = $Path; Detail = $Detail }) }
+        Mock Write-SwOperation { $script:Ops.Add([pscustomobject]@{ Action = $Action; Path = $Path; Detail = $Detail }) }
     }
     # Everything a code path wrote, with colors removed: writer lines, diagnostic lines and host lines.
     function script:Get-AllText { (@($script:Log) + @($script:Diag) + @($script:HostLines)) -join "`n" }

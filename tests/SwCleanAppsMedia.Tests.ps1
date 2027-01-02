@@ -1,6 +1,6 @@
 # Sweepr - tests for Clear-SwGameMedia in lib\clean\apps.ps1, the opt-in section "Game media (>Nd old)": the title
 # and the cutoff, the roots and the extension sets of the table, one removal call per file with a fresh age check,
-# the folders that are never chosen, links and placeholders, incomplete searches, the preview and the old name.
+# the folders that are never chosen, links and placeholders, incomplete searches and the preview.
 #
 # The rule numbers in the test names (CD-, CA-, S- and so on) number the rules and the safety invariants
 # of the behavior of the developer tool and application cleanup; each rule and invariant has at least one test.
@@ -12,7 +12,6 @@
 #       Start-SwSection "Game media (>Nd old)", one Get-SwBoundedFileScan -Root -Extensions -OlderThan per root of the
 #       table, one Remove-SwItems -Paths @(<file>) -Description '<Name> (>Nd)' -CanRemove <block> per delivered file,
 #       Stop-SwSection; Get-Date is read once; a negative number opens and closes the section and does nothing else
-#   Old name: Clear-GameMediaFiles -DaysOld (position 0, default 90)
 #
 # Seams used with Mock: Get-SwBoundedFileScan (spy with answers per root, or the real search over files below $TestDrive),
 # Remove-SwItems (spy; the real helper in the end-to-end cases), Get-Date (fixed, counted), Test-Path (must not be
@@ -784,13 +783,13 @@ Describe 'CA-8 Clear-SwGameMedia: section, cutoff and roots' {
         foreach ($call in @($script:ScanCalls | Where-Object { $_.Root -like '*Videos*' })) { Test-SameOrUnder $call.Root $bracket | Should -BeTrue -Because $call.Root }
     }
 
-    It 'CD-4 throws nothing and scans nothing when the cutoff cannot be computed: 2147483647 days, also through the old name' {
+    It 'CD-4 throws nothing and scans nothing when the cutoff cannot be computed: 2147483647 days, also by position' {
         { Clear-SwGameMedia -DaysOld 2147483647 } | Should -Not -Throw
         @($script:Sections) | Should -Be @('start:Game media (>2147483647d old)', 'stop')
         $script:ScanCalls.Count | Should -Be 0
         @(Get-MediaCalls).Count | Should -Be 0
         $script:Sections.Clear()
-        { Clear-GameMediaFiles 2147483647 } | Should -Not -Throw
+        { Clear-SwGameMedia 2147483647 } | Should -Not -Throw
         @($script:Sections) | Should -Be @('start:Game media (>2147483647d old)', 'stop')
         (Invoke-Captured { Clear-SwGameMedia -DaysOld 2147483647 }).Count | Should -Be 0
     }
@@ -1145,26 +1144,5 @@ Describe 'CA-11 the preview and the real run of the game media with the real rem
         [System.IO.File]::Exists($script:Clip) | Should -BeTrue
         Invoke-SwAppCleanup -IncludeGameMedia
         [System.IO.File]::Exists($script:Clip) | Should -BeFalse
-    }
-}
-
-Describe 'The old name Clear-GameMediaFiles' {
-    BeforeEach {
-        Set-StrictMode -Version Latest
-        $ErrorActionPreference = 'Stop'
-        Initialize-Case -NoNet
-    }
-    AfterEach { Stop-Case }
-
-    It 'Old name keeps DaysOld (int, position 0, default 90), has no CmdletBinding, is no alias and calls Clear-SwGameMedia -DaysOld once' {
-        (Get-ParamLine 'Clear-GameMediaFiles' 'DaysOld') | Should -Be 'DaysOld|System.Int32|pos=0|mandatory=False|default=90'
-        (Get-Command -Name Clear-GameMediaFiles).CommandType | Should -Be 'Function'
-        (Get-Command -Name Clear-GameMediaFiles).CmdletBinding | Should -BeFalse
-        $script:Seen = [System.Collections.Generic.List[int]]::new()
-        Mock Clear-SwGameMedia { $script:Seen.Add($DaysOld) }
-        Clear-GameMediaFiles 12
-        Clear-GameMediaFiles -DaysOld 34
-        Clear-GameMediaFiles
-        @($script:Seen) | Should -Be @(12, 34, 90)
     }
 }

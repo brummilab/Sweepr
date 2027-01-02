@@ -1257,24 +1257,6 @@ function Get-SwPurgePreview {
     }
 }
 
-# The old name of the preview, kept as a function (not an alias, so that a mock of either name behaves)
-# until sw check calls the new one. It forwards only the parameters that were given, so that no
-# -SearchPaths means the standard folders.
-function Get-SweeprPurgePreview {
-    [CmdletBinding()]
-    param(
-        [string[]]$SearchPaths,
-        [int]$MaxDepth = 4,
-        [int]$MaxSecondsPerRoot = 15,
-        [int]$MaxTotalSeconds = 120,
-        [int]$MaxSizeFiles = 50000
-    )
-
-    $forward = @{}
-    foreach ($key in @($PSBoundParameters.Keys)) { $forward[$key] = $PSBoundParameters[$key] }
-    Get-SwPurgePreview @forward
-}
-
 $script:SWEEPR_CLEAN_PROJECTS_LOADED = $true
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest

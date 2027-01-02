@@ -343,37 +343,6 @@ function Invoke-SwUserCleanup {
     finally { Stop-SwSection }
 }
 
-# ============================================================================
-# Old names, kept as forwarding functions (not aliases, so a test mock of either name behaves) until
-# the callers move to the new ones. The switches of the removed targets are accepted and do nothing.
-# ============================================================================
-
-function Invoke-UserCleanup {
-    param(
-        [Parameter(Position = 0)][int]$TempDaysOld = 7,
-        [Parameter(Position = 1)][int]$DownloadsDaysOld = 30,
-        [Parameter(Position = 2)][int]$LogDaysOld = 7,
-        [switch]$IncludeDownloads,
-        [switch]$IncludeRecycleBin
-    )
-    Invoke-SwUserCleanup -TempDaysOld $TempDaysOld -LogDaysOld $LogDaysOld
-}
-
-function Clear-UserTempFiles {
-    param([Parameter(Position = 0)][int]$DaysOld = 7)
-    Clear-SwUserTempFiles @PSBoundParameters
-}
-
-function Clear-ErrorReports {
-    param([Parameter(Position = 0)][int]$DaysOld = 7)
-    Clear-SwErrorReports @PSBoundParameters
-}
-
-function Clear-UserLogs {
-    param([Parameter(Position = 0)][int]$DaysOld = 7)
-    Clear-SwUserLogs @PSBoundParameters
-}
-
 # Other modules rely on these for the rest of their run.
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'

@@ -6,18 +6,16 @@
 # The other clean test files are SwCleanMain, SwCleanRun, SwCleanEditor (the command script),
 # SwCleanUser, SwCleanCaches, SwCleanSystem (the sections) and SwCleanSafety (static and cross checks).
 #
-# Interface pinned here (new names; each old name that still has a caller stays as a forwarding
-# function, not an alias; Get-SweeprCacheProfiles has no forwarder):
+# Interface pinned here:
 #   Test-SwCacheOwnerIdle -Names [-LockPath]                       one [bool], never throws
 #   Clear-SwAppCache -Path -Description -Processes [-LockPath]     nothing to the pipeline, never throws
 #   Get-SwCacheProfiles -Root                                      zero or more [System.IO.DirectoryInfo], one by one
-#   Old names: Test-SweeprCacheOwnerIdle, Clear-SweeprAppCache
 #
 # Seams used with Mock: Get-Process (one call per owner evaluation), Get-SwPathSnapshot and
 # Test-SwPathSnapshot (substitute objects, as the real ones give nothing on this host), Test-SwSafePath,
 # Test-SwCacheOwnerIdle, Clear-SwDirectoryContents, Get-Item (the profile read), Get-SwValidatedTreeSize
 # (a hook between measuring and removing), Add-SwNotMeasured, the writers of the log module and
-# Write-SweeprOperation (the operations log writer the helpers use).
+# Write-SwOperation (the operations log writer the helpers use).
 #
 # Platform notes:
 #   - Paths are built from $TestDrive with the separator of the host (host paths).
@@ -323,7 +321,7 @@ BeforeAll {
         Mock Start-SwSection { $script:Sections.Add('start:' + $Title) }
         Mock Stop-SwSection { $script:Sections.Add('stop') }
         Mock Add-SwNotMeasured { $script:NotMeasured.Add([pscustomobject]@{ Name = $Name; Reason = $Reason }) }
-        Mock Write-SweeprOperation { $script:Ops.Add([pscustomobject]@{ Action = $Action; Path = $Path; Detail = $Detail }) }
+        Mock Write-SwOperation { $script:Ops.Add([pscustomobject]@{ Action = $Action; Path = $Path; Detail = $Detail }) }
         $script:Ops = [System.Collections.Generic.List[object]]::new()
     }
     # All text a code path wrote: writer lines and host lines.
@@ -554,7 +552,7 @@ AfterAll {
 }
 
 # ============================================================================
-# Interface and old names
+# Interface
 # ============================================================================
 
 Describe 'cache_guard.ps1 interface' {
@@ -563,11 +561,11 @@ Describe 'cache_guard.ps1 interface' {
         $ErrorActionPreference = 'Stop'
     }
 
-    It 'defines the three shared functions and the two forwarding names' {
-        Assert-Defined @('Test-SwCacheOwnerIdle', 'Clear-SwAppCache', 'Get-SwCacheProfiles', 'Test-SweeprCacheOwnerIdle', 'Clear-SweeprAppCache')
+    It 'defines the three shared functions' {
+        Assert-Defined @('Test-SwCacheOwnerIdle', 'Clear-SwAppCache', 'Get-SwCacheProfiles')
     }
 
-    It 'CL-25 gives Get-SweeprCacheProfiles no forwarder' {
+    It 'CL-25 defines no Get-SweeprCacheProfiles' {
         Assert-Defined @('Get-SwCacheProfiles')
         Get-Command -Name Get-SweeprCacheProfiles -CommandType Function -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
     }
@@ -590,55 +588,6 @@ Describe 'cache_guard.ps1 interface' {
 
     It 'CL-25 Get-SwCacheProfiles takes Root (string)' {
         (Get-ParamLine 'Get-SwCacheProfiles' 'Root').StartsWith('Root|System.String|') | Should -BeTrue
-    }
-
-    It 'keeps the old signature of Test-SweeprCacheOwnerIdle (Names at 0, LockPath at 1 with an empty default)' {
-        (Get-ParamLine 'Test-SweeprCacheOwnerIdle' 'Names') | Should -Be 'Names|System.String[]|pos=0|mandatory=False|default='
-        (Get-ParamLine 'Test-SweeprCacheOwnerIdle' 'LockPath') | Should -Be "LockPath|System.String|pos=1|mandatory=False|default=''"
-    }
-
-    It 'keeps the old signature of Clear-SweeprAppCache (positions 0 to 3, LockPath default empty)' {
-        (Get-ParamLine 'Clear-SweeprAppCache' 'Path') | Should -Be 'Path|System.String|pos=0|mandatory=False|default='
-        (Get-ParamLine 'Clear-SweeprAppCache' 'Description') | Should -Be 'Description|System.String|pos=1|mandatory=False|default='
-        (Get-ParamLine 'Clear-SweeprAppCache' 'Processes') | Should -Be 'Processes|System.String[]|pos=2|mandatory=False|default='
-        (Get-ParamLine 'Clear-SweeprAppCache' 'LockPath') | Should -Be "LockPath|System.String|pos=3|mandatory=False|default=''"
-    }
-}
-
-Describe 'cache_guard.ps1 forwarders' {
-    BeforeEach {
-        Set-StrictMode -Version Latest
-        $ErrorActionPreference = 'Stop'
-        Initialize-Case
-    }
-    AfterEach { Stop-Case }
-
-    It 'Test-SweeprCacheOwnerIdle calls Test-SwCacheOwnerIdle once with what was given and returns its answer' {
-        $script:Seen = [System.Collections.Generic.List[object]]::new()
-        Mock Test-SwCacheOwnerIdle { $script:Seen.Add([pscustomobject]@{ Names = @($Names); LockPath = $LockPath }); $true }
-        $answer = Test-SweeprCacheOwnerIdle @('Example', 'Other') (P $script:Work 'lock')
-        $answer | Should -BeTrue
-        $script:Seen.Count | Should -Be 1
-        $script:Seen[0].Names | Should -Be @('Example', 'Other')
-        $script:Seen[0].LockPath | Should -BeExactly (P $script:Work 'lock')
-    }
-
-    It 'Test-SweeprCacheOwnerIdle returns a $false answer unchanged' {
-        Mock Test-SwCacheOwnerIdle { $false }
-        $answer = @(Test-SweeprCacheOwnerIdle -Names @('Example'))
-        $answer.Count | Should -Be 1
-        $answer[0] | Should -BeFalse
-    }
-
-    It 'Clear-SweeprAppCache calls Clear-SwAppCache once with what was given' {
-        $script:Seen = [System.Collections.Generic.List[object]]::new()
-        Mock Clear-SwAppCache { $script:Seen.Add([pscustomobject]@{ Path = $Path; Description = $Description; Processes = @($Processes); LockPath = $LockPath }) }
-        Clear-SweeprAppCache (P $script:Work 'cache') 'Example cache' @('example') (P $script:Work 'lock')
-        $script:Seen.Count | Should -Be 1
-        $script:Seen[0].Path | Should -BeExactly (P $script:Work 'cache')
-        $script:Seen[0].Description | Should -BeExactly 'Example cache'
-        $script:Seen[0].Processes | Should -Be @('example')
-        $script:Seen[0].LockPath | Should -BeExactly (P $script:Work 'lock')
     }
 }
 

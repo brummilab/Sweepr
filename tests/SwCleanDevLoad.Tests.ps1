@@ -1,6 +1,6 @@
 # Sweepr - tests for loading lib\clean\dev.ps1: dot-sourcing, the markers and the script variable
 # $script:SweeprSkipExternalTools, dependencies from the folder of the file, no side effects, no variables in
-# the scope of the caller, and the old names (forwarding functions) of the developer tool functions.
+# the scope of the caller.
 #
 # The rule numbers in the test names (CD-, CA-, S- and so on) number the rules and the safety invariants
 # of the behavior of the developer tool and application cleanup; each rule and invariant has at least one test.
@@ -10,15 +10,9 @@
 # Interface pinned here (lib\clean\dev.ps1):
 #   $script:SWEEPR_CLEAN_DEV_LOADED         marker; set to $false, the next load defines everything again
 #   $script:SweeprSkipExternalTools         created as $false by the first load when it does not exist, never changed by a later load
-#   Old names, kept as forwarding functions (no aliases) with the old parameter lists:
-#     Invoke-DevToolsCleanup, Clear-NpmCache, Clear-NodeBuildCaches, Clear-PythonCaches, Clear-DotNetDevCaches,
-#     Clear-GoCaches, Clear-MiseCache, Clear-ElixirCaches, Clear-HaskellCaches, Clear-OCamlCaches, Clear-CloudCliCaches,
-#     Clear-EditorCaches, Clear-IdeCaches, Invoke-SweeprOwnerCacheCleanup, Get-SweeprOwnerCachePath,
-#     Invoke-SweeprOwnerProcess, Get-FilesWithinBudget (the last one is covered in SwCleanDevScan)
 #
-# Seams used with Mock: the new functions behind the forwarding functions. Loading is checked in child
-# PowerShell processes, so that the state of this session does not matter; they run with -NonInteractive,
-# without input, and with the environment variables pointing below $TestDrive.
+# Loading is checked in child PowerShell processes, so that the state of this session does not matter;
+# they run with -NonInteractive, without input, and with the environment variables pointing below $TestDrive.
 #
 # Platform notes:
 #   - Tests marked [W] need real Windows. They are meant to fail on Linux and belong in
@@ -26,22 +20,6 @@
 #   - Non-ASCII text is built from code points, so this file stays ASCII.
 
 BeforeDiscovery {
-    # Old name, new name.
-    $script:Forwards = @(
-        @{ Old = 'Invoke-DevToolsCleanup'; New = 'Invoke-SwDevCleanup' }
-        @{ Old = 'Clear-NpmCache'; New = 'Clear-SwNpmFamilyCaches' }
-        @{ Old = 'Clear-NodeBuildCaches'; New = 'Clear-SwNodeBuildCaches' }
-        @{ Old = 'Clear-PythonCaches'; New = 'Clear-SwPythonCaches' }
-        @{ Old = 'Clear-DotNetDevCaches'; New = 'Clear-SwDotNetCaches' }
-        @{ Old = 'Clear-GoCaches'; New = 'Clear-SwGoCaches' }
-        @{ Old = 'Clear-MiseCache'; New = 'Clear-SwMiseCache' }
-        @{ Old = 'Clear-ElixirCaches'; New = 'Clear-SwElixirCaches' }
-        @{ Old = 'Clear-HaskellCaches'; New = 'Clear-SwHaskellCaches' }
-        @{ Old = 'Clear-OCamlCaches'; New = 'Clear-SwOCamlCaches' }
-        @{ Old = 'Clear-CloudCliCaches'; New = 'Clear-SwCloudCliCaches' }
-        @{ Old = 'Clear-EditorCaches'; New = 'Clear-SwEditorCaches' }
-        @{ Old = 'Clear-IdeCaches'; New = 'Clear-SwIdeCaches' }
-    )
     $script:GoneNames = @(
         @{ Name = 'Clear-RustCaches' }, @{ Name = 'Clear-DockerCaches' }, @{ Name = 'Clear-GitCaches' }
         @{ Name = 'Clear-SwRustCaches' }, @{ Name = 'Clear-SwDockerCaches' }, @{ Name = 'Clear-SwGitCaches' }
@@ -741,7 +719,7 @@ Describe 'CD-1 loading dev.ps1' {
     }
 }
 
-Describe 'Old names of the developer tool functions are forwarding functions' {
+Describe 'Developer tool groups that are not offered' {
     BeforeEach {
         Set-StrictMode -Version Latest
         $ErrorActionPreference = 'Stop'
@@ -749,92 +727,7 @@ Describe 'Old names of the developer tool functions are forwarding functions' {
     }
     AfterEach { Stop-Case }
 
-    It 'Old name <Old> is a function with no parameters and no CmdletBinding, not an alias, and calls <New> once' -ForEach $script:Forwards {
-        (Get-Command -Name $Old -ErrorAction Stop).CommandType | Should -Be 'Function'
-        @(Get-Alias -Name $Old -ErrorAction SilentlyContinue).Count | Should -Be 0
-        (Get-Command -Name $Old).CmdletBinding | Should -BeFalse
-        (Get-ParamCount $Old) | Should -Be 0
-        $script:Forwarded = [System.Collections.Generic.List[string]]::new()
-        Mock $New ([scriptblock]::Create('$script:Forwarded.Add(' + [char]39 + $New + [char]39 + ')'))
-        $out = Invoke-Captured { & $Old }
-        $out.Count | Should -Be 0
-        $script:Forwarded.Count | Should -Be 1
-        $script:Forwarded[0] | Should -Be $New
-    }
-
-    It 'Old name gives the return value of the new function back unchanged: Invoke-DevToolsCleanup passes it on' {
-        $script:Marker = [pscustomobject]@{ Name = 'same' }
-        Mock Invoke-SwDevCleanup { $script:Marker }
-        $result = Invoke-DevToolsCleanup
-        [object]::ReferenceEquals($result, $script:Marker) | Should -BeTrue
-    }
-
-    It 'Old name Invoke-SweeprOwnerCacheCleanup keeps Name, Query, Arguments and Description at positions 0 to 3 without defaults' {
-        (Get-ParamLine 'Invoke-SweeprOwnerCacheCleanup' 'Name') | Should -Be 'Name|System.String|pos=0|mandatory=False|default='
-        (Get-ParamLine 'Invoke-SweeprOwnerCacheCleanup' 'Query') | Should -Be 'Query|System.String[]|pos=1|mandatory=False|default='
-        (Get-ParamLine 'Invoke-SweeprOwnerCacheCleanup' 'Arguments') | Should -Be 'Arguments|System.String[]|pos=2|mandatory=False|default='
-        (Get-ParamLine 'Invoke-SweeprOwnerCacheCleanup' 'Description') | Should -Be 'Description|System.String|pos=3|mandatory=False|default='
-        (Get-ParamCount 'Invoke-SweeprOwnerCacheCleanup') | Should -Be 4
-        (Get-Command -Name Invoke-SweeprOwnerCacheCleanup).CmdletBinding | Should -BeFalse
-    }
-
-    It 'Old name Invoke-SweeprOwnerCacheCleanup calls Invoke-SwOwnerCacheCleanup once with the four bound values' {
-        $script:Seen = [System.Collections.Generic.List[object]]::new()
-        Mock Invoke-SwOwnerCacheCleanup { $script:Seen.Add([pscustomobject]@{ Name = $Name; Query = @($Query); Arguments = @($Arguments); Description = $Description }) }
-        Invoke-SweeprOwnerCacheCleanup 'npm' @('config', 'get', 'cache') @('cache', 'clean', '--force') 'npm cache'
-        $script:Seen.Count | Should -Be 1
-        $script:Seen[0].Name | Should -Be 'npm'
-        ($script:Seen[0].Query -join ' ') | Should -Be 'config get cache'
-        ($script:Seen[0].Arguments -join ' ') | Should -Be 'cache clean --force'
-        $script:Seen[0].Description | Should -Be 'npm cache'
-    }
-
-    It 'Old name Get-SweeprOwnerCachePath keeps Name and Arguments at positions 0 and 1 and gives the string of the new function back' {
-        (Get-ParamLine 'Get-SweeprOwnerCachePath' 'Name') | Should -Be 'Name|System.String|pos=0|mandatory=False|default='
-        (Get-ParamLine 'Get-SweeprOwnerCachePath' 'Arguments') | Should -Be 'Arguments|System.String[]|pos=1|mandatory=False|default='
-        (Get-ParamCount 'Get-SweeprOwnerCachePath') | Should -Be 2
-        $script:Seen = [System.Collections.Generic.List[object]]::new()
-        Mock Get-SwOwnerCachePath { $script:Seen.Add([pscustomobject]@{ Name = $Name; Arguments = @($Arguments) }); (P $script:Work 'npm-cache') }
-        $result = Get-SweeprOwnerCachePath 'npm' @('config', 'get', 'cache')
-        $result | Should -BeExactly (P $script:Work 'npm-cache')
-        $script:Seen.Count | Should -Be 1
-        $script:Seen[0].Name | Should -Be 'npm'
-        ($script:Seen[0].Arguments -join ' ') | Should -Be 'config get cache'
-    }
-
-    It 'Old name Get-SweeprOwnerCachePath gives $null back when the new function does' {
-        Mock Get-SwOwnerCachePath { $null }
-        $null -eq (Get-SweeprOwnerCachePath 'npm' @('x')) | Should -BeTrue
-    }
-
-    It 'Old name Invoke-SweeprOwnerProcess keeps Name, Arguments, TimeoutSeconds (default 5) and Outcome at positions 0 to 3' {
-        (Get-ParamLine 'Invoke-SweeprOwnerProcess' 'Name') | Should -Be 'Name|System.String|pos=0|mandatory=False|default='
-        (Get-ParamLine 'Invoke-SweeprOwnerProcess' 'Arguments') | Should -Be 'Arguments|System.String[]|pos=1|mandatory=False|default='
-        (Get-ParamLine 'Invoke-SweeprOwnerProcess' 'TimeoutSeconds') | Should -Be 'TimeoutSeconds|System.Int32|pos=2|mandatory=False|default=5'
-        (Get-ParamLine 'Invoke-SweeprOwnerProcess' 'Outcome') | Should -Be 'Outcome|System.Collections.Hashtable|pos=3|mandatory=False|default=$null'
-        (Get-ParamCount 'Invoke-SweeprOwnerProcess') | Should -Be 4
-    }
-
-    It 'Old name Invoke-SweeprOwnerProcess calls Invoke-SwOwnerCommand once without -Mutation and passes -Outcome only when given' {
-        $script:Seen = [System.Collections.Generic.List[object]]::new()
-        Mock Invoke-SwOwnerCommand {
-            $script:Seen.Add([pscustomobject]@{ Name = $Name; Arguments = @($Arguments); TimeoutSeconds = $TimeoutSeconds; Mutation = [bool]$Mutation; Bound = @($PesterBoundParameters.Keys) })
-            [pscustomobject]@{ Output = 'x' }
-        }
-        $outcome = @{ Reason = '' }
-        $result = Invoke-SweeprOwnerProcess 'npm' @('config', 'get', 'cache') 9 $outcome
-        $result.Output | Should -Be 'x'
-        $null = Invoke-SweeprOwnerProcess 'npm' @('a')
-        $script:Seen.Count | Should -Be 2
-        $script:Seen[0].Mutation | Should -BeFalse
-        $script:Seen[0].TimeoutSeconds | Should -Be 9
-        $script:Seen[0].Bound | Should -Contain 'Outcome'
-        $script:Seen[1].Mutation | Should -BeFalse
-        $script:Seen[1].TimeoutSeconds | Should -Be 5
-        $script:Seen[1].Bound | Should -Not -Contain 'Outcome'
-    }
-
-    It 'Old name CD-9 gives no function and no forwarding function for Rust, Docker, Git, JetBrains, JVM or Cabal: <Name>' -ForEach $script:GoneNames {
+    It 'CD-9 gives no function for Rust, Docker, Git, JetBrains, JVM or Cabal: <Name>' -ForEach $script:GoneNames {
         $null -eq (Get-Command -Name $Name -ErrorAction SilentlyContinue) | Should -BeTrue
     }
 }

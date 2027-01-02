@@ -871,7 +871,7 @@ Describe 'S-1 S-3 S-4 S-5 S-13 the forbidden list over <Name>' -ForEach $script:
         Assert-NoViolations (Find-Commands $script:Ast @('Write-Host', 'Write-Output', 'Write-Warning', 'Write-Error', 'Write-Verbose', 'Write-Information', 'Out-Host', 'Out-Default', 'Write-Progress', 'Clear-Host', 'Read-Host', 'Write-Debug'))
     }
 
-    It 'S-13 sets no alias: the old names are functions' {
+    It 'S-13 sets no alias' {
         Assert-NoViolations (Find-Commands $script:Ast @('Set-Alias', 'New-Alias', 'sal', 'nal'))
     }
 

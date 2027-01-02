@@ -1,7 +1,7 @@
 # Sweepr - tests for the search of the purge command in lib\clean\projects.ps1: the walk below a search folder
 # (depth, folders that are never entered, links, unreadable folders, time limits), the project files, outer and
 # inner projects, the result object of Get-SwPurgePreview (fields, sorting, sums), the preview as data for
-# sw check (only reads, old name), "recent" (Get-SwPurgeChangeState, Get-SwPurgeNow, the budget per project)
+# sw check (only reads), "recent" (Get-SwPurgeChangeState, Get-SwPurgeNow, the budget per project)
 # and the effect of the time limits per phase.
 #
 # The rule numbers in the test names (PU-, S-) number the rules and the safety invariants of the purge
@@ -353,7 +353,7 @@ BeforeAll {
             $script:RawText.Add($joined)
             $script:Timeline.Add('TEXT|' + $joined)
         }
-        Mock Write-SweeprOperation { $script:Ops.Add([pscustomobject]@{ Action = $Action; Path = $Path; Detail = $Detail }) }
+        Mock Write-SwOperation { $script:Ops.Add([pscustomobject]@{ Action = $Action; Path = $Path; Detail = $Detail }) }
     }
     # Everything a code path wrote, with colors removed: writer lines, diagnostic lines and host lines.
     function script:Get-AllText { (@($script:Log) + @($script:Diag) + @($script:HostLines)) -join "`n" }
@@ -1247,15 +1247,6 @@ Describe 'Get-SwPurgePreview result' {
         $null = Get-Preview @($script:Base)
         $script:Clock | Should -Be 1
     }
-
-    It 'PU-25 the old preview name finds the same as the new one' {
-        $null = New-Project $script:Base 'app'
-        Set-AgeAll $script:Base 30
-        $old = Get-SweeprPurgePreview -SearchPaths @($script:Base)
-        $new = Get-SwPurgePreview -SearchPaths @($script:Base)
-        @($old.Projects | ForEach-Object { $_.Path }) | Should -Be @($new.Projects | ForEach-Object { $_.Path })
-        $old.TotalBytes | Should -Be $new.TotalBytes
-    }
 }
 
 # ============================================================================
@@ -1278,7 +1269,7 @@ Describe 'the preview as data for sw check' {
         $listing = Get-Listing $script:Base
         foreach ($name in 'Remove-Item', 'New-Item', 'Set-Content', 'Add-Content', 'Out-File', 'Move-Item', 'Copy-Item', 'Rename-Item', 'Start-Process',
             'Stop-Process', 'Set-ItemProperty', 'Clear-Host', 'Read-Host', 'Remove-SwItem', 'Remove-SwItems', 'Clear-SwDirectoryContents',
-            'Remove-SwOldFiles', 'Remove-SwDirectoryTree', 'Remove-SwTreeEntry', 'Write-SweeprOperation', 'Write-SwOperation') {
+            'Remove-SwOldFiles', 'Remove-SwDirectoryTree', 'Remove-SwTreeEntry', 'Write-SwOperation') {
             Mock -CommandName $name -MockWith { throw 'a command that changes something was called' }
         }
         $result = Get-SwPurgePreview -SearchPaths @($script:Base)
@@ -1306,13 +1297,6 @@ Describe 'the preview as data for sw check' {
         $result = Get-SwPurgePreview
         @($result.Roots | ForEach-Object { Fold $_.Path }) | Should -Be @((Fold $empty))
         @($result.Projects).Count | Should -Be 0
-    }
-
-    It 'PU-26 the old name Get-SweeprPurgePreview without -SearchPaths asks Get-SwPurgePreview without -SearchPaths' {
-        $script:Seen = [System.Collections.Generic.List[string]]::new()
-        Mock Get-SwPurgePreview { $script:Seen.Add((@($PesterBoundParameters.Keys | Sort-Object) -join ',')); [pscustomobject]@{ Projects = @() } }
-        $null = Get-SweeprPurgePreview -MaxDepth 4 -MaxSecondsPerRoot 15 -MaxTotalSeconds 120 -MaxSizeFiles 50000
-        $script:Seen[0] | Should -BeExactly 'MaxDepth,MaxSecondsPerRoot,MaxSizeFiles,MaxTotalSeconds'
     }
 }
 

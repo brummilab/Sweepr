@@ -287,31 +287,4 @@ function Invoke-SwAppCleanup {
     }
 }
 
-# ============================================================================
-# Old names, kept as forwarding functions (not aliases, so a test mock of either name behaves) until the
-# callers move to the new ones. The switch of the removed search for orphaned application data is
-# accepted and does nothing.
-# ============================================================================
-
-function Invoke-AppCleanup {
-    param(
-        [switch]$IncludeOrphaned,
-        [switch]$IncludeGameMedia,
-        [int]$GameMediaDaysOld = 90
-    )
-    $null = $IncludeOrphaned
-    Invoke-SwAppCleanup -IncludeGameMedia:$IncludeGameMedia -GameMediaDaysOld $GameMediaDaysOld
-}
-
-function Clear-OfficeCache { Clear-SwOfficeCache }
-function Clear-OneDriveCache { Clear-SwOneDriveCache }
-function Clear-GoogleDriveCache { Clear-SwGoogleDriveCache }
-function Clear-AdobeData { Clear-SwAdobeCaches }
-function Clear-GamingPlatformCaches { Clear-SwGamePlatformCaches }
-
-function Clear-GameMediaFiles {
-    param([int]$DaysOld = 90)
-    Clear-SwGameMedia -DaysOld $DaysOld
-}
-
 $script:SWEEPR_CLEAN_APPS_LOADED = $true

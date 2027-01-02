@@ -335,7 +335,7 @@ BeforeAll {
         Mock Start-SwSection { $script:Sections.Add('start:' + $Title) }
         Mock Stop-SwSection { $script:Sections.Add('stop') }
         Mock Add-SwNotMeasured { $script:NotMeasured.Add([pscustomobject]@{ Name = $Name; Reason = $Reason }) }
-        Mock Write-SweeprOperation { $script:Ops.Add([pscustomobject]@{ Action = $Action; Path = $Path; Detail = $Detail }) }
+        Mock Write-SwOperation { $script:Ops.Add([pscustomobject]@{ Action = $Action; Path = $Path; Detail = $Detail }) }
         $script:Ops = [System.Collections.Generic.List[object]]::new()
     }
     # All text a code path wrote: writer lines and host lines.
@@ -711,7 +711,7 @@ Describe 'Start-SwCleanRun state and runner' {
     }
 
     It 'CL-15 gives 0 when single targets failed in the operations log' {
-        $script:RunnerBehavior = { Write-SweeprOperation -Action 'FAILED' -Path 'x' -Detail 'y'; Write-SweeprOperation -Action 'SKIPPED' -Path 'z' -Detail 'w' }
+        $script:RunnerBehavior = { Write-SwOperation -Action 'FAILED' -Path 'x' -Detail 'y'; Write-SwOperation -Action 'SKIPPED' -Path 'z' -Detail 'w' }
         (@(Start-SwCleanRun -IsDryRun $false))[0] | Should -Be 0
     }
 

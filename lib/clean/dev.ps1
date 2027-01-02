@@ -1195,64 +1195,6 @@ function Invoke-SwDevCleanup {
     }
 }
 
-# ============================================================================
-# Old names, kept as forwarding functions (not aliases, so a test mock of either name behaves) until the
-# callers move to the new ones.
-# ============================================================================
-
-function Invoke-DevToolsCleanup { Invoke-SwDevCleanup }
-function Clear-NpmCache { Clear-SwNpmFamilyCaches }
-function Clear-NodeBuildCaches { Clear-SwNodeBuildCaches }
-function Clear-PythonCaches { Clear-SwPythonCaches }
-function Clear-DotNetDevCaches { Clear-SwDotNetCaches }
-function Clear-GoCaches { Clear-SwGoCaches }
-function Clear-MiseCache { Clear-SwMiseCache }
-function Clear-ElixirCaches { Clear-SwElixirCaches }
-function Clear-HaskellCaches { Clear-SwHaskellCaches }
-function Clear-OCamlCaches { Clear-SwOCamlCaches }
-function Clear-CloudCliCaches { Clear-SwCloudCliCaches }
-function Clear-EditorCaches { Clear-SwEditorCaches }
-function Clear-IdeCaches { Clear-SwIdeCaches }
-
-function Invoke-SweeprOwnerCacheCleanup {
-    param(
-        [string]$Name,
-        [string[]]$Query,
-        [string[]]$Arguments,
-        [string]$Description
-    )
-    Invoke-SwOwnerCacheCleanup @PSBoundParameters
-}
-
-function Get-SweeprOwnerCachePath {
-    param(
-        [string]$Name,
-        [string[]]$Arguments
-    )
-    Get-SwOwnerCachePath @PSBoundParameters
-}
-
-function Invoke-SweeprOwnerProcess {
-    param(
-        [string]$Name,
-        [string[]]$Arguments,
-        [int]$TimeoutSeconds = 5,
-        [hashtable]$Outcome = $null
-    )
-    if ($PSBoundParameters.ContainsKey('Outcome')) { Invoke-SwOwnerCommand -Name $Name -Arguments $Arguments -TimeoutSeconds $TimeoutSeconds -Outcome $Outcome }
-    else { Invoke-SwOwnerCommand -Name $Name -Arguments $Arguments -TimeoutSeconds $TimeoutSeconds }
-}
-
-function Get-FilesWithinBudget {
-    param(
-        [string]$Root,
-        [string]$Filter,
-        [int]$TimeoutSeconds = 15
-    )
-    if ([string]::IsNullOrEmpty($Filter)) { $Filter = '*' }
-    Get-SwBoundedFileScan -Root $Root -Filter $Filter -TimeoutSeconds $TimeoutSeconds
-}
-
 # The switch that skips the tools: created as $false only when it does not exist yet, never changed by a load.
 if ($null -eq (Get-Variable -Name 'SweeprSkipExternalTools' -Scope Script -ErrorAction SilentlyContinue)) { $script:SweeprSkipExternalTools = $false }
 $script:SWEEPR_CLEAN_DEV_LOADED = $true

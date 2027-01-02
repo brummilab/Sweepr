@@ -1,6 +1,6 @@
 # Sweepr - tests for Get-SwBoundedFileScan in lib\clean\dev.ps1: the bounded search of the file rows
 # (Stack, conda, Office, Drive and game media): its result table, filters, age rule, time budget, links,
-# unreadable folders and the old name Get-FilesWithinBudget.
+# unreadable folders.
 #
 # The rule numbers in the test names (CD-, CA-, S- and so on) number the rules and the safety invariants
 # of the behavior of the developer tool and application cleanup; each rule and invariant has at least one test.
@@ -12,7 +12,6 @@
 #                         [-TimeoutSeconds <int>] [-NoRecurse]
 #       gives one table with the keys Files (string[] of full paths, files only) and Complete (bool); both keys
 #       are always there; Files is empty when Complete is $false; never throws, writes nothing else.
-#   Old name: Get-FilesWithinBudget -Root -Filter -TimeoutSeconds (positions 0 to 2, default 15)
 #
 # Seams used with Mock: Test-SwSafePath and the removal helpers (they must not be called by the search), Get-Date is
 # not mocked; ages are set on real files below $TestDrive. $script:SwWalkBudgetSeconds is replaced per case.
@@ -861,66 +860,5 @@ Describe 'CD-8 Get-SwBoundedFileScan: order of the checks, budget, links and unr
         $tables['Continue'] | Should -Be $tables['Stop']
         $tables['SilentlyContinue'] | Should -Be $tables['Stop']
         $ErrorActionPreference = 'Stop'
-    }
-}
-
-Describe 'CD-8 the old name Get-FilesWithinBudget forwards to Get-SwBoundedFileScan' {
-    BeforeEach {
-        Set-StrictMode -Version Latest
-        $ErrorActionPreference = 'Stop'
-        Initialize-Case -NoNet -Real
-        $script:Root = New-Dir (P $script:Work 'forward')
-        $null = New-File (P $script:Root 'a.tmp') 3
-        $null = New-File (P $script:Root 'b.log') 3
-    }
-    AfterEach { Stop-Case }
-
-    It 'CD-8 keeps the old signature: Root, Filter and TimeoutSeconds at positions 0 to 2, TimeoutSeconds default 15, no switch and no other parameter' {
-        (Get-ParamLine 'Get-FilesWithinBudget' 'Root') | Should -Be 'Root|System.String|pos=0|mandatory=False|default='
-        (Get-ParamLine 'Get-FilesWithinBudget' 'Filter') | Should -Be 'Filter|System.String|pos=1|mandatory=False|default='
-        (Get-ParamLine 'Get-FilesWithinBudget' 'TimeoutSeconds') | Should -Be 'TimeoutSeconds|System.Int32|pos=2|mandatory=False|default=15'
-        (Get-ParamCount 'Get-FilesWithinBudget') | Should -Be 3
-        (Get-Command -Name Get-FilesWithinBudget).CommandType | Should -Be 'Function'
-    }
-
-    It 'CD-8 calls the new function once with the bound values and gives its table back unchanged' {
-        $table = @{ Files = @('x'); Complete = $true; Marker = 'same object' }
-        $script:Seen = [System.Collections.Generic.List[object]]::new()
-        Mock Get-SwBoundedFileScan { $script:Seen.Add([pscustomobject]@{ Root = $Root; Filter = $Filter; TimeoutSeconds = $TimeoutSeconds; Bound = @($PesterBoundParameters.Keys | Sort-Object) }); $table }
-        $result = Get-FilesWithinBudget $script:Root '*.tmp' 7
-        [object]::ReferenceEquals($result, $table) | Should -BeTrue
-        $script:Seen.Count | Should -Be 1
-        $script:Seen[0].Root | Should -Be $script:Root
-        $script:Seen[0].Filter | Should -Be '*.tmp'
-        $script:Seen[0].TimeoutSeconds | Should -Be 7
-        $script:Seen[0].Bound | Should -Not -Contain 'NoRecurse'
-        $script:Seen[0].Bound | Should -Not -Contain 'OlderThan'
-        $script:Seen[0].Bound | Should -Not -Contain 'Extensions'
-    }
-
-    It 'CD-8 passes the filter * when none is given or the filter is $null, and 15 seconds as the budget' {
-        $script:Seen = [System.Collections.Generic.List[object]]::new()
-        Mock Get-SwBoundedFileScan { $script:Seen.Add([pscustomobject]@{ Filter = $Filter; TimeoutSeconds = $TimeoutSeconds }); @{ Files = @(); Complete = $true } }
-        $null = Get-FilesWithinBudget -Root $script:Root
-        $null = Get-FilesWithinBudget -Root $script:Root -Filter $null
-        $script:Seen.Count | Should -Be 2
-        foreach ($seen in $script:Seen) {
-            $seen.Filter | Should -Be '*'
-            $seen.TimeoutSeconds | Should -Be 15
-        }
-    }
-
-    It 'CD-8 finds the same files as the new function when called without a mock' {
-        $old = Get-FilesWithinBudget $script:Root '*.tmp'
-        $new = Get-SwBoundedFileScan -Root $script:Root -Filter '*.tmp'
-        (Get-Names $old) | Should -Be (Get-Names $new)
-        $old.Complete | Should -Be $new.Complete
-        (Get-Names (Get-FilesWithinBudget -Root $script:Root)) | Should -Be @('a.tmp', 'b.log')
-    }
-
-    It 'CD-8 gives Complete $false for TimeoutSeconds 0 through the old name, too' {
-        $result = Get-FilesWithinBudget $script:Root '*.tmp' 0
-        $result.Complete | Should -BeFalse
-        @($result.Files).Count | Should -Be 0
     }
 }

@@ -7,19 +7,18 @@
 # The other clean test files are SwCleanMain, SwCleanRun, SwCleanEditor (the command script),
 # SwCleanGuard, SwCleanCaches, SwCleanSystem and SwCleanSafety (static and cross checks).
 #
-# Interface pinned here (new names; the old names stay as forwarding functions, not aliases):
+# Interface pinned here:
 #   Invoke-SwUserCleanup [-TempDaysOld] [-LogDaysOld]       the section, nothing to the pipeline
 #   Clear-SwUserTempFiles [-DaysOld]                        target U-1
 #   Clear-SwErrorReports [-DaysOld]                         targets U-3, U-4, U-5
 #   Clear-SwUserLogs [-DaysOld]                             targets U-6, U-7
 #   Clear-SwReportRoot -Root -DaysOld -Description [-DumpOnly]   one report root (also used by system.ps1)
-#   Old names: Invoke-UserCleanup, Clear-UserTempFiles, Clear-ErrorReports, Clear-UserLogs
 #
 # Seams used with Mock: the removal helpers Remove-SwOldFiles, Remove-SwItems, Clear-SwDirectoryContents,
 # Remove-SwItem (spies; in the end-to-end tests the real ones), Get-SwPathSnapshot and
 # Test-SwPathSnapshot (substitute objects), Resolve-SwSafePath, Get-Date, Get-SwValidatedTreeSize,
 # Add-SwNotMeasured, Start-SwSection and Stop-SwSection, the writers of the log module,
-# Write-SweeprOperation. The variable $script:SwProbeBudgetSeconds is the time budget seam.
+# Write-SwOperation. The variable $script:SwProbeBudgetSeconds is the time budget seam.
 #
 # Platform notes:
 #   - Paths are built from $TestDrive with the separator of the host (host paths).
@@ -358,7 +357,7 @@ BeforeAll {
         Mock Start-SwSection { $script:Sections.Add('start:' + $Title) }
         Mock Stop-SwSection { $script:Sections.Add('stop') }
         Mock Add-SwNotMeasured { $script:NotMeasured.Add([pscustomobject]@{ Name = $Name; Reason = $Reason }) }
-        Mock Write-SweeprOperation { $script:Ops.Add([pscustomobject]@{ Action = $Action; Path = $Path; Detail = $Detail }) }
+        Mock Write-SwOperation { $script:Ops.Add([pscustomobject]@{ Action = $Action; Path = $Path; Detail = $Detail }) }
         $script:Ops = [System.Collections.Generic.List[object]]::new()
     }
     # All text a code path wrote: writer lines and host lines.
@@ -572,7 +571,7 @@ AfterAll {
 }
 
 # ============================================================================
-# Interface and old names
+# Interface
 # ============================================================================
 
 Describe 'user.ps1 interface' {
@@ -581,9 +580,8 @@ Describe 'user.ps1 interface' {
         $ErrorActionPreference = 'Stop'
     }
 
-    It 'CL-30 defines the section, its parts, the report function and the old names' {
-        Assert-Defined @('Invoke-SwUserCleanup', 'Clear-SwUserTempFiles', 'Clear-SwErrorReports', 'Clear-SwUserLogs', 'Clear-SwReportRoot',
-            'Invoke-UserCleanup', 'Clear-UserTempFiles', 'Clear-ErrorReports', 'Clear-UserLogs')
+    It 'CL-30 defines the section, its parts and the report function' {
+        Assert-Defined @('Invoke-SwUserCleanup', 'Clear-SwUserTempFiles', 'Clear-SwErrorReports', 'Clear-SwUserLogs', 'Clear-SwReportRoot')
     }
 
     It 'CL-30 gives the section and the parts the days with the default 7' {
@@ -601,65 +599,11 @@ Describe 'user.ps1 interface' {
         (Get-ParamLine 'Clear-SwReportRoot' 'DumpOnly') | Should -BeLike 'DumpOnly|System.Management.Automation.SwitchParameter|*'
     }
 
-    It 'keeps the old signature of Invoke-UserCleanup, with the removed switches accepted' {
-        (Get-ParamLine 'Invoke-UserCleanup' 'TempDaysOld') | Should -Be 'TempDaysOld|System.Int32|pos=0|mandatory=False|default=7'
-        (Get-ParamLine 'Invoke-UserCleanup' 'DownloadsDaysOld') | Should -Be 'DownloadsDaysOld|System.Int32|pos=1|mandatory=False|default=30'
-        (Get-ParamLine 'Invoke-UserCleanup' 'LogDaysOld') | Should -Be 'LogDaysOld|System.Int32|pos=2|mandatory=False|default=7'
-        (Get-ParamLine 'Invoke-UserCleanup' 'IncludeDownloads') | Should -BeLike 'IncludeDownloads|System.Management.Automation.SwitchParameter|*'
-        (Get-ParamLine 'Invoke-UserCleanup' 'IncludeRecycleBin') | Should -BeLike 'IncludeRecycleBin|System.Management.Automation.SwitchParameter|*'
-    }
-
-    It 'keeps the old signature of the three parts (DaysOld at position 0, default 7)' {
-        foreach ($name in 'Clear-UserTempFiles', 'Clear-ErrorReports', 'Clear-UserLogs') {
-            (Get-ParamLine $name 'DaysOld') | Should -Be 'DaysOld|System.Int32|pos=0|mandatory=False|default=7' -Because $name
-        }
-    }
-
     It 'does not define the removed targets' {
         Assert-Defined @('Invoke-SwUserCleanup')
         foreach ($name in 'Clear-OldDownloads', 'Test-SweeprOldErrorReport') {
             Get-Command -Name $name -CommandType Function -ErrorAction SilentlyContinue | Should -BeNullOrEmpty -Because $name
         }
-    }
-}
-
-Describe 'user.ps1 forwarders' {
-    BeforeEach {
-        Set-StrictMode -Version Latest
-        $ErrorActionPreference = 'Stop'
-        Initialize-Case
-        $script:Seen = [System.Collections.Generic.List[object]]::new()
-    }
-    AfterEach { Stop-Case }
-
-    It 'Invoke-UserCleanup calls Invoke-SwUserCleanup once with the two day values, also by position' {
-        Mock Invoke-SwUserCleanup { $script:Seen.Add([pscustomobject]@{ Temp = $TempDaysOld; Log = $LogDaysOld }) }
-        Invoke-UserCleanup 3 9 4
-        $script:Seen.Count | Should -Be 1
-        $script:Seen[0].Temp | Should -Be 3
-        $script:Seen[0].Log | Should -Be 4
-    }
-
-    It 'Invoke-UserCleanup accepts the removed switches and they change nothing' {
-        Use-HelperSpies
-        Mock Start-Process { throw 'no process may start (test)' }
-        Mock Invoke-SwUserCleanup { $script:Seen.Add([pscustomobject]@{ Temp = $TempDaysOld; Log = $LogDaysOld }) }
-        { Invoke-UserCleanup -TempDaysOld 2 -DownloadsDaysOld 5 -LogDaysOld 6 -IncludeDownloads -IncludeRecycleBin } | Should -Not -Throw
-        $script:Seen.Count | Should -Be 1
-        $script:Seen[0].Temp | Should -Be 2
-        $script:Seen[0].Log | Should -Be 6
-        $script:Calls.Count | Should -Be 0
-    }
-
-    It '<Old> calls <New> once with the days given' -ForEach @(
-        @{ Old = 'Clear-UserTempFiles'; New = 'Clear-SwUserTempFiles' }
-        @{ Old = 'Clear-ErrorReports'; New = 'Clear-SwErrorReports' }
-        @{ Old = 'Clear-UserLogs'; New = 'Clear-SwUserLogs' }
-    ) {
-        Mock $New { $script:Seen.Add([pscustomobject]@{ Days = $DaysOld }) }
-        & $Old 13
-        $script:Seen.Count | Should -Be 1
-        $script:Seen[0].Days | Should -Be 13
     }
 }
 
