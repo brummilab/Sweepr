@@ -5,62 +5,9 @@
 # Cases of one -TestCases/-ForEach test are listed one by one, with the placeholders filled in
 # from the case data (the gate does this even when the test fails before Pester expands the name).
 # Regenerate after intentional changes by running the suite on Linux and comparing.
-Analyze Command.Help Display.Should mention keybindings in help
-Analyze Command.Help Display.Should show help without error
-Analyze debug routing.Accepts the shared debug option and starts a session before Analyze help
-Application cache boundaries.Allows only new Teams WebView disk-cache leaves within Packages
-Application cache boundaries.Cleans Sublime Local and existing Roaming caches only while the owner is idle
-Application cache boundaries.Cleans every Chromium profile for Brave and preserves offline data
-Application cache boundaries.Cleans every Chromium profile for Chrome and preserves offline data
-Application cache boundaries.Cleans every Chromium profile for Edge and preserves offline data
-Application cache boundaries.Cleans every Chromium profile for Vivaldi and preserves offline data
-Application cache boundaries.Cleans exact application caches for Cursor and keeps authored state
-Application cache boundaries.Cleans exact application caches for Notion and keeps authored state
-Application cache boundaries.Cleans exact application caches for Windsurf and keeps authored state
-Application cache boundaries.Cleans exact application caches for obsidian and keeps authored state
-Application cache boundaries.Discards all discovered profiles when one profile is unreadable
-Application cache boundaries.Discards an oversized profile enumeration instead of cleaning a partial list
-Application cache boundaries.Honors an explicit Packages whitelist even for Teams cache leaves
-Application cache boundaries.Keeps Adobe Team Projects state beside rebuildable media caches
-Application cache boundaries.Keeps Poetry virtualenvs while cleaning its two disposable children
-Application cache boundaries.Keeps VS Code and Zed caches when the editor process probe fails
-Application cache boundaries.Keeps a report that receives an attachment after sizing
-Application cache boundaries.Keeps an old report directory with a recently written attachment
-Application cache boundaries.Keeps caches when the owner runs or its process probe fails for false
-Application cache boundaries.Keeps caches when the owner runs or its process probe fails for true
-Application cache boundaries.Keeps locked new Teams caches and cleans them after the lock closes
-Application cache boundaries.Keeps offline CacheStorage beside an eligible Slack disk cache
-Application cache boundaries.Keeps recent crash dumps and non-dump entries in the error report cleanup preview and real run
-Application cache boundaries.Keeps recent error reports and dumps in preview and real cleanup
-Application cache boundaries.Keeps the VS Code Insiders cache APPDATA\Code - Insiders\Cache while Code - Insiders runs and cleans it once idle
-Application cache boundaries.Keeps the VS Code Insiders cache APPDATA\Code - Insiders\GPUCache while Code - Insiders runs and cleans it once idle
-Application cache boundaries.Keeps the VS Code cache APPDATA\Code\Cache while Code runs and cleans it once idle
-Application cache boundaries.Keeps the VS Code cache APPDATA\Code\CachedData while Code runs and cleans it once idle
-Application cache boundaries.Keeps the VS Code cache APPDATA\Code\CachedExtensionVSIXs while Code runs and cleans it once idle
-Application cache boundaries.Keeps the VS Code cache APPDATA\Code\CachedExtensions while Code runs and cleans it once idle
-Application cache boundaries.Keeps the VS Code cache APPDATA\Code\Code Cache while Code runs and cleans it once idle
-Application cache boundaries.Keeps the VS Code cache APPDATA\Code\GPUCache while Code runs and cleans it once idle
-Application cache boundaries.Keeps the Zed cache APPDATA\Zed\cache while zed runs and cleans it once idle
-Application cache boundaries.Keeps the Zed cache LOCALAPPDATA\Zed\cache while zed runs and cleans it once idle
-Application cache boundaries.Keeps the cpptools cache LOCALAPPDATA\Microsoft\vscode-cpptools while Code runs and cleans it once idle
-Application cache boundaries.Never follows a linked browser profile and still cleans a real profile
-Application cache boundaries.Preserves all files in dry-run and lists only disposable cache paths
-Application cache boundaries.Preserves protected stores even when passed to the shared sink directly
-Application cache boundaries.Protects Team Projects state at the shared clean sink including parent sweeps
-Application cache boundaries.Rechecks the owner after sizing in dry-run false
-Application cache boundaries.Rechecks the owner after sizing in dry-run true
-Application cache boundaries.Records a last-moment busy owner as skipped with no reclaimed files
-Application cache boundaries.Removes only old crash dumps in the error report cleanup
-Application cache boundaries.Uses Firefox local caches and keeps its roaming profile stores
 Application caches with the real helpers.S-2 A-4 [W] keeps all new Teams leaves when the whitelist names the Packages folder with a wildcard
 Assert-SwDataWritable.A-15 [W] stops with the message for a folder on a drive that does not exist
 Assert-SwDataWritable.A-15 [W] stops with the message when the ACL denies writing
-Base Module.Color Definitions.Should expose the full icon table in Windows PowerShell
-Base Module.Get-FreeSpace.Should return free space string
-Base Module.Test-IsAdmin.Should return a boolean
-Bounded developer cache scans.Does not walk the Maven repository the default whitelist protects
-Bounded developer cache scans.Keeps the Stack candidate set while bounding the scan
-Bounded local Windows Update inspection.Queries the local catalog and counts a single important result
 CA-9 CA-10 S-10 which files are chosen, with the real search.CA-9 CA-10 [W] does not deliver a cloud placeholder file, which has the reparse point attribute
 CA-9 CA-10 S-10 which files are chosen, with the real search.CA-9 [W] does not choose a file that was written 120 days ago and created yesterday: the newer of the two times counts
 CA-9 the condition that checks the age again right before the removal.CA-9 [W] answers $false when the creation time changed to now between the search and the removal: the newer of both times counts
@@ -76,24 +23,8 @@ CD-13 CD-14 the folder must be plausible, carry the characteristic of its tool a
 CD-13 CD-14 the folder must be plausible, carry the characteristic of its tool and stay out of the never-list.CD-13 refuses an ancestor of a known folder of the account [W]
 CD-8 Get-SwBoundedFileScan: age.CD-8 [W] uses the newer of CreationTime and LastWriteTime: written 200 days ago and created yesterday is not old
 CD-8 Get-SwBoundedFileScan: order of the checks, budget, links and unreadable folders.CD-8 [W] does not deliver a cloud placeholder file, which has the reparse point attribute, and keeps Complete $true
-Cache Cleanup Module.Browser Cache Functions.Should run browser cache cleanup without error
-Clean Command.Dry Run Mode.Completes a real dry run without deleting its candidate
-Clean Command.Help Display.Should mention dry-run in help
-Clean Command.Help Display.Should show help without error
-Clean leaves user data alone.Lists the cache rows it keeps
-Cleanup accounting.Counts each crash dump and error report once
-Cleanup accounting.Counts what a dry run would remove
-Cleanup accounting.Lists every path a dry run would remove in the preview file
-Cleanup physical boundaries.Keeps a replacement directory installed during sizing
-Cleanup physical boundaries.Protects children of a literal directory whitelist without covering a prefix sibling
-Cleanup physical boundaries.Reads a literal bracket-containing whitelist filename
-Cleanup physical boundaries.Reads the whitelist once for a whole tree, not once per child
-Cleanup physical boundaries.Still removes an ordinary cache directory
 Clear-SwReportRoot.CL-31 [W] keeps a report when its creation time is recent although its write time is old
 Clear-SwUserTempFiles.CL-21a [W] leaves out a known folder (Documents, Desktop) as TEMP
-Conservative cleanup targets.Keeps Spotify offline stores during automatic cleanup
-Conservative cleanup targets.Keeps Teams blob_storage while still cleaning its exact cache leaves
-Conservative cleanup targets.Keeps Teams tmp while still cleaning its exact cache leaves
 Data folder below a cleanup target.Clear-DirectoryContents still clears a prefix sibling of the data folder
 Data folder below a cleanup target.Remove-OldFiles still removes old files in the cleanup target itself
 Data folder below a cleanup target.Remove-SafeItem still removes a prefix sibling of the data folder
@@ -102,55 +33,9 @@ Data folder below a cleanup target.Reports Test-SafePath false for the data and 
 Data folder protection in dry run.Clear-DirectoryContents on the parent does not count the data folder in dry run
 Data folder protection in dry run.Remove-SafeItems still lists a prefix sibling in dry run and removes nothing
 Data folder with brackets in its name.Does not let the bracket name act as a wildcard that protects a lookalike folder
-Debug through installed launcher call shapes.Creates a debug session through Command
-Debug through installed launcher call shapes.Creates a debug session through File
 Default protection lists.B-10 [W] protects a path with a trailing dot in a segment of a system folder
 Default protection lists.B-5 [W] protects the system root and its children (default lists)
 Edit-SwPurgePaths.PU-9 [W] writes nothing at the target of a link to a file that does not exist
-File Operations Module.Format-ByteSize.Should format bytes correctly
-File Operations Module.Format-ByteSize.Should handle large numbers
-File Operations Module.Get-PathSize.Should return 0 for non-existent path
-File Operations Module.Get-PathSize.Should return size for directory
-File Operations Module.Get-PathSize.Should return size for file
-File Operations Module.Operation log.Keeps one record per line whatever the name holds
-File Operations Module.Operation log.Moves a log over its size limit aside before the next session
-File Operations Module.Operation log.Never deletes a folder recursively when it gained entries after the walk
-File Operations Module.Operation log.Records a removal that failed
-File Operations Module.Operation log.Records each removed item under one session marker
-File Operations Module.Operation log.Records how far a partial folder removal got
-File Operations Module.Operation log.Records why a folder was refused before anything was removed
-File Operations Module.Operation log.Removes an empty read-only folder
-File Operations Module.Operation log.Retries a line while another run holds the log
-File Operations Module.Operation log.Says on the debug stream when a line could not be written
-File Operations Module.Operation log.Writes nothing for a dry run or with SWEEPR_NO_OPLOG=1
-File Operations Module.Remove-SafeItem.Reads the whitelist once for a whole tree removal through Remove-SafeDirectoryTree
-File Operations Module.Remove-SafeItem.Reads the whitelist once for a whole tree removal through Remove-SafeItem
-File Operations Module.Remove-SafeItem.Reads the whitelist once for a whole tree removal through Remove-SafeItems
-File Operations Module.Remove-SafeItem.Should not partially remove a directory tree when a protected child is present
-File Operations Module.Remove-SafeItem.Should not remove protected paths
-File Operations Module.Remove-SafeItem.Should reject dry-run previews when a directory tree contains a protected child
-File Operations Module.Remove-SafeItem.Should remove empty directories successfully
-File Operations Module.Remove-SafeItem.Should remove file successfully
-File Operations Module.Remove-SafeItem.Should respect DryRun mode
-File Operations Module.Remove-SafeItem.Sizes a directory from its validated walk instead of walking it again (dry run: False)
-File Operations Module.Remove-SafeItem.Sizes a directory from its validated walk instead of walking it again (dry run: True)
-File Operations Module.Remove-SafeItem.Sizes each directory of a batch from its validated walk (dry run: False)
-File Operations Module.Remove-SafeItem.Sizes each directory of a batch from its validated walk (dry run: True)
-File Operations Module.Remove-SafeItem.Still refuses a whitelisted child with the single whitelist read
-File Operations Module.Test-ProtectedPath.Should keep a planned path under an unprotected parent safe
-File Operations Module.Test-ProtectedPath.Should not protect temp directories
-File Operations Module.Test-ProtectedPath.Should protect Windows Defender paths
-File Operations Module.Test-ProtectedPath.Should protect Windows directory
-File Operations Module.Test-ProtectedPath.Should protect a final path when the list stores a short-name spelling
-File Operations Module.Test-ProtectedPath.Should protect a path reached through a junction into a protected tree
-File Operations Module.Test-ProtectedPath.Should protect a trailing-dot alias of a protected tree
-File Operations Module.Test-ProtectedPath.Should protect the 8.3 short-name spelling of a protected tree
-File Operations Module.Test-ProtectedPath.Should protect the user profile root exactly
-File Operations Module.Test-ProtectedPath.Should resolve an existing short-name alias to its final path
-File Operations Module.Test-SafePath.Should return false for empty paths
-File Operations Module.Test-SafePath.Should return false for protected paths
-File Operations Module.Test-SafePath.Should return false for the user profile root
-File Operations Module.Test-SafePath.Should return true for safe paths
 Get-SwCacheProfiles with real identities.CL-25 [W] gives the profiles of an ordinary root when identities are real
 Get-SwCacheProfiles with real identities.CL-25 [W] leaves out a junction as a profile, keeps the others and the files behind the junction
 Get-SwFolderFiles.HE-10 [W] marks a system file as System
@@ -190,32 +75,8 @@ Get-SweeprCleanPreview.-SkipExternalTools.Still measures the folders that need n
 Invoke-SwBoundedJob with a real job.HE-13 [W] a job that blocks for good is given up within 150 seconds, under Windows PowerShell 5.1 and 7
 Invoke-SwCimQuery on Windows.HE-3 [W] answers a real local query within a time limit of one second
 Invoke-SwCimQuery on Windows.HE-3 [W] throws for a class that does not exist
-Junctions and symbolic links.Removes a folder holding a junction without touching the junction's target
-Junctions and symbolic links.Removes only the link when the path itself is a junction
-Linked protected segments.Refuses a child of a protected segment that is a junction elsewhere
 Load contract.G-4 [W] loads in a fresh Windows PowerShell 5.1 process and gives 15 icons without output
 Loading log.ps1.LG-1 [W] builds the path on a drive that does not exist without asking the drive
-Logging Module.Debug session log.Writes a command script's own lines when the router already set SWEEPR_DEBUG
-Machine-readable output through installed launcher call shapes.Keeps analyze --json --debug stdout to the analyzer's output through Command
-Machine-readable output through installed launcher call shapes.Keeps analyze --json --debug stdout to the analyzer's output through File
-Machine-readable output through installed launcher call shapes.Passes --interval with its value to the status tool through Command
-Machine-readable output through installed launcher call shapes.Passes --interval with its value to the status tool through File
-Machine-readable output through installed launcher call shapes.Passes --json and the path to the analyzer through Command
-Machine-readable output through installed launcher call shapes.Passes --json and the path to the analyzer through File
-Main Entry Point.sweepr.ps1.Renders the full menu before waiting for input
-Main Entry Point.sweepr.ps1.Should list available commands in help
-Main Entry Point.sweepr.ps1.Should show help without error
-Main Entry Point.sweepr.ps1.Should show version without error
-Optimize Command.Help Display.Should mention optimization options in help
-Optimize Command.Help Display.Should show help without error
-Owner cache accounting.Does not assume an unmeasurable post-cleanup tree is empty
-Owner cache accounting.Does not report bytes for an unchanged cache
-Owner cache accounting.Exports the owner root without claiming the whole store will be pruned
-Owner cache accounting.Keeps owner-only activity out of the already-clean summary
-Owner cache accounting.Measures only the space removed by a successful partial prune
-Owner cache cleanup whitelist.Reads the whitelist once for the boundary recheck, not once per cache entry
-Owner cache cleanup whitelist.Runs an owner for a known unprotected ordinary cache
-Owner process timeout.Says when it stops an owner process tree that ran past its timeout
 Path snapshots.F-7 [W] accepts a complete path written with forward slashes and gives the path in its normalized form
 Path snapshots.F-7 [W] also binds a file
 Path snapshots.F-7 [W] closes its handles: the entry can be renamed and removed right after the snapshot
@@ -226,24 +87,6 @@ Path snapshots.F-7 [W] treats brackets and wildcard characters of the name liter
 Path snapshots.F-9 [W] gives a snapshot for a link as the entry with -AllowLeafLink, and never follows it
 Profile mode stays unchanged.Protects the profile data and cache folders the same way
 Profile mode stays unchanged.Still cleans an ordinary temp folder that is not the data folder
-Protected system cleanup does not disturb services.Never stops, starts or restarts FontCache or Windows Update during system cleanup
-Purge Command.Help Display.Should list artifact types in help
-Purge Command.Help Display.Should show help without error
-Purge project boundaries.checks Git again immediately before removal after sizing
-Purge project boundaries.does not discover dependency packages as independent projects
-Purge project boundaries.does not inherit Git index or pathspec overrides
-Purge project boundaries.finds untracked artifacts under literal bracket project paths
-Purge project boundaries.keeps authored and unrelated generic folders in a Node project
-Purge project boundaries.keeps authored bin in an unversioned Go project
-Purge project boundaries.keeps candidates when Git inspection fails
-Purge project boundaries.keeps candidates when the content walk is incomplete
-Purge project boundaries.keeps nested repositories
-Purge project boundaries.keeps real ecosystem artifacts eligible
-Purge project boundaries.keeps tracked content without relying on wildcard path failure
-Purge project boundaries.matches tracked artifacts under literal bracket project names
-Purge project boundaries.reads Git root paths as UTF8 for Unicode projects
-Purge project labels.names each project by its path while cleaning
-Purge project labels.shows paths under the profile from ~
 Read-SwRegistryKey.HE-9 [W] gives $null for a key that does not exist
 Read-SwRegistryKey.HE-9 [W] gives only the kinds String, ExpandString, Binary, DWord, QWord, MultiString and Unknown
 Read-SwRegistryKey.HE-9 [W] gives values with Name, Kind and Data, and the names of the subkeys as strings
@@ -269,10 +112,7 @@ Resolve-SwSafePath.B-13 [W] gives the on-disk spelling of the case of an existin
 Restore-SwTuiRelease.download, verification and installation (TB-9, S5, S8).[W] Returns unavailable and keeps the old program when the destination is locked
 Safety invariants of the removal paths.S-14 [W] never removes a file inside the data folders
 Size measurement.F-16 [W] gives the sum of all files below a folder with real identities
-Status Command.Help Display.Should mention system metrics in help
-Status Command.Help Display.Should show help without error
 Sweepr.SwSpinner.LG-39 [W] writes the Braille characters to the standard output handle of a real console buffer and keeps the code page
-System Cleanup Module.Admin Requirements.Should check for admin when needed
 Test-SwAdmin.A-16 [W] returns a bool that matches the elevation of the current process
 Test-SwAdmin.A-16 [W] returns the same value on every call
 Test-SwProtectedPath links and aliases [W].B-10 protects a junction to the profile root itself but not what lies below the target
@@ -290,18 +130,9 @@ Test-SwSafePath on Windows file names [W].F-3 [W] refuses a path below a junctio
 Test-SwSafePath on Windows file names [W].F-3 [W] refuses a path with a trailing dot in a segment of a protected folder
 Test-SwSafePath on Windows file names [W].F-3 [W] refuses the 8.3 spelling of an existing protected folder and of its child
 The module search path (RT-2).[W] Leaves only Windows PowerShell 5.1 module folders after loading in Windows PowerShell with an inherited PowerShell 7 module path
-Tree walk snapshots.Binds every item to the same chain a fresh snapshot of its path would
-Tree walk snapshots.Binds the root once and each child from its parent instead of reopening every ancestor
-Tree walk snapshots.Fails the recheck when a directory is replaced after the walk
-Tree walk snapshots.Lists a junction as a link and does not walk into it
-Uninstall Command.Help Display.Should show help without error
-User Cleanup Module.Clear-UserTempFiles.Should run without error in dry-run mode
-Whitelist canonical pattern associations.Keeps mixed junction wildcard and literal rules associated in every position
-Whitelist canonical pattern associations.Retains a final wildcard at the removal sink after an expanded junction
 Whitelist junction roots [W].B-28 protects a candidate in the typed and in the final spelling below a junction root
 Whitelist junction roots [W].B-28 protects the final spelling of a junction used as the data folder
 Whitelist junction roots [W].S-B11 keeps protecting both spellings when more lines are added in any order
-Whitelisted junction roots.Keeps a child of a whitelisted junction by original and final spelling
 Write-SwOperation: rotation of a large log.LG-14 [W] throws when the file cannot be moved because another process holds it (Move-SwOperationLogAside)
 Write-SwOperation: two processes append at the same time.S-8 [W] keeps every record exactly once, none overwritten by the other process
 Write-SwOperation: two processes append at the same time.S-8 [W] leaves only whole lines in the file
@@ -313,24 +144,12 @@ loading the script in a child process.OP-1 [W] shows the help under Windows Powe
 purge_paths.txt entries (H1/H2 for the purge search paths).Normalizes a forward-slash entry to the path it means [W]
 purge_paths.txt entries (H1/H2 for the purge search paths).Normalizes a percent-variable entry to the path it means [W]
 purge_paths.txt entries (H1/H2 for the purge search paths).Normalizes a tilde entry to the path it means [W]
-sw --help and --version.Reports the version, platform and install method
-sw --help and --version.Returns failure for an unknown command from the installed File entrypoint
-sw --help and --version.Shows the logo with the website and the command layout
 sw history on real Windows (H-1, H-12, S2, S6).H-1 reads %USERPROFILE%\.config\sweepr\operations.log in profile mode
 sw history on real Windows (H-1, H-12, S2, S6).H-1 reads data\config\operations.log next to the program folder in portable mode
 sw history on real Windows (H-1, H-12, S2, S6).H-12 exits 1 with the path in the message when access to the log is denied by an ACL
 sw history on real Windows (H-1, H-12, S2, S6).H-12 throws when access to the log is denied by an ACL
 sw optimize acceptance on real Windows.[W] Get-SwHealth reads the real machine without administrator questions and changes nothing
 sw optimize acceptance on real Windows.[W] Optimize-Volume and Repair-WindowsImage accept the parameters the actions pass
-sw optimize steps.Counts only the steps it lists in an elevated dry run
-sw optimize steps.Never resets Winsock or rebuilds search, icon, font or Store caches when elevated
-sw optimize steps.Still checks the target disk when physical inventory fails: Healthy
-sw optimize steps.Still checks the target disk when physical inventory fails: Unhealthy
-sw optimize steps.Still checks the target disk when physical inventory fails: Unknown
-sw optimize steps.Still checks the target disk when physical inventory fails: Warning
-sw optimize steps.Uses the singular noun when a non-admin dry run has one step
-sw purge accounting.Counts each removed artifact's size once
-sweepr.ps1 command router.Preserves native TUI exit codes and resets stale results for help
 the content check of a candidate.PU-21 [W] offers a node_modules that holds a junction, never enters it and counts nothing of its target
 the real drive type of a path.PU-8 [W] names the type of the system drive Fixed
 the roots of a preview.PU-8 S-18 [W] names the type of a network drive Network, and so a root on it is not searched
