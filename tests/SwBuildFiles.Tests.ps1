@@ -132,6 +132,26 @@ Describe 'Get-SwBuildFiles' {
         $problem.Replace('\', '/').Contains($Name) | Should -BeTrue -Because $problem
     }
 
+    # The mode is set in the index alone, so that this also runs where the system makes no links. The file in the
+    # working folder holds the target of the link, as Git writes it there.
+    It 'RB-3 stops with the path for <Name> when Git tracks it as a link' -ForEach @(
+        @{ Name = 'lib/a/c.ps1' }
+        @{ Name = 'lib/link.ps1' }
+    ) {
+        $root = New-Repository
+        $target = '../ab.ps1'
+        Add-File $root $Name $target
+        Invoke-Git $root @('add', '-f', $Name)
+        $sha = [System.Security.Cryptography.SHA1]::Create()
+        try { $blob = [System.BitConverter]::ToString($sha.ComputeHash([System.Text.Encoding]::ASCII.GetBytes("blob $($target.Length)`0$target"))) }
+        finally { $sha.Dispose() }
+        Invoke-Git $root @('update-index', '--add', '--cacheinfo', "120000,$($blob.Replace('-', '').ToLowerInvariant()),$Name")
+
+        $problem = Get-Problem { Get-SwBuildFiles -Root $root }
+        $problem | Should -Not -BeNullOrEmpty
+        $problem.Replace('\', '/').Contains($Name) | Should -BeTrue -Because $problem
+    }
+
     It 'RB-3 stops when there is no script below <Folder>' -ForEach @(
         @{ Folder = 'bin' }
         @{ Folder = 'lib' }

@@ -269,6 +269,28 @@ Describe 'New-SwBuildPackage: failures' {
         $null = Assert-Failed 'the version is not valid'
     }
 
+    It 'RB-5 fails when the portable ZIP <Case>' -ForEach @(
+        @{ Case = 'lacks a file of the other ZIP'; Gone = 'lib/core/base.ps1'; Instead = '' }
+        @{ Case = 'lacks sweepr.portable'; Gone = 'sweepr.portable'; Instead = '' }
+        @{ Case = 'holds another file instead of one of the other ZIP'; Gone = 'lib/core/base.ps1'; Instead = 'lib/core/other.ps1' }
+    ) {
+        $script:Gone = $Gone
+        $script:Instead = $Instead
+        $script:RealArchive = ${function:New-SwBuildArchive}
+        # The second ZIP is made from a folder that has changed in between.
+        Mock New-SwBuildArchive {
+            if ($Destination.EndsWith('-portable.zip')) {
+                $path = Get-PathBelow $SourceDir $script:Gone
+                if (-not [System.IO.File]::Exists($path)) { throw "$($script:Gone) is not in the folder" }
+                if ($script:Instead) { [System.IO.File]::Move($path, (Get-PathBelow $SourceDir $script:Instead)) }
+                else { [System.IO.File]::Delete($path) }
+            }
+            & $script:RealArchive -SourceDir $SourceDir -Destination $Destination
+        }
+        $problem = Assert-Failed 'the portable ZIP is not complete'
+        $problem.Contains($script:Portable) | Should -BeTrue -Because $problem
+    }
+
     It 'RB-7 fails when <Check> does not accept the result' -ForEach @(
         @{ Check = 'Get-SwReleaseArchiveProblem'; Answer = 'planted problem' }
         @{ Check = 'Get-SwReleaseChecksum'; Answer = '0' * 64 }
