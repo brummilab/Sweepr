@@ -52,6 +52,8 @@ Windows refuses to rename a folder while a file in it or in a subfolder is open,
 
 `File.Replace` is not a safe single step. When it fails with error 1176 and no backup name was given, the replaced file no longer exists under its name. Rename over the target, or pass a backup name and restore from it.
 
+In Windows PowerShell 5.1 a typed `catch` that is neither the first nor the last clause of its `try` can also take the errors of the clauses after it. This starts once PowerShell has compiled the code, so a test with few calls passes. A file held by another program was taken for a missing one that way. Put the types into one clause, `catch [A], [B] { }`, or sort the error out inside a single `catch`. Locked by `tests/SwCatchClauses.Tests.ps1`.
+
 On Ctrl+C PowerShell runs `finally` but not `catch`. A way back that stands only in `catch` is skipped, so put it in `finally` and decide there by a flag whether the work was finished. This was observed with `Stop()` on PowerShell 7.4 on Linux; Windows PowerShell 5.1 and a real console are not verified yet.
 
 A familiar directory name such as `bin` or `lib` does not establish ownership of its contents. Delete only files that the file list names with the same hash, and test a changed file, a foreign file in a shared folder and a linked ancestor independently.

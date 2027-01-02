@@ -328,8 +328,8 @@ function Initialize-SwCleanPreviewList {
         if (($attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) { $kind = 'a link' }
         elseif (($attributes -band [System.IO.FileAttributes]::Directory) -ne 0) { $kind = 'a folder' }
     }
-    catch [System.IO.FileNotFoundException] { $kind = '' }
-    catch [System.IO.DirectoryNotFoundException] { $kind = '' }
+    # One clause for both types: as two, Windows PowerShell 5.1 can run the second one for any other error.
+    catch [System.IO.FileNotFoundException], [System.IO.DirectoryNotFoundException] { $kind = '' }
     catch {
         $script:ExportListFile = $null
         Write-SwWarning "Cannot prepare the file list $path ($($_.Exception.Message)). The preview continues without it."

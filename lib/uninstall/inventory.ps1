@@ -148,8 +148,8 @@ function Test-SwUninstallPresent {
         [void][System.IO.File]::GetAttributes($Path)
         return $true
     }
-    catch [System.IO.FileNotFoundException] { return $false }
-    catch [System.IO.DirectoryNotFoundException] { return $false }
+    # One clause for both types: as two, Windows PowerShell 5.1 can run the second one for any other error.
+    catch [System.IO.FileNotFoundException], [System.IO.DirectoryNotFoundException] { return $false }
     catch { return $true }
 }
 
