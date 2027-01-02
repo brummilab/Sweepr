@@ -26,6 +26,7 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version: '1.26.x'
+          check-latest: true
 
       - name: gofmt
         # The shell stops neither for the exit code of a program nor for its output.
@@ -47,7 +48,7 @@ jobs:
           args: --timeout=5m --issues-exit-code=0 ./cmd/...
 
       - name: Parse all scripts with Windows PowerShell 5.1
-        # 5.1 reads a file without BOM in the ANSI code page, so this also finds text that is not ASCII.
+        # 5.1 reads a file without BOM in the ANSI code page, where some text that is not ASCII breaks the script.
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
