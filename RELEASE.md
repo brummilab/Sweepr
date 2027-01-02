@@ -10,13 +10,13 @@ Switch on "Immutable releases" in the repository settings. From then on the tag 
 
 ## 1. Prepare
 
-Make one commit on `main` that
+Bring these changes to `main`, in one commit or several:
 
-- sets the new version in `VERSION`,
-- sets the same version in `$script:SwFallbackVersion` in `lib/core/version.ps1`,
-- replaces `Unreleased` in `CHANGELOG.md` and `Unveröffentlicht` in `CHANGELOG.de.md` with `<version> - <date>`, for example `0.2.0 - 2027-01-15`, the same in both files.
+- the new version in `VERSION`,
+- the same version in `$script:SwFallbackVersion` in `lib/core/version.ps1`,
+- `<version> - <date>` instead of `Unreleased` in `CHANGELOG.md` and instead of `Unveröffentlicht` in `CHANGELOG.de.md`, for example `0.2.0 - 2027-01-15`, the same in both files.
 
-Push nothing else to `main` until the release is published. Wait until `Check` and `Validation` are green for this commit.
+Only the last of these commits has to be green: wait until `Check` and `Validation` are green for it. Red runs of the ones before it do not matter. Push nothing else to `main` until the release is published.
 
 ## 2. Start the workflow
 
@@ -25,6 +25,10 @@ On GitHub open Actions > Release > Run workflow, choose the branch `main` and ti
 ## 3. When a run is red
 
 Follow the message of the failed job. Delete the draft if there is one, then start the workflow again.
+
+The draft is on the "Releases" page of the repository, marked "Draft"; only people with write access see it. To delete it, click the trash icon next to it there and then "Delete this release".
+
+After a change on `main`, always start the workflow with "Run workflow", never with "Re-run": a repeated run takes the old commit.
 
 Never delete a tag. The version stays the same as long as it was never published.
 
