@@ -174,9 +174,21 @@ Describe 'Uninstall inventory on Windows: the machine' -Skip:(-not $script:OnWin
     }
 
     It 'UB-20 lists the Documents folder and Downloads of the user' {
-        $folders = @(Get-SwUninstallUserFolders)
-        $folders | Should -Contain ([System.Environment]::GetFolderPath([System.Environment+SpecialFolder]::MyDocuments))
-        $folders | Should -Contain (Join-Path $env:USERPROFILE 'Downloads')
+        # In a process of its own: Windows can remember these folders per process, and other test files
+        # point USERPROFILE elsewhere for a while.
+        $code = '$ErrorActionPreference = ''Stop''; [Console]::OutputEncoding = [System.Text.Encoding]::UTF8; . ''' + $script:InventoryScript.Replace("'", "''") + '''; ' +
+        '"documents=" + [System.Environment]::GetFolderPath(''MyDocuments''); Get-SwUninstallUserFolders | ForEach-Object { "folder=$_" }'
+        $encoded = [System.Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($code))
+        $previous = [Console]::OutputEncoding
+        try {
+            [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+            $lines = @(& (Get-Process -Id $PID).Path -NoProfile -NonInteractive -ExecutionPolicy Bypass -OutputFormat Text -EncodedCommand $encoded)
+        }
+        finally { [Console]::OutputEncoding = $previous }
+        $documents = [string]@($lines | Where-Object { $_ -like 'documents=*' })[0]
+        $documents | Should -Match '^documents=.' -Because ('the user has a Documents folder; the process wrote: ' + ($lines -join ' | '))
+        $lines | Should -Contain $documents.Replace('documents=', 'folder=')
+        $lines | Should -Contain ('folder=' + (Join-Path $env:USERPROFILE 'Downloads'))
     }
 
     It 'W-7 treats a folder under Program Files as a candidate and Program Files itself as blocked' {

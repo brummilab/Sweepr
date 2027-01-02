@@ -187,12 +187,6 @@ function Start-SwReleaseProcess {
     function script:Get-Tail([string]$Folder) { 'install.ps1" "-InstallDir" "' + ($Folder -replace '(\\+)\z', '$1$1') + '"' }
     function script:Said([string]$Message) { '(?m)(^|[^\w''])' + [regex]::Escape($Message) + '[ \t]*$' }
 
-    # Windows PowerShell started with -EncodedCommand writes progress records as CLIXML to a redirected
-    # error stream; a console shows them as a bar. They are taken out, everything else stays.
-    function script:Remove-ProgressRecords([string]$Text) {
-        $Text -replace '(?s)<Obj S="progress".*?</Obj>', '' -replace '<Objs [^>]*></Objs>', '' -replace '#< CLIXML(?=\s*\z)', ''
-    }
-
     function script:Invoke-Host([string]$Arguments, [hashtable]$Environment = @{}, [string]$Folder) {
         $start = New-Object System.Diagnostics.ProcessStartInfo
         $start.FileName = $script:HostExe
@@ -211,7 +205,7 @@ function Start-SwReleaseProcess {
         $out = $process.StandardOutput.ReadToEndAsync()
         $err = $process.StandardError.ReadToEndAsync()
         if (-not $process.WaitForExit(120000)) { $process.Kill(); throw 'the run did not end' }
-        [pscustomobject]@{ Exit = $process.ExitCode; Text = (($out.Result + "`n" + (Remove-ProgressRecords $err.Result)) -replace '\x1B\[[0-9;]*[A-Za-z]', '' -replace "`r", '') }
+        [pscustomobject]@{ Exit = $process.ExitCode; Text = (($out.Result + "`n" + $err.Result) -replace '\x1B\[[0-9;]*[A-Za-z]', '' -replace "`r", '') }
     }
 
     # Runs the copy from a session that notes its own state before and after. How says in which way:
@@ -288,7 +282,8 @@ Write-Host 'WRAP-ALIVE'
         # Dot-sourced as a script block, the session runs in the global scope, as at the prompt.
         $command = ". ([scriptblock]::Create([System.IO.File]::ReadAllText($(Quote $wrapperFile))))"
         $encoded = [System.Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($command))
-        $run = Invoke-Host "-EncodedCommand $encoded" $Environment $Case.Base
+        # Without Text, Windows PowerShell writes all its records as CLIXML to a redirected error stream.
+        $run = Invoke-Host "-OutputFormat Text -EncodedCommand $encoded" $Environment $Case.Base
 
         $code = $null
         if ($run.Text -match '(?m)^WRAP-EXIT (-?\d+)$') { $code = [int]$Matches[1] }
