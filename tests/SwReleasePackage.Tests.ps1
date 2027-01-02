@@ -22,9 +22,9 @@ BeforeAll {
     . $script:ReleaseFile
 
     $script:HostIsWindows = [System.IO.Path]::DirectorySeparatorChar -eq '\'
-    $script:Tag = 'V1.2.3-windows'
+    $script:Tag = 'v1.2.3'
     $script:ZipName = 'sweepr-1.2.3-x64.zip'
-    $script:DownloadRoot = 'https://github.com/brummilab/sweepr/releases/download/V1.2.3-windows'
+    $script:DownloadRoot = 'https://github.com/brummilab/sweepr/releases/download/v1.2.3'
     $script:SumsAddress = "$($script:DownloadRoot)/SHA256SUMS.txt"
     $script:ZipAddress = "$($script:DownloadRoot)/$($script:ZipName)"
 
@@ -140,7 +140,7 @@ if ($Case -eq 'address') {
     'asked:' + $script:asked
 }
 elseif ($Case -eq 'hop') {
-    $content = Get-SwReleaseContent -Address 'https://github.com/brummilab/sweepr/releases/download/V1.2.3-windows/SHA256SUMS.txt' -MaximumBytes 100
+    $content = Get-SwReleaseContent -Address 'https://github.com/brummilab/sweepr/releases/download/v1.2.3/SHA256SUMS.txt' -MaximumBytes 100
     'returned:' + $content
     'asked:' + $script:asked
 }
@@ -155,7 +155,7 @@ elseif ($Case -eq 'quote' -or $Case -eq 'relative') {
 else {
     $assets = [string[]]@('SHA256SUMS.txt', 'sweepr-1.2.3-x64.zip')
     if ($Case -eq 'asset') { $assets = [string[]]@('SHA256SUMS.txt') }
-    $release = New-Object PSObject -Property @{ Version = '1.2.3'; Tag = 'V1.2.3-windows'; Assets = $assets }
+    $release = New-Object PSObject -Property @{ Version = '1.2.3'; Tag = 'v1.2.3'; Assets = $assets }
     $files = Get-SwReleasePackage -Release $release -Created $created
     if ($files) { 'returned:files' } else { 'returned:' }
     'unpacked:' + @([System.IO.Directory]::GetFiles([System.IO.Path]::Combine($servedRoot, 'Local'), 'install.ps1', [System.IO.SearchOption]::AllDirectories)).Count
@@ -414,9 +414,9 @@ Describe 'Get-SwReleasePackage' {
             Publish (New-ZipBytes (Get-GoodEntries))
             $result = Get-Package (New-Release $Assets)
             if ($Assets.Count -gt 0) {
-                $result.Error | Should -BeExactly "Release V1.2.3-windows is incomplete: $Missing is missing. Nothing was changed."
+                $result.Error | Should -BeExactly "Release v1.2.3 is incomplete: $Missing is missing. Nothing was changed."
             }
-            else { $result.Error | Should -Match '^Release V1\.2\.3-windows is incomplete: \S+ is missing\. Nothing was changed\.$' }
+            else { $result.Error | Should -Match '^Release v1\.2\.3 is incomplete: \S+ is missing\. Nothing was changed\.$' }
             $script:Asked.Count | Should -Be 0
             @(Get-Entries $script:Temp).Count | Should -Be 0
         }
@@ -428,7 +428,7 @@ Describe 'Get-SwReleasePackage' {
         ) {
             Publish (New-ZipBytes (Get-GoodEntries)) -Sums $Sums
             $result = Get-Package
-            $result.Error | Should -BeExactly 'Release V1.2.3-windows is incomplete: SHA256SUMS.txt (sweepr-1.2.3-x64.zip) is missing. Nothing was changed.'
+            $result.Error | Should -BeExactly 'Release v1.2.3 is incomplete: SHA256SUMS.txt (sweepr-1.2.3-x64.zip) is missing. Nothing was changed.'
             $script:Asked -join ' ' | Should -BeExactly (Get-Key $script:SumsAddress)
             Remove-SwReleaseWork -Created $script:Created
             @(Get-Entries $script:Temp).Count | Should -Be 0
@@ -630,7 +630,7 @@ function Invoke-SwReleaseRequest {
 }
 $created = New-Object System.Collections.Generic.List[string]
 try {
-    $release = Select-SwRelease -Json '[{"tag_name":"V1.2.3-windows","draft":false,"prerelease":false,"assets":[{"name":"SHA256SUMS.txt","state":"uploaded"},{"name":"sweepr-1.2.3-x64.zip","state":"uploaded"}]}]'
+    $release = Select-SwRelease -Json '[{"tag_name":"v1.2.3","draft":false,"prerelease":false,"assets":[{"name":"SHA256SUMS.txt","state":"uploaded"},{"name":"sweepr-1.2.3-x64.zip","state":"uploaded"}]}]'
     $files = Get-SwReleasePackage -Release $release -Created $created
     'content:' + [System.IO.File]::ReadAllText([System.IO.Path]::Combine($files, 'install.ps1'))
 }

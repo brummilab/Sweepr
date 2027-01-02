@@ -44,24 +44,24 @@ Describe 'Select-SwRelease' {
         }
 
         It 'LE-3 finds a single release' {
-            $release = Select-Tags @('V1.2.3-windows')
+            $release = Select-Tags @('v1.2.3')
             $release.Version | Should -BeExactly '1.2.3'
-            $release.Tag | Should -BeExactly 'V1.2.3-windows'
+            $release.Tag | Should -BeExactly 'v1.2.3'
         }
 
         It 'LE-3 S-9 takes the highest stable version' {
             $json = ConvertTo-ReleaseJson @(
-                New-Entry 'V1.9.0-windows'
-                New-Entry 'V1.10.0-windows'
-                New-Entry 'V2.0.0-windows' -Draft $true
-                New-Entry 'V3.0.0-beta.1-windows'
-                New-Entry 'v4.0.0-windows'
-                New-Entry 'V5.0.0'
-                New-Entry 'V6.0.0-windows' -Prerelease $true
+                New-Entry 'v1.9.0'
+                New-Entry 'v1.10.0'
+                New-Entry 'v2.0.0' -Draft $true
+                New-Entry 'v3.0.0-beta.1'
+                New-Entry 'V4.0.0'
+                New-Entry 'v5.0.0-windows'
+                New-Entry 'v6.0.0' -Prerelease $true
             )
             $release = Select-SwRelease -Json $json
             $release.Version | Should -BeExactly '1.10.0'
-            $release.Tag | Should -BeExactly 'V1.10.0-windows'
+            $release.Tag | Should -BeExactly 'v1.10.0'
         }
 
         It 'LE-3 compares numbers, not text, in every place (<Lower> below <Higher>)' -ForEach @(
@@ -71,42 +71,54 @@ Describe 'Select-SwRelease' {
             @{ Lower = '0.99999.99999'; Higher = '1.0.0' }
             @{ Lower = '1.0.99999'; Higher = '1.1.0' }
         ) {
-            (Select-Tags @("V$Lower-windows", "V$Higher-windows")).Version | Should -BeExactly $Higher
-            (Select-Tags @("V$Higher-windows", "V$Lower-windows")).Version | Should -BeExactly $Higher
+            (Select-Tags @("v$Lower", "v$Higher")).Version | Should -BeExactly $Higher
+            (Select-Tags @("v$Higher", "v$Lower")).Version | Should -BeExactly $Higher
+        }
+
+        It 'RA-3 takes 0.10.0 from a list with the old name and other forms of a tag' {
+            $others = 'V0.9.0', 'V0.9.0-windows', 'v0.9.0-windows', 'v0.9.0-beta.1', 'v0.9'
+            $release = Select-Tags ($others + @('v0.2.0', 'v0.10.0'))
+            $release.Version | Should -BeExactly '0.10.0'
+            $release.Tag | Should -BeExactly 'v0.10.0'
+            Select-Tags $others | Should -BeNullOrEmpty
         }
 
         It 'LE-3 ignores order, date and title' {
             $json = ConvertTo-ReleaseJson @(
-                New-Entry 'V1.0.0-windows' -Published '2030-01-01T00:00:00Z' -Title 'V9.9.9-windows'
-                New-Entry 'V1.1.0-windows' -Published '2020-01-01T00:00:00Z'
-                New-Entry 'V0.9.0-windows' -Published '2031-01-01T00:00:00Z'
+                New-Entry 'v1.0.0' -Published '2030-01-01T00:00:00Z' -Title 'v9.9.9'
+                New-Entry 'v1.1.0' -Published '2020-01-01T00:00:00Z'
+                New-Entry 'v0.9.0' -Published '2031-01-01T00:00:00Z'
             )
             (Select-SwRelease -Json $json).Version | Should -BeExactly '1.1.0'
         }
 
         It 'LE-3 S-9 does not count the tag "<Tag>"' -ForEach @(
+            # The name with a capital V and -windows is not recognised any more.
+            @{ Tag = 'V9.0.0-windows' }
             @{ Tag = 'v9.0.0-windows' }
-            @{ Tag = 'V9.0.0-Windows' }
-            @{ Tag = 'V9.0.0-WINDOWS' }
+            @{ Tag = 'v9.0.0-Windows' }
             @{ Tag = 'V9.0.0' }
-            @{ Tag = 'V9.0-windows' }
-            @{ Tag = 'V9.0.0.0-windows' }
-            @{ Tag = 'V123456.0.0-windows' }
-            @{ Tag = 'V9.0.0-windows ' }
-            @{ Tag = ' V9.0.0-windows' }
-            @{ Tag = "V9.0.0-windows`n" }
-            @{ Tag = 'V9.0.0-windows-x' }
-            @{ Tag = 'V9.0.0-rc1-windows' }
-            @{ Tag = '9.0.0-windows' }
-            @{ Tag = 'V9.0.0-windows/../x' }
+            @{ Tag = 'v9.0' }
+            @{ Tag = 'v9.0.0.0' }
+            @{ Tag = 'v123456.0.0' }
+            @{ Tag = 'v9.123456.0' }
+            @{ Tag = 'v9.0.123456' }
+            @{ Tag = 'v9.0.0 ' }
+            @{ Tag = ' v9.0.0' }
+            @{ Tag = "v9.0.0`n" }
+            @{ Tag = 'v9.0.0-x' }
+            @{ Tag = 'v9.0.0-beta.1' }
+            @{ Tag = 'vv9.0.0' }
+            @{ Tag = '9.0.0' }
+            @{ Tag = 'v9.0.0/../x' }
             @{ Tag = '' }
         ) {
-            (Select-Tags @($Tag, 'V1.0.0-windows')).Tag | Should -BeExactly 'V1.0.0-windows'
+            (Select-Tags @($Tag, 'v1.0.0')).Tag | Should -BeExactly 'v1.0.0'
             Select-Tags @($Tag) | Should -BeNullOrEmpty
         }
 
         It 'LE-3 does not count digits of another script' {
-            $tag = 'V' + [char]0x0669 + '.0.0-windows'
+            $tag = 'v' + [char]0x0669 + '.0.0'
             Select-Tags @($tag) | Should -BeNullOrEmpty
         }
 
@@ -116,16 +128,16 @@ Describe 'Select-SwRelease' {
             @{ Label = 'draft null'; Draft = $null; Prerelease = $false }
             @{ Label = 'prerelease null'; Draft = $false; Prerelease = $null }
         ) {
-            $json = ConvertTo-ReleaseJson @(New-Entry 'V9.0.0-windows' -Draft $Draft -Prerelease $Prerelease)
+            $json = ConvertTo-ReleaseJson @(New-Entry 'v9.0.0' -Draft $Draft -Prerelease $Prerelease)
             Select-SwRelease -Json $json | Should -BeNullOrEmpty
         }
 
         It 'LE-3 passes over an entry without the field <Field>' -ForEach @(
             @{ Field = 'draft' }, @{ Field = 'prerelease' }, @{ Field = 'tag_name' }
         ) {
-            $broken = New-Entry 'V9.0.0-windows'
+            $broken = New-Entry 'v9.0.0'
             $broken.Remove($Field)
-            $json = ConvertTo-ReleaseJson @($broken, (New-Entry 'V1.0.0-windows'))
+            $json = ConvertTo-ReleaseJson @($broken, (New-Entry 'v1.0.0'))
             (Select-SwRelease -Json $json).Version | Should -BeExactly '1.0.0'
         }
     }
@@ -134,15 +146,15 @@ Describe 'Select-SwRelease' {
         It 'LE-3 takes entries that lack fields, also when the caller uses strict mode (<Field>)' -ForEach @(
             @{ Field = 'draft' }, @{ Field = 'prerelease' }, @{ Field = 'tag_name' }, @{ Field = 'assets' }
         ) {
-            $broken = New-Entry 'V0.9.0-windows'
+            $broken = New-Entry 'v0.9.0'
             $broken.Remove($Field)
-            $json = ConvertTo-ReleaseJson @($broken, (New-Entry 'V1.0.0-windows'))
+            $json = ConvertTo-ReleaseJson @($broken, (New-Entry 'v1.0.0'))
             Set-StrictMode -Version Latest
             (Select-SwRelease -Json $json).Version | Should -BeExactly '1.0.0'
         }
 
         It 'LE-1 passes over assets without state when the caller uses strict mode' {
-            $json = '[null,{},{"tag_name":"V1.0.0-windows","draft":false,"prerelease":false,"assets":[{},{"name":"x"},{"name":"SHA256SUMS.txt","state":"uploaded"}]}]'
+            $json = '[null,{},{"tag_name":"v1.0.0","draft":false,"prerelease":false,"assets":[{},{"name":"x"},{"name":"SHA256SUMS.txt","state":"uploaded"}]}]'
             Set-StrictMode -Version Latest
             $release = Select-SwRelease -Json $json
             @($release.Assets) -join ',' | Should -BeExactly 'SHA256SUMS.txt'
@@ -152,26 +164,26 @@ Describe 'Select-SwRelease' {
     Context 'assets' {
         It 'LE-1 lists only the files whose state is uploaded' {
             $assets = [ordered]@{ 'SHA256SUMS.txt' = 'starter'; 'sweepr-1.0.0-x64.zip' = 'uploaded'; 'other.exe' = 'open'; 'notes.txt' = 'uploaded' }
-            $release = Select-SwRelease -Json (ConvertTo-ReleaseJson @(New-Entry 'V1.0.0-windows' -Assets $assets))
+            $release = Select-SwRelease -Json (ConvertTo-ReleaseJson @(New-Entry 'v1.0.0' -Assets $assets))
             @($release.Assets) -join ',' | Should -BeExactly 'sweepr-1.0.0-x64.zip,notes.txt'
         }
 
         It 'LE-1 gives the assets as an array of text, also for one file and for none' {
-            $one = Select-SwRelease -Json (ConvertTo-ReleaseJson @(New-Entry 'V1.0.0-windows'))
+            $one = Select-SwRelease -Json (ConvertTo-ReleaseJson @(New-Entry 'v1.0.0'))
             , $one.Assets | Should -BeOfType [string[]]
             $one.Assets.Count | Should -Be 1
-            $none = Select-SwRelease -Json (ConvertTo-ReleaseJson @(New-Entry 'V1.0.0-windows' -Assets ([ordered]@{})))
+            $none = Select-SwRelease -Json (ConvertTo-ReleaseJson @(New-Entry 'v1.0.0' -Assets ([ordered]@{})))
             , $none.Assets | Should -BeOfType [string[]]
             $none.Assets.Count | Should -Be 0
         }
 
         It 'LE-3 S-9 keeps the highest release when its files are missing' {
             $json = ConvertTo-ReleaseJson @(
-                (New-Entry 'V1.0.0-windows' -Assets ([ordered]@{ 'SHA256SUMS.txt' = 'uploaded'; 'sweepr-1.0.0-x64.zip' = 'uploaded' }))
-                (New-Entry 'V2.0.0-windows' -Assets ([ordered]@{}))
+                (New-Entry 'v1.0.0' -Assets ([ordered]@{ 'SHA256SUMS.txt' = 'uploaded'; 'sweepr-1.0.0-x64.zip' = 'uploaded' }))
+                (New-Entry 'v2.0.0' -Assets ([ordered]@{}))
             )
             $release = Select-SwRelease -Json $json
-            $release.Tag | Should -BeExactly 'V2.0.0-windows'
+            $release.Tag | Should -BeExactly 'v2.0.0'
             @($release.Assets).Count | Should -Be 0
         }
     }
@@ -180,14 +192,14 @@ Describe 'Select-SwRelease' {
         It 'LE-3 throws for the answer "<Json>"' -ForEach @(
             @{ Json = '{"message":"Not Found"}' }
             @{ Json = '{}' }
-            @{ Json = '{"tag_name":"V1.0.0-windows","draft":false,"prerelease":false,"assets":[]}' }
+            @{ Json = '{"tag_name":"v1.0.0","draft":false,"prerelease":false,"assets":[]}' }
             @{ Json = 'null' }
             @{ Json = '' }
             @{ Json = '   ' }
             @{ Json = '"[]"' }
             @{ Json = '42' }
             @{ Json = '<html><body>[blocked]</body></html>' }
-            @{ Json = '[{"tag_name":"V1.0.0-windows",' }
+            @{ Json = '[{"tag_name":"v1.0.0",' }
             @{ Json = '[not json]' }
         ) {
             Get-SelectError $Json | Should -BeExactly 'Cannot reach GitHub: unexpected answer. Nothing was changed.'

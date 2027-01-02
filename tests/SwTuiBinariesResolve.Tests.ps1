@@ -69,9 +69,9 @@ BeforeAll {
     }
     function script:Get-StatusText { return (@($script:Status | ForEach-Object { $_.Message }) -join "`n") }
 
-    # Serves a release under the upper-case tag of version 9.9.9 for the given programs.
+    # Serves a release under the tag of version 9.9.9 for the given programs.
     function script:Add-Release {
-        param([hashtable]$Files, [string]$Tag = 'V9.9.9-windows')
+        param([hashtable]$Files, [string]$Tag = 'v9.9.9')
         $base = "$($script:DownloadRoot)/$Tag/"
         $lines = New-Object System.Collections.Generic.List[string]
         foreach ($name in $Files.Keys) {
@@ -299,7 +299,7 @@ Describe 'Resolve-SwTuiBinary' {
             [System.IO.File]::WriteAllText((Join-Path $script:Root 'VERSION'), "9.9.9`r`n")
             Add-Release @{ 'status-windows-x64.exe' = $script:Program }
             Resolve-SwTuiBinary -Name 'status' -WindowsDir $script:Root -DestinationPath $script:Dest -SourcePath './cmd/status/' | Should -BeExactly $script:Dest
-            $script:Calls[0].Uri | Should -BeExactly "$($script:DownloadRoot)/V9.9.9-windows/SHA256SUMS.txt"
+            $script:Calls[0].Uri | Should -BeExactly "$($script:DownloadRoot)/v9.9.9/SHA256SUMS.txt"
         }
 
         It 'Asks Get-SwInstalledVersion for the installation root' {
@@ -845,7 +845,7 @@ Describe 'Test-SwSourceMatchesRelease (TB-12, S7)' {
             [void][System.IO.Directory]::CreateDirectory([System.IO.Path]::GetDirectoryName($path))
             [System.IO.File]::WriteAllText($path, $Text, $script:Utf8)
         }
-        # A repository with a commit of the Go sources and the tag V9.9.9-windows on that commit.
+        # A repository with a commit of the Go sources and the tag v9.9.9 on that commit.
         function script:New-GitFixture([string]$Root) {
             [void][System.IO.Directory]::CreateDirectory($Root)
             Invoke-Git $Root @('init', '-q') | Out-Null
@@ -858,7 +858,7 @@ Describe 'Test-SwSourceMatchesRelease (TB-12, S7)' {
             $tree = (Invoke-Git $Root @('write-tree'))[0].Trim()
             $commit = (Invoke-Git $Root @('commit-tree', $tree, '-m', 'sources'))[0].Trim()
             Invoke-Git $Root @('update-ref', 'HEAD', $commit) | Out-Null
-            Invoke-Git $Root @('update-ref', 'refs/tags/V9.9.9-windows', $commit) | Out-Null
+            Invoke-Git $Root @('update-ref', 'refs/tags/v9.9.9', $commit) | Out-Null
             return $commit
         }
         function script:Get-RepoState([string]$Root) {
@@ -906,15 +906,24 @@ Describe 'Test-SwSourceMatchesRelease (TB-12, S7)' {
             Test-SwSourceMatchesRelease -WindowsDir $script:Fixture -Name 'analyze' -Version '9.9.9' | Should -BeTrue
         }
 
-        It 'Finds the release by the lower-case tag too' {
-            # Delete first: on a case-insensitive file system both names are one ref file, so deleting the
-            # upper-case tag after creating the lower-case one would remove the only tag there is.
-            Invoke-Git $script:Fixture @('update-ref', '-d', 'refs/tags/V9.9.9-windows') | Out-Null
-            Invoke-Git $script:Fixture @('update-ref', 'refs/tags/v9.9.9-windows', $script:Commit) | Out-Null
-            # Packed, the tag is looked up by exact name in packed-refs on every file system; as a loose ref
-            # file on Windows the upper-case name would find it by accident.
+        It 'Compares with the one tag of the version, with a small v (RA-3)' {
+            $null = Test-SwSourceMatchesRelease -WindowsDir $script:Fixture -Name 'analyze' -Version '9.9.9'
+            $comparing = @($script:Spy | Where-Object { @($_.ArgumentList) -contains 'diff' })
+            $comparing.Count | Should -Be 1
+            @($comparing[0].ArgumentList) -cmatch '^refs/tags/' | Should -Be @('refs/tags/v9.9.9')
+        }
+
+        It 'Does not take the sources as released for the tag <Tag> (RA-3)' -ForEach @(
+            @{ Tag = 'V9.9.9-windows' }
+            @{ Tag = 'v9.9.9-windows' }
+            @{ Tag = 'V9.9.9' }
+        ) {
+            # Delete first: on a case-insensitive file system two names that differ in case are one ref file.
+            Invoke-Git $script:Fixture @('update-ref', '-d', 'refs/tags/v9.9.9') | Out-Null
+            Invoke-Git $script:Fixture @('update-ref', "refs/tags/$Tag", $script:Commit) | Out-Null
+            # Packed, the tag is looked up by its exact name in packed-refs on every file system.
             Invoke-Git $script:Fixture @('pack-refs', '--all') | Out-Null
-            Test-SwSourceMatchesRelease -WindowsDir $script:Fixture -Name 'analyze' -Version '9.9.9' | Should -BeTrue
+            Test-SwSourceMatchesRelease -WindowsDir $script:Fixture -Name 'analyze' -Version '9.9.9' | Should -BeFalse
         }
 
         It 'Returns false when the version has no tag' {

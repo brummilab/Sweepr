@@ -72,15 +72,15 @@ BeforeAll {
 
     $script:ReleasesJson = @'
 [
-  {"tag_name":"V9.99.0","draft":false,"prerelease":false,"name":"no suffix"},
-  {"tag_name":"V1.99.0-windows","draft":true,"prerelease":false,"name":"draft"},
-  {"tag_name":"V1.98.0-windows","draft":false,"prerelease":true,"name":"pre-release"},
-  {"tag_name":"V1.97.0-beta-windows","draft":false,"prerelease":false,"name":"beta"},
-  {"tag_name":"V1.9.0-windows","draft":false,"prerelease":false,"name":"V5.0.0-windows"},
-  {"tag_name":"V1.10.0-windows","draft":false,"prerelease":false,"name":"Horizon"},
-  {"tag_name":"v3.0.0-windows","draft":false,"prerelease":false,"name":"lower-case v"},
-  {"tag_name":"V4.0.0-Windows","draft":false,"prerelease":false,"name":"upper-case W"},
-  {"tag_name":"V123456.0.0-windows","draft":false,"prerelease":false,"name":"six digits"}
+  {"tag_name":"V9.99.0","draft":false,"prerelease":false,"name":"capital V"},
+  {"tag_name":"v1.99.0","draft":true,"prerelease":false,"name":"draft"},
+  {"tag_name":"v1.98.0","draft":false,"prerelease":true,"name":"pre-release"},
+  {"tag_name":"v1.97.0-beta","draft":false,"prerelease":false,"name":"beta"},
+  {"tag_name":"v1.9.0","draft":false,"prerelease":false,"name":"v5.0.0"},
+  {"tag_name":"v1.10.0","draft":false,"prerelease":false,"name":"Horizon"},
+  {"tag_name":"V3.0.0-windows","draft":false,"prerelease":false,"name":"old name"},
+  {"tag_name":"v4.0.0-windows","draft":false,"prerelease":false,"name":"old name, small v"},
+  {"tag_name":"v123456.0.0","draft":false,"prerelease":false,"name":"six digits"}
 ]
 '@
     $script:WingetJson = @'
@@ -101,7 +101,7 @@ BeforeAll {
     }
 
     function script:Set-LatestEverywhere([string]$Version) {
-        $script:Responses[$script:ReleasesUrl] = "[{`"tag_name`":`"V$Version-windows`",`"draft`":false,`"prerelease`":false,`"name`":`"x`"},{`"tag_name`":`"V0.0.1-windows`",`"draft`":false,`"prerelease`":false,`"name`":`"y`"}]"
+        $script:Responses[$script:ReleasesUrl] = "[{`"tag_name`":`"v$Version`",`"draft`":false,`"prerelease`":false,`"name`":`"x`"},{`"tag_name`":`"v0.0.1`",`"draft`":false,`"prerelease`":false,`"name`":`"y`"}]"
         $script:Responses[$script:WingetUrl] = "[{`"name`":`"$Version`",`"type`":`"dir`"},{`"name`":`"0.0.1`",`"type`":`"dir`"}]"
         $script:Responses[$script:ScoopUrl] = "{`"version`":`"$Version`"}"
     }
@@ -536,6 +536,21 @@ Describe 'Sw update check' {
             foreach ($request in $script:Requests) { $request.Uri | Should -BeExactly $expected }
         }
 
+        It 'Takes 0.10.0 from releases with the old name and other forms of a tag (RA-3)' {
+            $tags = 'V0.9.0', 'V0.9.0-windows', 'v0.9.0-windows', 'v0.9.0-beta.1', 'v0.9', 'v0.2.0', 'v0.10.0'
+            $script:Responses[$script:ReleasesUrl] = '[' + (@($tags | ForEach-Object { "{`"tag_name`":`"$_`",`"draft`":false,`"prerelease`":false}" }) -join ',') + ']'
+            $ctx = Invoke-ProbeAndLookup -Version '0.1.0' -Method 'Source'
+            Get-SwUpdateHint -Context $ctx | Should -Match '(?<![\d.])0\.10\.0(?![\d.])'
+        }
+
+        It 'Gives no hint for a newer release under the old name <Tag> (RA-3)' -ForEach @(
+            @{ Tag = 'V2.0.0-windows' }, @{ Tag = 'v2.0.0-windows' }, @{ Tag = 'V2.0.0' }
+        ) {
+            $script:Responses[$script:ReleasesUrl] = "[{`"tag_name`":`"$Tag`",`"draft`":false,`"prerelease`":false},{`"tag_name`":`"v0.0.1`",`"draft`":false,`"prerelease`":false}]"
+            $ctx = Invoke-ProbeAndLookup -Version '1.0.0' -Method 'Source'
+            Get-SwUpdateHint -Context $ctx | Should -BeNullOrEmpty
+        }
+
         It 'Picks <Expected> for channel <Method> (V-13)' -ForEach @(
             @{ Method = 'Source'; Expected = '1.10.0' }
             @{ Method = 'winget'; Expected = '1.10.0' }
@@ -659,7 +674,7 @@ Describe 'Sw update check' {
         }
 
         It 'Leaves the entry unchanged when the releases have no stable Windows tag (V-13, V-18)' {
-            $script:Responses[$script:ReleasesUrl] = '[{"tag_name":"V2.0.0-windows","draft":true,"prerelease":false,"name":"x"},{"tag_name":"V2.0.0","draft":false,"prerelease":false,"name":"y"}]'
+            $script:Responses[$script:ReleasesUrl] = '[{"tag_name":"v2.0.0","draft":true,"prerelease":false,"name":"x"},{"tag_name":"V2.0.0-windows","draft":false,"prerelease":false,"name":"y"}]'
             $ctx = Invoke-Probe -Version '1.0.0' -Method 'Source'
             $before = Get-FileBytes $script:CacheFile
             Invoke-CapturedLookup

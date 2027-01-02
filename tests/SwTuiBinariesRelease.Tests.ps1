@@ -126,24 +126,24 @@ Describe 'Restore-SwTuiRelease' {
 
     Context 'the requests (TB-7, S6)' {
         It 'Asks for the checksum file first and then for the program, at the fixed release address' {
-            Add-Release 'V9.9.9-windows' @{ 'status-windows-x64.exe' = $script:Program }
+            Add-Release 'v9.9.9' @{ 'status-windows-x64.exe' = $script:Program }
             Restore-SwTuiRelease -Name 'status' -WindowsDir $script:Root -DestinationPath $script:Dest -Version '9.9.9' | Should -BeExactly 'ok'
             $script:Calls.Count | Should -Be 2
-            $script:Calls[0].Uri | Should -BeExactly "$($script:DownloadRoot)/V9.9.9-windows/SHA256SUMS.txt"
+            $script:Calls[0].Uri | Should -BeExactly "$($script:DownloadRoot)/v9.9.9/SHA256SUMS.txt"
             $script:Calls[0].OutFile | Should -BeNullOrEmpty
-            $script:Calls[1].Uri | Should -BeExactly "$($script:DownloadRoot)/V9.9.9-windows/status-windows-x64.exe"
+            $script:Calls[1].Uri | Should -BeExactly "$($script:DownloadRoot)/v9.9.9/status-windows-x64.exe"
             $script:Calls[1].OutFile | Should -Not -BeNullOrEmpty
         }
 
         It 'Uses only Invoke-WebRequest, never Invoke-RestMethod' {
-            Add-Release 'V9.9.9-windows' @{ 'status-windows-x64.exe' = $script:Program }
+            Add-Release 'v9.9.9' @{ 'status-windows-x64.exe' = $script:Program }
             Restore-SwTuiRelease -Name 'status' -WindowsDir $script:Root -DestinationPath $script:Dest -Version '9.9.9' | Should -BeExactly 'ok'
             Should -Invoke Invoke-RestMethod -Times 0 -Exactly
             Should -Invoke Invoke-WebRequest -Times 2 -Exactly
         }
 
         It 'Sends every request with -UseBasicParsing, a Sweepr user agent and no credentials, token or headers' {
-            Add-Release 'V9.9.9-windows' @{ 'status-windows-x64.exe' = $script:Program }
+            Add-Release 'v9.9.9' @{ 'status-windows-x64.exe' = $script:Program }
             $null = Restore-SwTuiRelease -Name 'status' -WindowsDir $script:Root -DestinationPath $script:Dest -Version '9.9.9'
             $script:Calls.Count | Should -BeGreaterThan 0
             foreach ($call in $script:Calls) {
@@ -156,31 +156,31 @@ Describe 'Restore-SwTuiRelease' {
         }
 
         It 'Gives the checksum file 20 seconds and the program 120 seconds' {
-            Add-Release 'V9.9.9-windows' @{ 'status-windows-x64.exe' = $script:Program }
+            Add-Release 'v9.9.9' @{ 'status-windows-x64.exe' = $script:Program }
             $null = Restore-SwTuiRelease -Name 'status' -WindowsDir $script:Root -DestinationPath $script:Dest -Version '9.9.9'
             (Get-SumsCalls)[0].TimeoutSec | Should -Be 20
             (Get-ProgramCalls)[0].TimeoutSec | Should -Be 120
         }
 
         It 'Asks only the fixed host and path prefix, for the two files of the release' {
-            Add-Release 'V9.9.9-windows' @{ 'status-windows-x64.exe' = $script:Program }
+            Add-Release 'v9.9.9' @{ 'status-windows-x64.exe' = $script:Program }
             $null = Restore-SwTuiRelease -Name 'status' -WindowsDir $script:Root -DestinationPath $script:Dest -Version '9.9.9'
             foreach ($call in $script:Calls) {
-                $call.Uri | Should -Match '^https://github\.com/brummilab/sweepr/releases/download/[Vv]9\.9\.9-windows/(SHA256SUMS\.txt|status-windows-x64\.exe)$'
+                $call.Uri | Should -Match '^https://github\.com/brummilab/sweepr/releases/download/v9\.9\.9/(SHA256SUMS\.txt|status-windows-x64\.exe)$'
             }
         }
 
         It 'Asks for the asset of the other program when the name is analyze' {
-            Add-Release 'V9.9.9-windows' @{ 'analyze-windows-x64.exe' = $script:Other }
+            Add-Release 'v9.9.9' @{ 'analyze-windows-x64.exe' = $script:Other }
             $dest = Join-Path $script:BinDir 'analyze.exe'
             Restore-SwTuiRelease -Name 'analyze' -WindowsDir $script:Root -DestinationPath $dest -Version '9.9.9' | Should -BeExactly 'ok'
-            (Get-ProgramCalls)[0].Uri | Should -BeExactly "$($script:DownloadRoot)/V9.9.9-windows/analyze-windows-x64.exe"
+            (Get-ProgramCalls)[0].Uri | Should -BeExactly "$($script:DownloadRoot)/v9.9.9/analyze-windows-x64.exe"
             [System.IO.File]::ReadAllBytes($dest) | Should -Be $script:Other
         }
 
         It 'Asks for nothing twice: no retry' {
-            Add-Release 'V9.9.9-windows' @{ 'status-windows-x64.exe' = $script:Program }
-            $script:Net["$($script:DownloadRoot)/V9.9.9-windows/status-windows-x64.exe"] = @{ Throw = 'connection reset' }
+            Add-Release 'v9.9.9' @{ 'status-windows-x64.exe' = $script:Program }
+            $script:Net["$($script:DownloadRoot)/v9.9.9/status-windows-x64.exe"] = @{ Throw = 'connection reset' }
             $null = Restore-SwTuiRelease -Name 'status' -WindowsDir $script:Root -DestinationPath $script:Dest -Version '9.9.9'
             @($script:Calls | Group-Object Uri | Where-Object { $_.Count -gt 1 }).Count | Should -Be 0
         }
@@ -192,7 +192,7 @@ Describe 'Restore-SwTuiRelease' {
             catch { $set = $false }
             if (-not $set) { Set-ItResult -Skipped -Because 'the host does not let a test set the protocols'; return }
             try {
-                Add-Release 'V9.9.9-windows' @{ 'status-windows-x64.exe' = $script:Program }
+                Add-Release 'v9.9.9' @{ 'status-windows-x64.exe' = $script:Program }
                 $null = Restore-SwTuiRelease -Name 'status' -WindowsDir $script:Root -DestinationPath $script:Dest -Version '9.9.9'
                 $now = [System.Net.ServicePointManager]::SecurityProtocol
                 ($now -band [System.Net.SecurityProtocolType]::Tls12) | Should -Be ([System.Net.SecurityProtocolType]::Tls12)
@@ -208,7 +208,7 @@ Describe 'Restore-SwTuiRelease' {
             catch { $set = $false }
             if (-not $set) { Set-ItResult -Skipped -Because 'the host does not let a test set the protocols'; return }
             try {
-                Add-Release 'V9.9.9-windows' @{ 'status-windows-x64.exe' = $script:Program }
+                Add-Release 'v9.9.9' @{ 'status-windows-x64.exe' = $script:Program }
                 $null = Restore-SwTuiRelease -Name 'status' -WindowsDir $script:Root -DestinationPath $script:Dest -Version '9.9.9'
                 [int][System.Net.ServicePointManager]::SecurityProtocol | Should -Be 0
             }
@@ -223,7 +223,7 @@ Describe 'Restore-SwTuiRelease' {
             catch { $set = $false }
             if (-not $set) { Set-ItResult -Skipped -Because 'the host does not let a test set the protocols'; return }
             try {
-                Add-Release 'V9.9.9-windows' @{ 'status-windows-x64.exe' = $script:Program }
+                Add-Release 'v9.9.9' @{ 'status-windows-x64.exe' = $script:Program }
                 $null = Restore-SwTuiRelease -Name 'status' -WindowsDir $script:Root -DestinationPath $script:Dest -Version '9.9.9'
                 [System.Net.ServicePointManager]::SecurityProtocol | Should -Be ($older -bor [System.Net.SecurityProtocolType]::Tls12)
             }
@@ -231,7 +231,7 @@ Describe 'Restore-SwTuiRelease' {
         }
 
         It 'Suppresses the progress display during the requests and restores the previous value' {
-            Add-Release 'V9.9.9-windows' @{ 'status-windows-x64.exe' = $script:Program }
+            Add-Release 'v9.9.9' @{ 'status-windows-x64.exe' = $script:Program }
             $global:ProgressPreference = 'Continue'
             $null = Restore-SwTuiRelease -Name 'status' -WindowsDir $script:Root -DestinationPath $script:Dest -Version '9.9.9'
             foreach ($call in $script:Calls) { $call.Progress | Should -Be 'SilentlyContinue' }
@@ -245,48 +245,37 @@ Describe 'Restore-SwTuiRelease' {
         }
     }
 
-    Context 'which release answers (TB-7)' {
-        It 'Takes the program from the lower-case tag when the upper-case tag does not answer' {
-            Add-Release 'v9.9.9-windows' @{ 'status-windows-x64.exe' = $script:Program }
-            Restore-SwTuiRelease -Name 'status' -WindowsDir $script:Root -DestinationPath $script:Dest -Version '9.9.9' | Should -BeExactly 'ok'
-            @(Get-SumsCalls | ForEach-Object { $_.Uri }) | Should -Be @(
-                "$($script:DownloadRoot)/V9.9.9-windows/SHA256SUMS.txt"
-                "$($script:DownloadRoot)/v9.9.9-windows/SHA256SUMS.txt"
-            )
-            # @(): a single call is unrolled by the function, and Windows PowerShell 5.1 gives a custom object no Count.
-            @(Get-ProgramCalls).Count | Should -Be 1
-            (Get-ProgramCalls)[0].Uri | Should -BeExactly "$($script:DownloadRoot)/v9.9.9-windows/status-windows-x64.exe"
+    Context 'which release answers (TB-7, RA-3)' {
+        It 'Asks for one checksum file, at the tag of version 0.2.0, and gives up when it is not there (RA-3)' {
+            Restore-SwTuiRelease -Name 'status' -WindowsDir $script:Root -DestinationPath $script:Dest -Version '0.2.0' | Should -BeExactly 'unavailable'
+            $script:Calls.Count | Should -Be 1
+            $script:Calls[0].Uri | Should -BeExactly 'https://github.com/brummilab/sweepr/releases/download/v0.2.0/SHA256SUMS.txt'
         }
 
-        It 'Also tries the lower-case tag when the first request fails for another reason: <Reason>' -ForEach @(
+        It 'Takes nothing from a release under the old name <Tag> (RA-3)' -ForEach @(
+            @{ Tag = 'V9.9.9-windows' }
+            @{ Tag = 'v9.9.9-windows' }
+            @{ Tag = 'V9.9.9' }
+        ) {
+            Add-Release $Tag @{ 'status-windows-x64.exe' = $script:Program }
+            Restore-SwTuiRelease -Name 'status' -WindowsDir $script:Root -DestinationPath $script:Dest -Version '9.9.9' | Should -BeExactly 'unavailable'
+            @($script:Calls | ForEach-Object { $_.Uri }) | Should -Be @("$($script:DownloadRoot)/v9.9.9/SHA256SUMS.txt")
+            [System.IO.File]::Exists($script:Dest) | Should -BeFalse
+        }
+
+        It 'Does not ask a second time when the request fails: <Reason>' -ForEach @(
             @{ Reason = 'timeout'; Failure = 'The operation has timed out.' }
             @{ Reason = 'forbidden'; Failure = 'The remote server returned an error: (403) Forbidden.' }
             @{ Reason = 'connection'; Failure = 'Unable to connect to the remote server' }
         ) {
-            Add-Release 'v9.9.9-windows' @{ 'status-windows-x64.exe' = $script:Program }
-            $script:Net["$($script:DownloadRoot)/V9.9.9-windows/SHA256SUMS.txt"] = @{ Throw = $Failure }
-            Restore-SwTuiRelease -Name 'status' -WindowsDir $script:Root -DestinationPath $script:Dest -Version '9.9.9' | Should -BeExactly 'ok'
-        }
-
-        It 'Does not ask for the lower-case tag when the upper-case tag answers' {
-            Add-Release 'V9.9.9-windows' @{ 'status-windows-x64.exe' = $script:Program }
-            Add-Release 'v9.9.9-windows' @{ 'status-windows-x64.exe' = $script:Other }
-            Restore-SwTuiRelease -Name 'status' -WindowsDir $script:Root -DestinationPath $script:Dest -Version '9.9.9' | Should -BeExactly 'ok'
-            @($script:Calls | Where-Object { $_.Uri -cmatch '/v9\.9\.9-windows/' }).Count | Should -Be 0
-            [System.IO.File]::ReadAllBytes($script:Dest) | Should -Be $script:Program
-        }
-
-        It 'Lets the first tag with a checksum file decide, even when it does not list the program' {
-            Add-Release 'V9.9.9-windows' @{ 'analyze-windows-x64.exe' = $script:Other }
-            Add-Release 'v9.9.9-windows' @{ 'status-windows-x64.exe' = $script:Program }
+            $script:Net["$($script:DownloadRoot)/v9.9.9/SHA256SUMS.txt"] = @{ Throw = $Failure }
             Restore-SwTuiRelease -Name 'status' -WindowsDir $script:Root -DestinationPath $script:Dest -Version '9.9.9' | Should -BeExactly 'unavailable'
-            @(Get-ProgramCalls).Count | Should -Be 0
-            @($script:Calls | Where-Object { $_.Uri -cmatch '/v9\.9\.9-windows/' }).Count | Should -Be 0
+            $script:Calls.Count | Should -Be 1
         }
 
-        It 'Returns unavailable, without a status line and without a file or folder, when no tag answers' {
+        It 'Returns unavailable, without a status line and without a file or folder, when the tag does not answer' {
             Restore-SwTuiRelease -Name 'status' -WindowsDir $script:Root -DestinationPath $script:Dest -Version '9.9.9' | Should -BeExactly 'unavailable'
-            $script:Calls.Count | Should -Be 2
+            $script:Calls.Count | Should -Be 1
             $script:Status.Count | Should -Be 0
             [System.IO.File]::Exists($script:Dest) | Should -BeFalse
             [System.IO.Directory]::Exists($script:BinDir) | Should -BeFalse
@@ -295,14 +284,14 @@ Describe 'Restore-SwTuiRelease' {
 
     Context 'the checksum file (TB-8)' {
         It 'Returns unavailable and downloads nothing when the file has no line for the program' {
-            Add-Release 'V9.9.9-windows' @{ 'analyze-windows-x64.exe' = $script:Other }
+            Add-Release 'v9.9.9' @{ 'analyze-windows-x64.exe' = $script:Other }
             Restore-SwTuiRelease -Name 'status' -WindowsDir $script:Root -DestinationPath $script:Dest -Version '9.9.9' | Should -BeExactly 'unavailable'
             @(Get-ProgramCalls).Count | Should -Be 0
             [System.IO.File]::Exists($script:Dest) | Should -BeFalse
         }
 
         It 'Returns unavailable and downloads nothing when the program is listed with two different hashes' {
-            $base = "$($script:DownloadRoot)/V9.9.9-windows/"
+            $base = "$($script:DownloadRoot)/v9.9.9/"
             $script:Net[$base + 'SHA256SUMS.txt'] = @{ Content = (("a" * 64) + "  status-windows-x64.exe`n" + ("b" * 64) + "  status-windows-x64.exe`n") }
             $script:Net[$base + 'status-windows-x64.exe'] = @{ Bytes = $script:Program }
             Restore-SwTuiRelease -Name 'status' -WindowsDir $script:Root -DestinationPath $script:Dest -Version '9.9.9' | Should -BeExactly 'unavailable'
@@ -310,29 +299,29 @@ Describe 'Restore-SwTuiRelease' {
         }
 
         It 'Reads a checksum file that arrives as bytes with a byte order mark' {
-            Add-Release 'V9.9.9-windows' @{ 'status-windows-x64.exe' = $script:Program } -AsBytes -WithBom
+            Add-Release 'v9.9.9' @{ 'status-windows-x64.exe' = $script:Program } -AsBytes -WithBom
             Restore-SwTuiRelease -Name 'status' -WindowsDir $script:Root -DestinationPath $script:Dest -Version '9.9.9' | Should -BeExactly 'ok'
         }
 
         It 'Reads a checksum file that arrives as bytes without a byte order mark' {
-            Add-Release 'V9.9.9-windows' @{ 'status-windows-x64.exe' = $script:Program } -AsBytes
+            Add-Release 'v9.9.9' @{ 'status-windows-x64.exe' = $script:Program } -AsBytes
             Restore-SwTuiRelease -Name 'status' -WindowsDir $script:Root -DestinationPath $script:Dest -Version '9.9.9' | Should -BeExactly 'ok'
         }
 
         It 'Reads a checksum file that arrives as text with a byte order mark' {
-            Add-Release 'V9.9.9-windows' @{ 'status-windows-x64.exe' = $script:Program } -WithBom
+            Add-Release 'v9.9.9' @{ 'status-windows-x64.exe' = $script:Program } -WithBom
             Restore-SwTuiRelease -Name 'status' -WindowsDir $script:Root -DestinationPath $script:Dest -Version '9.9.9' | Should -BeExactly 'ok'
         }
 
         It 'Reads a published hash in upper case' {
-            Add-Release 'V9.9.9-windows' @{ 'status-windows-x64.exe' = $script:Program } @{ 'status-windows-x64.exe' = (Get-Sha256Text $script:Program).ToUpperInvariant() }
+            Add-Release 'v9.9.9' @{ 'status-windows-x64.exe' = $script:Program } @{ 'status-windows-x64.exe' = (Get-Sha256Text $script:Program).ToUpperInvariant() }
             Restore-SwTuiRelease -Name 'status' -WindowsDir $script:Root -DestinationPath $script:Dest -Version '9.9.9' | Should -BeExactly 'ok'
         }
     }
 
     Context 'download, verification and installation (TB-9, S5, S8)' {
         It 'Installs the verified program at the destination and returns ok' {
-            Add-Release 'V9.9.9-windows' @{ 'status-windows-x64.exe' = $script:Program }
+            Add-Release 'v9.9.9' @{ 'status-windows-x64.exe' = $script:Program }
             $result = @(Restore-SwTuiRelease -Name 'status' -WindowsDir $script:Root -DestinationPath $script:Dest -Version '9.9.9')
             $result.Count | Should -Be 1
             $result[0] | Should -BeExactly 'ok'
@@ -340,14 +329,14 @@ Describe 'Restore-SwTuiRelease' {
         }
 
         It 'Creates the destination folder when it is missing and leaves only the program in it' {
-            Add-Release 'V9.9.9-windows' @{ 'status-windows-x64.exe' = $script:Program }
+            Add-Release 'v9.9.9' @{ 'status-windows-x64.exe' = $script:Program }
             [System.IO.Directory]::Exists($script:BinDir) | Should -BeFalse
             $null = Restore-SwTuiRelease -Name 'status' -WindowsDir $script:Root -DestinationPath $script:Dest -Version '9.9.9'
             Get-DirectoryFiles $script:BinDir | Should -Be @('status.exe')
         }
 
         It 'Announces the download with a status line that names the program, before the download starts' {
-            Add-Release 'V9.9.9-windows' @{ 'status-windows-x64.exe' = $script:Program }
+            Add-Release 'v9.9.9' @{ 'status-windows-x64.exe' = $script:Program }
             $null = Restore-SwTuiRelease -Name 'status' -WindowsDir $script:Root -DestinationPath $script:Dest -Version '9.9.9'
             @($script:Status | Where-Object { $_.Message -match 'status' }).Count | Should -BeGreaterThan 0
             $script:Order.IndexOf('status') | Should -BeGreaterOrEqual 0
@@ -355,7 +344,7 @@ Describe 'Restore-SwTuiRelease' {
         }
 
         It 'Downloads into a uniquely named temporary file next to the destination that does not end in .exe' {
-            Add-Release 'V9.9.9-windows' @{ 'status-windows-x64.exe' = $script:Program }
+            Add-Release 'v9.9.9' @{ 'status-windows-x64.exe' = $script:Program }
             $null = Restore-SwTuiRelease -Name 'status' -WindowsDir $script:Root -DestinationPath $script:Dest -Version '9.9.9'
             $temporary = [string](Get-ProgramCalls)[0].OutFile
             [System.IO.Path]::GetDirectoryName($temporary) | Should -BeExactly $script:BinDir
@@ -366,7 +355,7 @@ Describe 'Restore-SwTuiRelease' {
         }
 
         It 'Uses a different temporary name in every run' {
-            Add-Release 'V9.9.9-windows' @{ 'status-windows-x64.exe' = $script:Program }
+            Add-Release 'v9.9.9' @{ 'status-windows-x64.exe' = $script:Program }
             $null = Restore-SwTuiRelease -Name 'status' -WindowsDir $script:Root -DestinationPath $script:Dest -Version '9.9.9'
             $null = Restore-SwTuiRelease -Name 'status' -WindowsDir $script:Root -DestinationPath $script:Dest -Version '9.9.9'
             $names = @(Get-ProgramCalls | ForEach-Object { [System.IO.Path]::GetFileName([string]$_.OutFile) })
@@ -375,7 +364,7 @@ Describe 'Restore-SwTuiRelease' {
         }
 
         It 'Hashes the downloaded file itself, not a copy' {
-            Add-Release 'V9.9.9-windows' @{ 'status-windows-x64.exe' = $script:Program }
+            Add-Release 'v9.9.9' @{ 'status-windows-x64.exe' = $script:Program }
             $script:Hashed = New-Object System.Collections.Generic.List[string]
             Mock Get-SwFileSha256 {
                 $script:Hashed.Add([string]$Path)
@@ -388,12 +377,12 @@ Describe 'Restore-SwTuiRelease' {
 
         It 'Does not depend on Get-FileHash' {
             Mock Get-FileHash { throw [System.Management.Automation.CommandNotFoundException]::new('Get-FileHash is not available') }
-            Add-Release 'V9.9.9-windows' @{ 'status-windows-x64.exe' = $script:Program }
+            Add-Release 'v9.9.9' @{ 'status-windows-x64.exe' = $script:Program }
             Restore-SwTuiRelease -Name 'status' -WindowsDir $script:Root -DestinationPath $script:Dest -Version '9.9.9' | Should -BeExactly 'ok'
         }
 
         It 'Replaces an existing destination' {
-            Add-Release 'V9.9.9-windows' @{ 'status-windows-x64.exe' = $script:Program }
+            Add-Release 'v9.9.9' @{ 'status-windows-x64.exe' = $script:Program }
             New-Dir $script:BinDir | Out-Null
             [System.IO.File]::WriteAllBytes($script:Dest, [byte[]]@(7, 7, 7))
             Restore-SwTuiRelease -Name 'status' -WindowsDir $script:Root -DestinationPath $script:Dest -Version '9.9.9' | Should -BeExactly 'ok'
@@ -402,7 +391,7 @@ Describe 'Restore-SwTuiRelease' {
         }
 
         It 'Returns mismatch, deletes the download and creates no destination when the hash differs' {
-            Add-Release 'V9.9.9-windows' @{ 'status-windows-x64.exe' = $script:Program } @{ 'status-windows-x64.exe' = (Get-Sha256Text $script:Other) }
+            Add-Release 'v9.9.9' @{ 'status-windows-x64.exe' = $script:Program } @{ 'status-windows-x64.exe' = (Get-Sha256Text $script:Other) }
             $result = @(Restore-SwTuiRelease -Name 'status' -WindowsDir $script:Root -DestinationPath $script:Dest -Version '9.9.9')
             $result.Count | Should -Be 1
             $result[0] | Should -BeExactly 'mismatch'
@@ -411,7 +400,7 @@ Describe 'Restore-SwTuiRelease' {
         }
 
         It 'Leaves an existing destination unchanged when the hash differs' {
-            Add-Release 'V9.9.9-windows' @{ 'status-windows-x64.exe' = $script:Program } @{ 'status-windows-x64.exe' = (Get-Sha256Text $script:Other) }
+            Add-Release 'v9.9.9' @{ 'status-windows-x64.exe' = $script:Program } @{ 'status-windows-x64.exe' = (Get-Sha256Text $script:Other) }
             New-Dir $script:BinDir | Out-Null
             [System.IO.File]::WriteAllBytes($script:Dest, [byte[]]@(7, 7, 7))
             Restore-SwTuiRelease -Name 'status' -WindowsDir $script:Root -DestinationPath $script:Dest -Version '9.9.9' | Should -BeExactly 'mismatch'
@@ -420,14 +409,14 @@ Describe 'Restore-SwTuiRelease' {
         }
 
         It 'Never starts the program, neither before nor after installing it' {
-            Add-Release 'V9.9.9-windows' @{ 'status-windows-x64.exe' = $script:Program }
+            Add-Release 'v9.9.9' @{ 'status-windows-x64.exe' = $script:Program }
             $null = Restore-SwTuiRelease -Name 'status' -WindowsDir $script:Root -DestinationPath $script:Dest -Version '9.9.9'
             Should -Invoke Invoke-SwNativeTool -Times 0 -Exactly
             Should -Invoke Start-Process -Times 0 -Exactly
         }
 
         It 'Deletes only its own temporary file and keeps every other file in the destination folder' {
-            Add-Release 'V9.9.9-windows' @{ 'status-windows-x64.exe' = $script:Program } @{ 'status-windows-x64.exe' = (Get-Sha256Text $script:Other) }
+            Add-Release 'v9.9.9' @{ 'status-windows-x64.exe' = $script:Program } @{ 'status-windows-x64.exe' = (Get-Sha256Text $script:Other) }
             New-Dir $script:BinDir | Out-Null
             $neighbours = @('readme.txt', 'analyze.exe', '.sweepr-status-0123456789abcdef0123456789abcdef.exe', 'status.exe.old', 'status-windows-x64.exe')
             foreach ($neighbour in $neighbours) { [System.IO.File]::WriteAllText((Join-Path $script:BinDir $neighbour), 'keep') }
@@ -437,7 +426,7 @@ Describe 'Restore-SwTuiRelease' {
         }
 
         It 'Keeps the neighbours after a successful installation too' {
-            Add-Release 'V9.9.9-windows' @{ 'status-windows-x64.exe' = $script:Program }
+            Add-Release 'v9.9.9' @{ 'status-windows-x64.exe' = $script:Program }
             New-Dir $script:BinDir | Out-Null
             foreach ($neighbour in 'readme.txt', 'analyze.exe') { [System.IO.File]::WriteAllText((Join-Path $script:BinDir $neighbour), 'keep') }
             $null = Restore-SwTuiRelease -Name 'status' -WindowsDir $script:Root -DestinationPath $script:Dest -Version '9.9.9'
@@ -445,8 +434,8 @@ Describe 'Restore-SwTuiRelease' {
         }
 
         It 'Returns unavailable with a yellow status line naming the program and the cause when the download fails' {
-            Add-Release 'V9.9.9-windows' @{ 'status-windows-x64.exe' = $script:Program }
-            $script:Net["$($script:DownloadRoot)/V9.9.9-windows/status-windows-x64.exe"] = @{ Throw = 'connection reset'; Partial = $true }
+            Add-Release 'v9.9.9' @{ 'status-windows-x64.exe' = $script:Program }
+            $script:Net["$($script:DownloadRoot)/v9.9.9/status-windows-x64.exe"] = @{ Throw = 'connection reset'; Partial = $true }
             $result = @(Restore-SwTuiRelease -Name 'status' -WindowsDir $script:Root -DestinationPath $script:Dest -Version '9.9.9')
             $result.Count | Should -Be 1
             $result[0] | Should -BeExactly 'unavailable'
@@ -459,8 +448,8 @@ Describe 'Restore-SwTuiRelease' {
         }
 
         It 'Keeps an existing destination when the download fails' {
-            Add-Release 'V9.9.9-windows' @{ 'status-windows-x64.exe' = $script:Program }
-            $script:Net["$($script:DownloadRoot)/V9.9.9-windows/status-windows-x64.exe"] = @{ Throw = 'connection reset'; Partial = $true }
+            Add-Release 'v9.9.9' @{ 'status-windows-x64.exe' = $script:Program }
+            $script:Net["$($script:DownloadRoot)/v9.9.9/status-windows-x64.exe"] = @{ Throw = 'connection reset'; Partial = $true }
             New-Dir $script:BinDir | Out-Null
             [System.IO.File]::WriteAllBytes($script:Dest, [byte[]]@(7, 7, 7))
             Restore-SwTuiRelease -Name 'status' -WindowsDir $script:Root -DestinationPath $script:Dest -Version '9.9.9' | Should -BeExactly 'unavailable'
@@ -469,7 +458,7 @@ Describe 'Restore-SwTuiRelease' {
         }
 
         It 'Returns unavailable, removes the download and reports the cause when hashing fails' {
-            Add-Release 'V9.9.9-windows' @{ 'status-windows-x64.exe' = $script:Program }
+            Add-Release 'v9.9.9' @{ 'status-windows-x64.exe' = $script:Program }
             Mock Get-SwFileSha256 { throw 'disk read error' }
             Restore-SwTuiRelease -Name 'status' -WindowsDir $script:Root -DestinationPath $script:Dest -Version '9.9.9' | Should -BeExactly 'unavailable'
             @($script:Status | Where-Object { $_.Message -match 'disk read error' }).Count | Should -BeGreaterThan 0
@@ -477,7 +466,7 @@ Describe 'Restore-SwTuiRelease' {
         }
 
         It 'Returns unavailable with the folder and the cause when the destination folder cannot be created' {
-            Add-Release 'V9.9.9-windows' @{ 'status-windows-x64.exe' = $script:Program }
+            Add-Release 'v9.9.9' @{ 'status-windows-x64.exe' = $script:Program }
             [System.IO.File]::WriteAllText($script:BinDir, 'a file where the folder should be')
             $result = @(Restore-SwTuiRelease -Name 'status' -WindowsDir $script:Root -DestinationPath $script:Dest -Version '9.9.9')
             $result.Count | Should -Be 1
@@ -487,7 +476,7 @@ Describe 'Restore-SwTuiRelease' {
         }
 
         It 'Treats brackets, quotes and blanks in the destination folder literally' {
-            Add-Release 'V9.9.9-windows' @{ 'status-windows-x64.exe' = $script:Program }
+            Add-Release 'v9.9.9' @{ 'status-windows-x64.exe' = $script:Program }
             $parent = New-Dir (Join-Path $TestDrive ('lit-' + [guid]::NewGuid().ToString('N')))
             # A sibling folder that the bracket pattern would match, holding a file of the same name.
             $decoy = New-Dir (Join-Path $parent 'Tools x64\sweepr\bin')
@@ -502,7 +491,7 @@ Describe 'Restore-SwTuiRelease' {
         }
 
         It '[W] Returns unavailable and keeps the old program when the destination is locked' {
-            Add-Release 'V9.9.9-windows' @{ 'status-windows-x64.exe' = $script:Program }
+            Add-Release 'v9.9.9' @{ 'status-windows-x64.exe' = $script:Program }
             New-Dir $script:BinDir | Out-Null
             [System.IO.File]::WriteAllBytes($script:Dest, [byte[]]@(7, 7, 7))
             $lock = [System.IO.File]::Open($script:Dest, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::None)
@@ -537,13 +526,13 @@ Describe 'Restore-SwTuiRelease' {
             @{ Case = 'starting with a hyphen'; Version = '-1' }
             @{ Case = 'starting with a plus'; Version = '+1' }
         ) {
-            Add-Release 'V9.9.9-windows' @{ 'status-windows-x64.exe' = $script:Program }
+            Add-Release 'v9.9.9' @{ 'status-windows-x64.exe' = $script:Program }
             Restore-SwTuiRelease -Name 'status' -WindowsDir $script:Root -DestinationPath $script:Dest -Version $Version | Should -BeExactly 'unavailable'
             Should -Invoke Invoke-WebRequest -Times 0 -Exactly
             [System.IO.Directory]::Exists($script:BinDir) | Should -BeFalse
         }
 
-        It 'Puts the usable version <Version> into both tag spellings' -ForEach @(
+        It 'Puts the usable version <Version> into the tag' -ForEach @(
             @{ Version = '0.2.0' }
             @{ Version = '1.0.0-rc.1' }
             @{ Version = '1.2.3+build5' }
@@ -551,10 +540,7 @@ Describe 'Restore-SwTuiRelease' {
             @{ Version = 'Abc' }
         ) {
             Restore-SwTuiRelease -Name 'status' -WindowsDir $script:Root -DestinationPath $script:Dest -Version $Version | Should -BeExactly 'unavailable'
-            @(Get-SumsCalls | ForEach-Object { $_.Uri }) | Should -Be @(
-                "$($script:DownloadRoot)/V$Version-windows/SHA256SUMS.txt"
-                "$($script:DownloadRoot)/v$Version-windows/SHA256SUMS.txt"
-            )
+            @(Get-SumsCalls | ForEach-Object { $_.Uri }) | Should -Be @("$($script:DownloadRoot)/v$Version/SHA256SUMS.txt")
         }
     }
 }

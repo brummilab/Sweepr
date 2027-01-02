@@ -102,7 +102,7 @@ BeforeAll {
         $sumsFile = P $base 'sums.txt'
         Set-File $sumsFile ((Get-Sha $zip) + "  sweepr-$Latest-x64.zip`n")
         $jsonFile = P $base 'releases.json'
-        Set-File $jsonFile ('[{"tag_name":"V' + $Latest + '-windows","draft":false,"prerelease":false,"assets":[{"name":"SHA256SUMS.txt","state":"uploaded"},{"name":"sweepr-' + $Latest + '-x64.zip","state":"uploaded"}]}]')
+        Set-File $jsonFile ('[{"tag_name":"v' + $Latest + '","draft":false,"prerelease":false,"assets":[{"name":"SHA256SUMS.txt","state":"uploaded"},{"name":"sweepr-' + $Latest + '-x64.zip","state":"uploaded"}]}]')
 
         $release = @'
 

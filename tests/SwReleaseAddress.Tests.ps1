@@ -9,19 +9,19 @@
 
 BeforeDiscovery {
     $api = 'https://api.github.com/repos/brummilab/sweepr/releases'
-    $file = 'https://github.com/brummilab/sweepr/releases/download/V1.0.0-windows/SHA256SUMS.txt'
+    $file = 'https://github.com/brummilab/sweepr/releases/download/v1.0.0/SHA256SUMS.txt'
     $assets = 'https://release-assets.githubusercontent.com/github-production-release-asset/1/abc?sig=x%2By&se=1'
 
     $script:AllowedStarts = @(
         @{ Address = $api }
         @{ Address = "$api`?per_page=100" }
         @{ Address = $file }
-        @{ Address = 'HTTPS://GITHUB.COM/brummilab/sweepr/releases/download/V1.0.0-windows/SHA256SUMS.txt' }
-        @{ Address = 'https://github.com:443/brummilab/sweepr/releases/download/V1.0.0-windows/SHA256SUMS.txt' }
+        @{ Address = 'HTTPS://GITHUB.COM/brummilab/sweepr/releases/download/v1.0.0/SHA256SUMS.txt' }
+        @{ Address = 'https://github.com:443/brummilab/sweepr/releases/download/v1.0.0/SHA256SUMS.txt' }
         @{ Address = 'https://API.GitHub.com/repos/brummilab/sweepr/releases' }
         # The repository is registered as brummilab/Sweepr; GitHub does not tell the spellings apart.
-        @{ Address = 'https://github.com/brummilab/Sweepr/releases/download/V1.0.0-windows/SHA256SUMS.txt' }
-        @{ Address = 'https://github.com/BrummiLab/SWEEPR/releases/download/V1.0.0-windows/SHA256SUMS.txt' }
+        @{ Address = 'https://github.com/brummilab/Sweepr/releases/download/v1.0.0/SHA256SUMS.txt' }
+        @{ Address = 'https://github.com/BrummiLab/SWEEPR/releases/download/v1.0.0/SHA256SUMS.txt' }
         @{ Address = 'https://api.github.com/repos/brummilab/Sweepr/releases' }
         @{ Address = 'https://api.github.com/repos/BRUMMILAB/SWEEPR/releases?per_page=100' }
     )
@@ -29,41 +29,41 @@ BeforeDiscovery {
     $script:RefusedStarts = @(
         @{ Address = '' }
         @{ Address = 'SHA256SUMS.txt' }
-        @{ Address = '/brummilab/sweepr/releases/download/V1.0.0-windows/x' }
-        @{ Address = 'http://github.com/brummilab/sweepr/releases/download/V1.0.0-windows/x' }
+        @{ Address = '/brummilab/sweepr/releases/download/v1.0.0/x' }
+        @{ Address = 'http://github.com/brummilab/sweepr/releases/download/v1.0.0/x' }
         @{ Address = 'http://api.github.com/repos/brummilab/sweepr/releases' }
-        @{ Address = 'ftp://github.com/brummilab/sweepr/releases/download/V1.0.0-windows/x' }
+        @{ Address = 'ftp://github.com/brummilab/sweepr/releases/download/v1.0.0/x' }
         @{ Address = 'file:///brummilab/sweepr/releases/download/x' }
-        @{ Address = 'https://github.com:8443/brummilab/sweepr/releases/download/V1.0.0-windows/x' }
-        @{ Address = 'https://github.com:80/brummilab/sweepr/releases/download/V1.0.0-windows/x' }
-        @{ Address = 'https://user@github.com/brummilab/sweepr/releases/download/V1.0.0-windows/x' }
-        @{ Address = 'https://user:secret@github.com/brummilab/sweepr/releases/download/V1.0.0-windows/x' }
-        @{ Address = 'https://github.com@evil.test/brummilab/sweepr/releases/download/V1.0.0-windows/x' }
-        @{ Address = 'https://github.com.evil.test/brummilab/sweepr/releases/download/V1.0.0-windows/x' }
-        @{ Address = 'https://github.com./brummilab/sweepr/releases/download/V1.0.0-windows/x' }
-        @{ Address = 'https://www.github.com/brummilab/sweepr/releases/download/V1.0.0-windows/x' }
-        @{ Address = 'https://githab.com/brummilab/sweepr/releases/download/V1.0.0-windows/x' }
-        @{ Address = 'https://github.co/brummilab/sweepr/releases/download/V1.0.0-windows/x' }
-        @{ Address = 'https://raw.githubusercontent.com/brummilab/sweepr/releases/download/V1.0.0-windows/x' }
+        @{ Address = 'https://github.com:8443/brummilab/sweepr/releases/download/v1.0.0/x' }
+        @{ Address = 'https://github.com:80/brummilab/sweepr/releases/download/v1.0.0/x' }
+        @{ Address = 'https://user@github.com/brummilab/sweepr/releases/download/v1.0.0/x' }
+        @{ Address = 'https://user:secret@github.com/brummilab/sweepr/releases/download/v1.0.0/x' }
+        @{ Address = 'https://github.com@evil.test/brummilab/sweepr/releases/download/v1.0.0/x' }
+        @{ Address = 'https://github.com.evil.test/brummilab/sweepr/releases/download/v1.0.0/x' }
+        @{ Address = 'https://github.com./brummilab/sweepr/releases/download/v1.0.0/x' }
+        @{ Address = 'https://www.github.com/brummilab/sweepr/releases/download/v1.0.0/x' }
+        @{ Address = 'https://githab.com/brummilab/sweepr/releases/download/v1.0.0/x' }
+        @{ Address = 'https://github.co/brummilab/sweepr/releases/download/v1.0.0/x' }
+        @{ Address = 'https://raw.githubusercontent.com/brummilab/sweepr/releases/download/v1.0.0/x' }
         @{ Address = $assets }
         @{ Address = 'https://github.com/brummilab/sweepr/releases/download/%2e%2e/x' }
         @{ Address = 'https://github.com/brummilab/sweepr/releases/download/..%2fx' }
-        @{ Address = 'https://github.com/brummilab/sweepr/releases/download/V1.0.0-windows%2F..%2F..%2F..%2Fx' }
-        @{ Address = 'https://github.com/brummilab/sweepr/releases/download/V1.0.0-windows/a%20b' }
+        @{ Address = 'https://github.com/brummilab/sweepr/releases/download/v1.0.0%2F..%2F..%2F..%2Fx' }
+        @{ Address = 'https://github.com/brummilab/sweepr/releases/download/v1.0.0/a%20b' }
         @{ Address = 'https://github.com/brummilab/sweepr/releases/download/../../../../evil/repo/releases/download/x' }
         @{ Address = 'https://github.com/brummilab/sweepr/releases/download/..\..\..\..\evil' }
-        @{ Address = 'https://github.com/brummilab/sweepr-evil/releases/download/V1.0.0-windows/x' }
-        @{ Address = 'https://github.com/evil/sweepr/releases/download/V1.0.0-windows/x' }
-        @{ Address = 'https://github.com/evil/x/brummilab/sweepr/releases/download/V1.0.0-windows/x' }
-        @{ Address = 'https://github.com/brummilab/sweepr/releases/downloadx/V1.0.0-windows/x' }
+        @{ Address = 'https://github.com/brummilab/sweepr-evil/releases/download/v1.0.0/x' }
+        @{ Address = 'https://github.com/evil/sweepr/releases/download/v1.0.0/x' }
+        @{ Address = 'https://github.com/evil/x/brummilab/sweepr/releases/download/v1.0.0/x' }
+        @{ Address = 'https://github.com/brummilab/sweepr/releases/downloadx/v1.0.0/x' }
         @{ Address = 'https://github.com/brummilab/sweepr/releases/latest/download/x' }
         @{ Address = 'https://github.com/brummilab/sweepr/archive/refs/heads/main.zip' }
-        @{ Address = 'https://github.com/Evil/Sweepr/releases/download/V1.0.0-windows/x' }
-        @{ Address = 'https://github.com/BRUMMILAB/SWEEPR/RELEASES/DOWNLOAD/V1.0.0-windows/x' }
-        @{ Address = 'https://github.com/brummilab/sweepr/RELEASES/DOWNLOAD/V1.0.0-windows/x' }
-        @{ Address = 'https://github.com/brummilab/sweepr/Releases/download/V1.0.0-windows/x' }
-        @{ Address = 'https://github.com/brummilab/sweepr/releases/Download/V1.0.0-windows/x' }
-        @{ Address = 'https://github.com/brummilab/Sweepr-evil/releases/download/V1.0.0-windows/x' }
+        @{ Address = 'https://github.com/Evil/Sweepr/releases/download/v1.0.0/x' }
+        @{ Address = 'https://github.com/BRUMMILAB/SWEEPR/RELEASES/DOWNLOAD/v1.0.0/x' }
+        @{ Address = 'https://github.com/brummilab/sweepr/RELEASES/DOWNLOAD/v1.0.0/x' }
+        @{ Address = 'https://github.com/brummilab/sweepr/Releases/download/v1.0.0/x' }
+        @{ Address = 'https://github.com/brummilab/sweepr/releases/Download/v1.0.0/x' }
+        @{ Address = 'https://github.com/brummilab/Sweepr-evil/releases/download/v1.0.0/x' }
         @{ Address = 'https://api.github.com/Repos/brummilab/sweepr/releases' }
         @{ Address = 'https://api.github.com/repos/brummilab/sweepr/Releases' }
         @{ Address = 'https://api.github.com/repos/brummilab/sweepr-evil/releases' }
@@ -72,19 +72,19 @@ BeforeDiscovery {
         @{ Address = 'https://api.github.com/repos/brummilab/sweepr/releasesx' }
         @{ Address = 'https://api.github.com/repos/brummilab/sweepr/releases/../../../evil/x/releases' }
         @{ Address = 'https://api.github.com/repos/evil/sweepr/releases' }
-        @{ Address = 'https://api.github.com/brummilab/sweepr/releases/download/V1.0.0-windows/x' }
+        @{ Address = 'https://api.github.com/brummilab/sweepr/releases/download/v1.0.0/x' }
         @{ Address = 'https://api.github.com.evil.test/repos/brummilab/sweepr/releases' }
     )
 
     $script:Redirects = @(
         @{ Previous = $file; Address = $assets; Expected = $true }
         @{ Previous = $file; Address = 'https://Release-Assets.GitHubUserContent.com/a'; Expected = $true }
-        @{ Previous = $file; Address = 'https://github.com/brummilab/sweepr/releases/download/V1.0.0-windows/other'; Expected = $true }
+        @{ Previous = $file; Address = 'https://github.com/brummilab/sweepr/releases/download/v1.0.0/other'; Expected = $true }
         @{ Previous = $assets; Address = 'https://release-assets.githubusercontent.com/other?sig=y'; Expected = $true }
-        @{ Previous = $file; Address = 'https://github.com/brummilab/Sweepr/releases/download/V1.0.0-windows/SHA256SUMS.txt'; Expected = $true }
-        @{ Previous = 'https://github.com/brummilab/Sweepr/releases/download/V1.0.0-windows/SHA256SUMS.txt'; Address = $assets; Expected = $true }
-        @{ Previous = $file; Address = 'https://github.com/brummilab/Sweepr/RELEASES/DOWNLOAD/V1.0.0-windows/x'; Expected = $false }
-        @{ Previous = $file; Address = 'https://github.com/brummilab/Sweepr-evil/releases/download/V1.0.0-windows/x'; Expected = $false }
+        @{ Previous = $file; Address = 'https://github.com/brummilab/Sweepr/releases/download/v1.0.0/SHA256SUMS.txt'; Expected = $true }
+        @{ Previous = 'https://github.com/brummilab/Sweepr/releases/download/v1.0.0/SHA256SUMS.txt'; Address = $assets; Expected = $true }
+        @{ Previous = $file; Address = 'https://github.com/brummilab/Sweepr/RELEASES/DOWNLOAD/v1.0.0/x'; Expected = $false }
+        @{ Previous = $file; Address = 'https://github.com/brummilab/Sweepr-evil/releases/download/v1.0.0/x'; Expected = $false }
         @{ Previous = $assets; Address = $file; Expected = $false }
         @{ Previous = $assets; Address = 'https://objects.githubusercontent.com/a'; Expected = $false }
         @{ Previous = $assets; Address = 'http://release-assets.githubusercontent.com/a'; Expected = $false }
@@ -110,7 +110,7 @@ BeforeAll {
     . ([System.IO.Path]::Combine($script:RepoRoot, 'lib', 'setup', 'release.ps1'))
 
     $script:Api = 'https://api.github.com/repos/brummilab/sweepr/releases?per_page=100'
-    $script:File = 'https://github.com/brummilab/sweepr/releases/download/V1.0.0-windows/SHA256SUMS.txt'
+    $script:File = 'https://github.com/brummilab/sweepr/releases/download/v1.0.0/SHA256SUMS.txt'
     $script:Assets = 'https://release-assets.githubusercontent.com/asset/1'
 
     function script:Get-Key([string]$Address) { ([uri]$Address).AbsoluteUri }
@@ -142,8 +142,8 @@ Describe 'Test-SwReleaseAddress' {
     }
 
     It 'LE-4 refuses a host that only looks like github.com' {
-        $cyrillic = 'https://githu' + [char]0x0432 + '.com/brummilab/sweepr/releases/download/V1.0.0-windows/x'
-        $dotless = 'https://g' + [char]0x0131 + 'thub.com/brummilab/sweepr/releases/download/V1.0.0-windows/x'
+        $cyrillic = 'https://githu' + [char]0x0432 + '.com/brummilab/sweepr/releases/download/v1.0.0/x'
+        $dotless = 'https://g' + [char]0x0131 + 'thub.com/brummilab/sweepr/releases/download/v1.0.0/x'
         Test-SwReleaseAddress -Address $cyrillic | Should -BeFalse
         Test-SwReleaseAddress -Address $dotless | Should -BeFalse
     }
@@ -153,7 +153,7 @@ Describe 'Test-SwReleaseAddress' {
     ) {
         $letter = [string][char][System.Convert]::ToInt32($Code, 16)
         foreach ($case in @(
-                @{ Address = "https://git$($letter)hub.com/brummilab/sweepr/releases/download/V1.0.0-windows/x"; Host = 'github.com'; Previous = '' }
+                @{ Address = "https://git$($letter)hub.com/brummilab/sweepr/releases/download/v1.0.0/x"; Host = 'github.com'; Previous = '' }
                 @{ Address = "https://api.git$($letter)hub.com/repos/brummilab/sweepr/releases"; Host = 'api.github.com'; Previous = '' }
                 @{ Address = "https://release-assets.githubusercontent$($letter).com/a"; Host = 'release-assets.githubusercontent.com'; Previous = $script:File }
             )) {
@@ -171,11 +171,11 @@ Describe 'Test-SwReleaseAddress' {
 param($ReleaseFile)
 [System.Threading.Thread]::CurrentThread.CurrentCulture = [System.Globalization.CultureInfo]::GetCultureInfo('tr-TR')
 . $ReleaseFile
-$file = 'HTTPS://GITHUB.COM/BRUMMILAB/SWEEPR/releases/download/V1.0.0-windows/x'
+$file = 'HTTPS://GITHUB.COM/BRUMMILAB/SWEEPR/releases/download/v1.0.0/x'
 Test-SwReleaseAddress -Address $file
 Test-SwReleaseAddress -Address 'HTTPS://API.GITHUB.COM/repos/BRUMMILAB/SWEEPR/releases'
 Test-SwReleaseAddress -Address 'HTTPS://RELEASE-ASSETS.GITHUBUSERCONTENT.COM/a' -Previous $file
-Test-SwReleaseAddress -Address ('https://github.com/brumm' + [char]0x0130 + 'lab/sweepr/releases/download/V1.0.0-windows/x')
+Test-SwReleaseAddress -Address ('https://github.com/brumm' + [char]0x0130 + 'lab/sweepr/releases/download/v1.0.0/x')
 Test-SwReleaseAddress -Address ('https://api.github.com/repos/brumm' + [char]0x0131 + 'lab/sweepr/releases')
 '@
         $script = [System.IO.Path]::Combine($TestDrive, 'culture-address.ps1')
@@ -230,8 +230,8 @@ Describe 'Get-SwReleaseContent' {
         }
 
         It 'LE-4 resolves the relative Location "<Location>" against the current address' -ForEach @(
-            @{ Start = 'File'; Location = '/brummilab/sweepr/releases/download/V1.0.0-windows/b'; Target = 'https://github.com/brummilab/sweepr/releases/download/V1.0.0-windows/b' }
-            @{ Start = 'File'; Location = 'b'; Target = 'https://github.com/brummilab/sweepr/releases/download/V1.0.0-windows/b' }
+            @{ Start = 'File'; Location = '/brummilab/sweepr/releases/download/v1.0.0/b'; Target = 'https://github.com/brummilab/sweepr/releases/download/v1.0.0/b' }
+            @{ Start = 'File'; Location = 'b'; Target = 'https://github.com/brummilab/sweepr/releases/download/v1.0.0/b' }
             @{ Start = 'Assets'; Location = '/second?sig=b'; Target = 'https://release-assets.githubusercontent.com/second?sig=b' }
         ) {
             if ($Start -eq 'File') {
@@ -247,13 +247,13 @@ Describe 'Get-SwReleaseContent' {
         }
 
         It 'LE-4 S-8 refuses a redirect to <Location> and never asks it' -ForEach @(
-            @{ Location = 'http://github.com/brummilab/sweepr/releases/download/V1.0.0-windows/x'; Shown = 'http://github\.com\S*' }
+            @{ Location = 'http://github.com/brummilab/sweepr/releases/download/v1.0.0/x'; Shown = 'http://github\.com\S*' }
             @{ Location = 'https://github.com.evil.test/brummilab/sweepr/releases/download/x'; Shown = 'https://github\.com\.evil\.test/?' }
             @{ Location = 'https://github.com@evil.test/'; Shown = 'https://evil\.test/?' }
             @{ Location = 'https://github.com:8443/brummilab/sweepr/releases/download/x'; Shown = 'https://github\.com\S*' }
             @{ Location = 'https://raw.githubusercontent.com/brummilab/sweepr/main/x'; Shown = 'https://raw\.githubusercontent\.com/?' }
-            @{ Location = 'https://github.com/brummilab/sweepr/RELEASES/DOWNLOAD/V1.0.0-windows/x'; Shown = 'https://github\.com\S*' }
-            @{ Location = 'https://github.com/brummilab/Sweepr-evil/releases/download/V1.0.0-windows/x'; Shown = 'https://github\.com\S*' }
+            @{ Location = 'https://github.com/brummilab/sweepr/RELEASES/DOWNLOAD/v1.0.0/x'; Shown = 'https://github\.com\S*' }
+            @{ Location = 'https://github.com/brummilab/Sweepr-evil/releases/download/v1.0.0/x'; Shown = 'https://github\.com\S*' }
             @{ Location = 'https://github.com/brummilab/sweepr/releases/download/%2e%2e/x'; Shown = 'https://github\.com\S*' }
             @{ Location = 'https://github.com/brummilab/sweepr/releases/download/..%2fx'; Shown = 'https://github\.com\S*' }
             @{ Location = '//evil.test/brummilab/sweepr/releases/download/x'; Shown = 'https://evil\.test/?' }
@@ -266,7 +266,7 @@ Describe 'Get-SwReleaseContent' {
         }
 
         It 'LE-4 follows a redirect to the registered spelling of the repository and from there on' {
-            $official = 'https://github.com/brummilab/Sweepr/releases/download/V1.0.0-windows/SHA256SUMS.txt'
+            $official = 'https://github.com/brummilab/Sweepr/releases/download/v1.0.0/SHA256SUMS.txt'
             Set-Answer $script:File -Status 302 -Location $official
             Set-Answer $official -Status 302 -Location $script:Assets
             Set-Answer $script:Assets -Bytes ([byte[]](4, 5))
@@ -278,7 +278,7 @@ Describe 'Get-SwReleaseContent' {
         It 'LE-4 refuses a redirect from the download host to another host' {
             Set-Answer $script:File -Status 302 -Location $script:Assets
             Set-Answer $script:Assets -Status 302 -Location $script:File
-            Get-ErrorText $script:File | Should -Match (Get-Refusal 'https://github\.com/brummilab/sweepr/releases/download/V1\.0\.0-windows/SHA256SUMS\.txt')
+            Get-ErrorText $script:File | Should -Match (Get-Refusal 'https://github\.com/brummilab/sweepr/releases/download/v1\.0\.0/SHA256SUMS\.txt')
             $script:Asked.Count | Should -Be 2
         }
 

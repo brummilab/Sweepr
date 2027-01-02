@@ -117,14 +117,14 @@ BeforeAll {
         }
     }
     function script:Get-Address([string]$Version, [string]$Name) {
-        "https://github.com/brummilab/sweepr/releases/download/V$Version-windows/$Name"
+        "https://github.com/brummilab/sweepr/releases/download/v$Version/$Name"
     }
     function script:Set-Answer([string]$Address, [int]$Status = 200, $Bytes = $null, [string]$Location = '') {
         $script:Net[([uri]$Address).AbsoluteUri] = [pscustomobject]@{ Status = $Status; Bytes = $Bytes; Location = $Location; Throw = '' }
     }
     function script:Get-Json([string]$Version) {
         $zip = "sweepr-$Version-x64.zip"
-        '[{"tag_name":"V' + $Version + '-windows","draft":false,"prerelease":false,"assets":[{"name":"SHA256SUMS.txt","state":"uploaded"},{"name":"' + $zip + '","state":"uploaded"}]}]'
+        '[{"tag_name":"v' + $Version + '","draft":false,"prerelease":false,"assets":[{"name":"SHA256SUMS.txt","state":"uploaded"},{"name":"' + $zip + '","state":"uploaded"}]}]'
     }
     # A release that the mock serves: the list, the checksum file and the archive.
     function script:Publish([string]$Version, [System.Collections.IDictionary]$Entries, [string]$Sum) {
@@ -557,12 +557,25 @@ Describe 'sw update' {
         }
 
         It 'LE-3 says M-8 for an incomplete release and loads nothing' {
-            $json = '[{"tag_name":"V2.0.0-windows","draft":false,"prerelease":false,"assets":[{"name":"SHA256SUMS.txt","state":"uploaded"}]}]'
+            $json = '[{"tag_name":"v2.0.0","draft":false,"prerelease":false,"assets":[{"name":"SHA256SUMS.txt","state":"uploaded"}]}]'
             Set-Answer $script:Api -Bytes ([System.Text.Encoding]::UTF8.GetBytes($json))
             $result = Invoke-Update
             $result.Code | Should -Be 1
-            $result.Text | Should -Match (Said 'Release V2.0.0-windows is incomplete: sweepr-2.0.0-x64.zip is missing. Nothing was changed.')
+            $result.Text | Should -Match (Said 'Release v2.0.0 is incomplete: sweepr-2.0.0-x64.zip is missing. Nothing was changed.')
             $script:Asked.Count | Should -Be 1
+        }
+    }
+
+    Context 'the name of a release' {
+        It 'RA-3 finds no release when the only one carries the old name' {
+            $json = (Get-Json '2.0.0').Replace('"v2.0.0"', '"V2.0.0-windows"')
+            Set-Answer $script:Api -Bytes ([System.Text.Encoding]::UTF8.GetBytes($json))
+            $result = Invoke-Update
+            $result.Code | Should -Be 1
+            $result.Text | Should -Match (Said 'There is no Sweepr release yet. Nothing was installed. See https://github.com/brummilab/sweepr/releases')
+            $script:Asked.Count | Should -Be 1
+            $script:Starts.Count | Should -Be 0
+            @(Get-Left).Count | Should -Be 0
         }
     }
 

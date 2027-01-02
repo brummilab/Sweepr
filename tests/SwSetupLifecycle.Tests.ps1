@@ -82,7 +82,7 @@ function Invoke-SwReleaseRequest {
     [System.IO.File]::AppendAllText([System.IO.Path]::Combine($world, 'requests.log'), $Address + "`n")
     $name = $null
     if ($Address -ceq 'https://api.github.com/repos/brummilab/sweepr/releases?per_page=100') { $name = 'releases.json' }
-    elseif ($Address.StartsWith('https://github.com/brummilab/sweepr/releases/download/V0.2.0-windows/', [System.StringComparison]::Ordinal)) { $name = $Address.Substring($Address.LastIndexOf('/') + 1) }
+    elseif ($Address.StartsWith('https://github.com/brummilab/sweepr/releases/download/v0.2.0/', [System.StringComparison]::Ordinal)) { $name = $Address.Substring($Address.LastIndexOf('/') + 1) }
     $status = 200
     $file = $null
     if ([System.IO.File]::Exists([System.IO.Path]::Combine($world, 'web', 'broken'))) { $status = 500 }
@@ -263,7 +263,7 @@ function Resolve-SwTuiBinary { param($Name, $WindowsDir, $DestinationPath, $Sour
     try { $hash = [System.BitConverter]::ToString($sha.ComputeHash([System.IO.File]::ReadAllBytes($zip))).Replace('-', '').ToLowerInvariant() }
     finally { $sha.Dispose() }
     Add-File $script:World 'web/SHA256SUMS.txt' "$hash  sweepr-0.2.0-x64.zip`n"
-    Add-File $script:World 'web/releases.json' ('[{"tag_name":"V0.2.0-windows","draft":false,"prerelease":false,"assets":[' +
+    Add-File $script:World 'web/releases.json' ('[{"tag_name":"v0.2.0","draft":false,"prerelease":false,"assets":[' +
         '{"name":"SHA256SUMS.txt","state":"uploaded"},{"name":"sweepr-0.2.0-x64.zip","state":"uploaded"}]}]')
 
     # Nothing is started unless a process shows the stand-ins.

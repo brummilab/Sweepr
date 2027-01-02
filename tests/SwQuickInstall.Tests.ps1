@@ -75,7 +75,7 @@ BeforeAll {
         finally { $archive.Dispose() }
         , $memory.ToArray()
     }
-    function script:Get-Address([string]$Name) { "https://github.com/brummilab/sweepr/releases/download/V2.0.0-windows/$Name" }
+    function script:Get-Address([string]$Name) { "https://github.com/brummilab/sweepr/releases/download/v2.0.0/$Name" }
 
     # A copy of quick-install.ps1 with replaced functions in front of the end mark, and the answers
     # it will get. Installer is what the started installer does.
@@ -99,10 +99,11 @@ BeforeAll {
         [byte[]]$zip = New-ZipBytes $entries
         $sum = Get-Sha $zip
         if ($Release -eq 'checksum') { $sum = '0' * 64 }
-        $json = '[{"tag_name":"V2.0.0-windows","draft":false,"prerelease":false,"assets":[{"name":"SHA256SUMS.txt","state":"uploaded"},{"name":"sweepr-2.0.0-x64.zip","state":"uploaded"}]}]'
+        $json = '[{"tag_name":"v2.0.0","draft":false,"prerelease":false,"assets":[{"name":"SHA256SUMS.txt","state":"uploaded"},{"name":"sweepr-2.0.0-x64.zip","state":"uploaded"}]}]'
+        if ($Release -eq 'oldname') { $json = $json.Replace('"v2.0.0"', '"V2.0.0-windows"') }
         if ($Release -eq 'none') { $json = '[]' }
         if ($Release -eq 'notalist') { $json = '{"message":"x"}' }
-        if ($Release -eq 'incomplete') { $json = '[{"tag_name":"V2.0.0-windows","draft":false,"prerelease":false,"assets":[]}]' }
+        if ($Release -eq 'incomplete') { $json = '[{"tag_name":"v2.0.0","draft":false,"prerelease":false,"assets":[]}]' }
         $jsonFile = P $base 'releases.json'
         $sumsFile = P $base 'sums.txt'
         $zipFile = P $base 'release.zip'
@@ -575,7 +576,7 @@ Describe 'the one-liner' {
             @{ Label = 'the rate limit'; Release = 'ratelimit'; Pattern = '(?m)GitHub refuses requests from this address for now \(rate limit\)\.' }
             @{ Label = 'status 500'; Release = 'status'; Pattern = '(?m)GitHub answered with status 500 for ' }
             @{ Label = 'an answer that is not a list'; Release = 'notalist'; Pattern = '(?m)Cannot reach GitHub: unexpected answer\.' }
-            @{ Label = 'an incomplete release'; Release = 'incomplete'; Pattern = '(?m)Release V2\.0\.0-windows is incomplete: .+ is missing\.' }
+            @{ Label = 'an incomplete release'; Release = 'incomplete'; Pattern = '(?m)Release v2\.0\.0 is incomplete: .+ is missing\.' }
             @{ Label = 'a wrong checksum'; Release = 'checksum'; Pattern = '(?m)The download does not match the published checksum and was deleted\.' }
             @{ Label = 'a bad archive'; Release = 'badentry'; Pattern = '(?m)The release archive was refused: .+\. Nothing was changed\.' }
             @{ Label = 'a redirect to another host'; Release = 'redirect'; Pattern = '(?m)Download refused: https://evil\.test is not an allowed address\. Nothing was changed\.' }
@@ -585,6 +586,16 @@ Describe 'the one-liner' {
             $run.Code | Should -Be 1 -Because $run.Text
             $run.Text | Should -Match $Pattern
             $run.Text | Should -Not -Match 'Sweepr was not installed|If this happens again|geheim'
+            @(Get-Lines $case).Count | Should -Be 0
+            @(Get-Left $case).Count | Should -Be 0
+        }
+
+        It 'RA-3 finds no release when the only one carries the old name' {
+            $case = New-Case -Release 'oldname'
+            $run = Invoke-Quick $case
+            $run.Code | Should -Be 1 -Because $run.Text
+            $run.Text | Should -Match '(?m)There is no Sweepr release yet\. Nothing was installed\.'
+            @(Get-Asked $case) | Should -Be @($script:Api)
             @(Get-Lines $case).Count | Should -Be 0
             @(Get-Left $case).Count | Should -Be 0
         }

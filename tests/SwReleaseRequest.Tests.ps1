@@ -231,7 +231,7 @@ Describe 'Invoke-SwReleaseRequest' {
 
         It 'LE-5 does not ask a download host for the JSON type of the API' {
             [System.Net.WebRequest]::DefaultWebProxy = New-Object System.Net.WebProxy($script:Base)
-            $address = 'http://github.com/brummilab/sweepr/releases/download/V1.0.0-windows/SHA256SUMS.txt'
+            $address = 'http://github.com/brummilab/sweepr/releases/download/v1.0.0/SHA256SUMS.txt'
             Set-Route $address -Body (Get-Bytes 'x')
             $null = Invoke-SwReleaseRequest -Address $address -MaximumBytes 1000
             $script:State.Requests.Count | Should -Be 1
