@@ -75,7 +75,7 @@ Off Windows, `GOOS=windows go build ./cmd/...` and `gofmt -l cmd` check the Go s
 
 - The target is Windows PowerShell 5.1 on Windows 10 and 11. CI runs Pester under both Windows PowerShell 5.1 and pwsh 7; code that only works in pwsh 7 (`??`, `?.`, ternary, `-Parallel`) is a bug.
 - Keep scripts ASCII or UTF-8 with BOM; Windows PowerShell 5.1 reads BOM-less non-ASCII text through the legacy code page.
-- Go: the toolchain is pinned once, by `toolchain` in `go.mod`, and every workflow reads it through `go-version-file`.
+- Go: `go.mod` names the oldest version that builds the programs. Every workflow takes the latest patch of Go 1.26 (`go-version: '1.26.x'`, `check-latest: true`), because older patches have known security holes in the standard library.
 - Analyze lists every direct child of the open folder; an unreadable one shows `not measured`, never `0`. Each measurement is a request with its own identity: results of an older request are dropped, also for the same path, and a move in progress ignores action keys but keeps quit. Locked by `cmd/analyze/measure_test.go`, `cmd/analyze/explorer_scan_test.go` and `cmd/analyze/explorer_delete_test.go`.
 - Analyze moves entries only to the Recycle Bin (`ITransferSource::RecycleItem`, no fallback to permanent deletion). It never moves links, cloud entries (OneDrive placeholders), protected paths or Sweepr's data folders, also when reached through a link or a short name. The check runs before the dialog and twice before the call, including the identities of the target and its ancestors; an incomplete check refuses. Locked by `cmd/analyze/review_test.go`, `recycle_test.go`, `protect_test.go` and `datafolder_test.go`.
 
