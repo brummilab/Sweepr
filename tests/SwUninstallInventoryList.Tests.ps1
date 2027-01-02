@@ -271,6 +271,49 @@ Describe 'Uninstall list' {
         }
     }
 
+    Context 'program list of the earlier version (UA-18)' {
+        BeforeEach {
+            # The file the earlier command kept its program list in. It names a program that is not
+            # registered and gives the registered one another version and publisher.
+            $entries = foreach ($name in 'Ghost Program', 'Alpha') {
+                [ordered]@{ Name = $name; DisplayName = $name; Version = '77.7.7'; DisplayVersion = '77.7.7'; Publisher = 'Ghost Publisher'
+                    InstallLocation = 'D:\Tools\Ghost'; UninstallString = 'D:\Tools\Ghost\unins.exe'; Source = 'Registry'; Type = 'Registry'
+                    EstimatedSize = 999999; SizeKB = 999999; Size = '999 GB' }
+            }
+            [void][System.IO.Directory]::CreateDirectory($script:Config.CachePath)
+            $script:OldList = Join-Path $script:Config.CachePath 'app_scan_cache_v6.json'
+            [System.IO.File]::WriteAllText($script:OldList, (ConvertTo-Json -InputObject @($entries) -Depth 4), [System.Text.UTF8Encoding]::new($false))
+            $script:OldBytes = [System.Convert]::ToBase64String([System.IO.File]::ReadAllBytes($script:OldList))
+            $script:Offered = [System.Collections.Generic.List[string]]::new()
+            Mock Format-SwUninstallRow { 'ROW:' + $Program.Name + ' ' + $Program.Version + ' ' + $Program.Publisher }
+            Mock Select-SwUninstallPrograms { foreach ($program in $Programs) { $script:Offered.Add($program.Name + ' ' + $program.Version + ' ' + $program.Publisher) } }
+            Add-App 'Alpha'
+        }
+
+        It 'UA-18 takes nothing from it into the text list and leaves it as it is' {
+            Invoke-Main -List | Should -Be 0
+            Get-LineIndex '    ROW:Alpha 1.0' | Should -BeGreaterOrEqual 0
+            Get-AllText | Should -Not -Match 'Ghost|77\.7\.7|999 GB'
+            [System.Convert]::ToBase64String([System.IO.File]::ReadAllBytes($script:OldList)) | Should -BeExactly $script:OldBytes
+        }
+
+        It 'UA-18 takes nothing from it into the JSON list and leaves it as it is' {
+            $script:Json = $true
+            Invoke-Main -List | Should -Be 0
+            $parsed = [string]$script:SwUninstallListJson | ConvertFrom-Json
+            @($parsed | ForEach-Object { $_.name }) | Should -Be @('Alpha')
+            $script:SwUninstallListJson | Should -Not -Match 'Ghost|77\.7\.7|999 GB'
+            [System.Convert]::ToBase64String([System.IO.File]::ReadAllBytes($script:OldList)) | Should -BeExactly $script:OldBytes
+        }
+
+        It 'UA-18 takes nothing from it into the list to choose from (rescan=<_>) and leaves it as it is' -ForEach @($false, $true) {
+            [void](Invoke-SwUninstallMain -DryRun $false -List $false -Rescan $_ -DebugMode $false -ShowHelp $false)
+            @($script:Offered) | Should -Be @('Alpha 1.0 ')
+            Get-AllText | Should -Not -Match 'Ghost|77\.7\.7'
+            [System.Convert]::ToBase64String([System.IO.File]::ReadAllBytes($script:OldList)) | Should -BeExactly $script:OldBytes
+        }
+    }
+
     Context 'writing the size file (UA-16)' {
         BeforeEach {
             $folder = Join-Path (New-Work) 'App'

@@ -459,6 +459,23 @@ Describe 'Uninstall inventory: folder report' {
             [void](New-File (Join-Path $script:Folder 'goggame.txt'))
             Assert-Left (Get-Row $script:Folder)
         }
+
+        It 'UB-21 (9) stays left behind with the file [<_>], which only begins like a game file' -ForEach @(
+            'goggame-123456.info.bak', 'goggame-123456.information', 'goggame-123456.txt'
+            'galaxy-2.0.db.bak', 'galaxy-2.0.db-old', 'galaxy-2.0.txt'
+            'libraryfolder.vdf.bak', 'libraryfolder.vdfx', 'libraryfolder.txt'
+        ) {
+            [void](New-File (Join-Path $script:Folder $_))
+            Assert-Left (Get-Row $script:Folder)
+        }
+
+        It 'UB-21 (9) stays left behind with the subfolder [<_>], which only begins like a game folder' -ForEach @(
+            'roms-old', 'romsx', 'saves-old', 'savesx', 'states-old', 'statesx', 'bios-old', 'biosx'
+            'games-old', 'gamesettings', 'gog games-old', 'gog gamesx', 'steamapps-old', 'steamappsx'
+        ) {
+            [void](New-File (Join-Path (Join-Path $script:Folder $_) 'readme.txt'))
+            Assert-Left (Get-Row $script:Folder)
+        }
     }
 
     Context 'condition 10' {
