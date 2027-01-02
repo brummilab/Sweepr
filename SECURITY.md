@@ -26,7 +26,7 @@ Response times are best-effort for a maintainer-led open source project, but sec
 
 ## Supported Versions
 
-Security fixes are only guaranteed for the current `main` branch and, once releases exist, the latest published `V<version>-windows` release.
+Security fixes are only guaranteed for the current `main` branch and, once releases exist, the latest published `v<version>` release.
 
 ## What We Consider a Security Issue
 
