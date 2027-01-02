@@ -1,7 +1,7 @@
 # Sweepr - test that no file of the product names releases by the old form, a capital V or a small one
 # with -windows after the version. A release is named v<X.Y.Z> (rule RA-3).
 #
-# Reads the files that Git tracks. Not checked: the tests, the workflows, RELEASE.md and the scripts folder.
+# Reads the files that Git tracks. Not checked: the tests.
 
 BeforeAll {
     $script:RepoRoot = Split-Path -Parent $PSScriptRoot
@@ -35,7 +35,7 @@ Describe 'the name of a release in tracked files' {
     It 'RA-3 has no tracked file with the old name' -Skip:(-not (Test-Path -LiteralPath (Join-Path (Split-Path -Parent $PSScriptRoot) '.git'))) {
         $listed = @(& git -C $script:RepoRoot -c core.quotepath=false ls-files)
         $LASTEXITCODE | Should -Be 0
-        $names = @($listed | Where-Object { $_ -cnotmatch '^(tests/|\.github/|scripts/|RELEASE\.md$)' })
+        $names = @($listed | Where-Object { $_ -cnotmatch '^tests/' })
         $names | Should -Contain 'lib/setup/release.ps1'
         $found = foreach ($name in $names) {
             $path = [System.IO.Path]::Combine($script:RepoRoot, $name)
