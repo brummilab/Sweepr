@@ -281,9 +281,9 @@ Write-Host 'WRAP-ALIVE'
         [System.IO.File]::WriteAllText($wrapperFile, $wrapper)
         # Dot-sourced as a script block, the session runs in the global scope, as at the prompt.
         $command = ". ([scriptblock]::Create([System.IO.File]::ReadAllText($(Quote $wrapperFile))))"
-        $encoded = [System.Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($command))
-        # Without Text, Windows PowerShell writes all its records as CLIXML to a redirected error stream.
-        $run = Invoke-Host "-OutputFormat Text -EncodedCommand $encoded" $Environment $Case.Base
+        # Not with -EncodedCommand: then Windows PowerShell writes its records as CLIXML to a redirected
+        # error stream, whatever -OutputFormat says.
+        $run = Invoke-Host "-Command `"$command`"" $Environment $Case.Base
 
         $code = $null
         if ($run.Text -match '(?m)^WRAP-EXIT (-?\d+)$') { $code = [int]$Matches[1] }
