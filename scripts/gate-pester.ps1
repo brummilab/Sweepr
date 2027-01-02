@@ -6,59 +6,71 @@
 #                    registry, powershell.exe, Appx, junctions). A failure that is not
 #                    listed turns the gate red; a listed test that now passes is
 #                    reported so the list can shrink.
+#   -Part <i>/<n>    every n-th test file from the i-th on, in the order of scripts/test.ps1. The checks of
+#                    the files themselves run in share 1 only, over all files.
 
 #Requires -Version 5.1
 param(
     [ValidateSet('all', 'portable')]
-    [string]$Scope = 'portable'
+    [string]$Scope = 'portable',
+    [ValidatePattern('\A[1-9]/[1-9]\z')]
+    [string]$Part = '1/1'
 )
 
 $ErrorActionPreference = 'Stop'
 
-$parseErrors = 0
-foreach ($file in Get-ChildItem -Path . -Recurse -Filter *.ps1 -File | Where-Object { $_.FullName -notmatch '[\\/]\.git[\\/]' }) {
-    $tokens = $null; $errors = $null
-    [void][System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$tokens, [ref]$errors)
-    foreach ($e in @($errors)) {
-        Write-Host "$($file.FullName):$($e.Extent.StartLineNumber): $($e.Message)"
-        $parseErrors++
-    }
-}
-if ($parseErrors -gt 0) { Write-Host "PowerShell parse errors: $parseErrors"; exit 1 }
+$share, $shares = [int[]]$Part.Split('/')
+$all = [string[]]@(Get-ChildItem -Path ./tests -Recurse -File -Force | Where-Object { $_.Name -match '\.Tests\.ps1\z' } | ForEach-Object { $_.FullName })
+[System.Array]::Sort($all, [System.StringComparer]::Ordinal)
+$testFiles = [string[]]@(for ($i = $share - 1; $i -lt $all.Count; $i += $shares) { $all[$i] })
+if ($testFiles.Count -eq 0) { Write-Host "There is no test file for part $Part."; exit 1 }
 
-# Pester 5 runs only one BeforeAll/BeforeEach/AfterAll/AfterEach per block; a second
-# one is silently ignored. Flag any Describe/Context that directly holds more than one.
-$setupNames = @('BeforeAll', 'BeforeEach', 'AfterAll', 'AfterEach')
-$blockNames = @('Describe', 'Context')
-$dupes = 0
-foreach ($file in Get-ChildItem -Path ./tests -Filter *.Tests.ps1 -File) {
-    $tokens = $null; $errors = $null
-    $ast = [System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$tokens, [ref]$errors)
-    $blocks = $ast.FindAll({
-            param($n)
-            $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -in $blockNames
-        }, $true)
-    foreach ($block in $blocks) {
-        $body = $block.CommandElements |
-            Where-Object { $_ -is [System.Management.Automation.Language.ScriptBlockExpressionAst] } |
-            Select-Object -Last 1
-        if (-not $body) { continue }
-        $direct = @()
-        foreach ($st in $body.ScriptBlock.EndBlock.Statements) {
-            if ($st -is [System.Management.Automation.Language.PipelineAst] -and
-                $st.PipelineElements.Count -eq 1 -and
-                $st.PipelineElements[0] -is [System.Management.Automation.Language.CommandAst] -and
-                $st.PipelineElements[0].GetCommandName() -in $setupNames) {
-                $direct += $st.PipelineElements[0]
+if ($share -eq 1) {
+    $parseErrors = 0
+    foreach ($file in Get-ChildItem -Path . -Recurse -Filter *.ps1 -File | Where-Object { $_.FullName -notmatch '[\\/]\.git[\\/]' }) {
+        $tokens = $null; $errors = $null
+        [void][System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$tokens, [ref]$errors)
+        foreach ($e in @($errors)) {
+            Write-Host "$($file.FullName):$($e.Extent.StartLineNumber): $($e.Message)"
+            $parseErrors++
+        }
+    }
+    if ($parseErrors -gt 0) { Write-Host "PowerShell parse errors: $parseErrors"; exit 1 }
+
+    # Pester 5 runs only one BeforeAll/BeforeEach/AfterAll/AfterEach per block; a second
+    # one is silently ignored. Flag any Describe/Context that directly holds more than one.
+    $setupNames = @('BeforeAll', 'BeforeEach', 'AfterAll', 'AfterEach')
+    $blockNames = @('Describe', 'Context')
+    $dupes = 0
+    foreach ($file in Get-ChildItem -Path ./tests -Filter *.Tests.ps1 -File) {
+        $tokens = $null; $errors = $null
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$tokens, [ref]$errors)
+        $blocks = $ast.FindAll({
+                param($n)
+                $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -in $blockNames
+            }, $true)
+        foreach ($block in $blocks) {
+            $body = $block.CommandElements |
+                Where-Object { $_ -is [System.Management.Automation.Language.ScriptBlockExpressionAst] } |
+                Select-Object -Last 1
+            if (-not $body) { continue }
+            $direct = @()
+            foreach ($st in $body.ScriptBlock.EndBlock.Statements) {
+                if ($st -is [System.Management.Automation.Language.PipelineAst] -and
+                    $st.PipelineElements.Count -eq 1 -and
+                    $st.PipelineElements[0] -is [System.Management.Automation.Language.CommandAst] -and
+                    $st.PipelineElements[0].GetCommandName() -in $setupNames) {
+                    $direct += $st.PipelineElements[0]
+                }
+            }
+            foreach ($grp in @($direct | Group-Object { $_.GetCommandName() } | Where-Object { $_.Count -gt 1 })) {
+                Write-Host "$($file.FullName):$($grp.Group[1].Extent.StartLineNumber): $($grp.Count) x $($grp.Name) directly in one $($block.GetCommandName()) block (Pester runs only one)"
+                $dupes++
             }
         }
-        foreach ($grp in @($direct | Group-Object { $_.GetCommandName() } | Where-Object { $_.Count -gt 1 })) {
-            Write-Host "$($file.FullName):$($grp.Group[1].Extent.StartLineNumber): $($grp.Count) x $($grp.Name) directly in one $($block.GetCommandName()) block (Pester runs only one)"
-            $dupes++
-        }
     }
+    if ($dupes -gt 0) { Write-Host "Duplicate setup blocks: $dupes"; exit 1 }
 }
-if ($dupes -gt 0) { Write-Host "Duplicate setup blocks: $dupes"; exit 1 }
 
 # Pin the Pester version exactly like the "Install Pester" step of .github/workflows/test.yml:
 # use 6.2.0; if it is not installed, try to install it; only if that fails fall back to 5.7.1.
@@ -97,7 +109,7 @@ Write-Host "Pester $pesterVersion"
 if (-not $env:TEMP) { $env:TEMP = [System.IO.Path]::GetTempPath() }
 
 $config = New-PesterConfiguration
-$config.Run.Path = @('./tests')
+$config.Run.Path = $testFiles
 $config.Run.PassThru = $true
 # ~300 expected failures would drown the log; the portable scope prints its own summary.
 $config.Output.Verbosity = if ($Scope -eq 'all') { 'Normal' } else { 'None' }
@@ -141,7 +153,8 @@ if ($unexpanded.Count -gt 0) {
 $loadErrors = @($result.Containers | Where-Object { $_.Result -eq 'Failed' -and @($_.Blocks).Count -eq 0 })
 $new = @($failed | Where-Object { $_ -notin $known })
 $fixed = @($known | Where-Object { $_ -notin $failed })
-if ($fixed.Count -gt 0) {
+# In a share most listed tests have not run.
+if ($shares -eq 1 -and $fixed.Count -gt 0) {
     Write-Host "Note: $($fixed.Count) listed test(s) now pass; remove them from ${knownPath}:"
     $fixed | ForEach-Object { Write-Host "  $_" }
 }

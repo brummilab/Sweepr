@@ -126,9 +126,13 @@ jobs:
           if ($unprotected -gt 0) { exit 1 }
 
   gate:
-    name: Gate (Linux)
+    name: Gate (Linux, ${{ matrix.part }})
     runs-on: ubuntu-latest
-    timeout-minutes: 50
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ['1/4', '2/4', '3/4', '4/4']
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -140,4 +144,6 @@ jobs:
           check-latest: true
 
       - name: Gate
-        run: bash scripts/gate.sh
+        env:
+          PART: ${{ matrix.part }}
+        run: bash scripts/gate.sh --part "$PART"
