@@ -338,6 +338,8 @@ function Get-SwReleaseArchiveProblem {
     param($Archive, [string]$Version)
 
     $entries = $Archive.Entries
+    # $null where .NET threw while reading them.
+    if ($null -eq $entries) { return 'its list of entries cannot be read' }
     if ($entries.Count -gt 2000) { return 'it has more than 2000 entries' }
     $ignoreCase = [System.StringComparer]::OrdinalIgnoreCase
     $names = New-Object 'System.Collections.Generic.HashSet[string]' ($ignoreCase)

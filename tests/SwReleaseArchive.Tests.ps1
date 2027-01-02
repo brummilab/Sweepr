@@ -202,11 +202,7 @@ Describe 'Get-SwReleaseArchiveProblem' {
             $archive = New-Object PSObject
             Add-Member -InputObject $archive -MemberType ScriptProperty -Name Entries -Value { throw 'unreadable' }
             Set-StrictMode -Version Latest
-            # A reason or an exception: Get-SwReleasePackage turns both into the refusal.
-            $refused = $false
-            try { $refused = [bool](Get-SwReleaseArchiveProblem -Archive $archive -Version '1.2.3') }
-            catch { $refused = $true }
-            $refused | Should -BeTrue
+            Get-SwReleaseArchiveProblem -Archive $archive -Version '1.2.3' | Should -BeExactly 'its list of entries cannot be read'
         }
 
         It 'LE-7 refuses a name of 201 characters' {
