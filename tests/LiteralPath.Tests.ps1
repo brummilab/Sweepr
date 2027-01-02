@@ -77,7 +77,7 @@ AfterAll {
     if ($null -ne $script:SavedConfig) { $script:Config = $script:SavedConfig }
 }
 
-Describe 'Get-ConfigPath and Get-CachePath with brackets in the data folder' {
+Describe 'Get-SwConfigPath and Get-SwCachePath with brackets in the data folder' {
     BeforeEach {
         $script:Case = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
         $script:UserHome = Join-Path $script:Case 'home'
@@ -94,14 +94,14 @@ Describe 'Get-ConfigPath and Get-CachePath with brackets in the data folder' {
 
     It 'Creates the config folder when the data folder has brackets' {
         Reset-BaseWithDataDir -DataDir $script:Data
-        $path = Get-ConfigPath
+        $path = Get-SwConfigPath
         $path | Should -BeExactly $script:Config.ConfigPath
         Test-Path -LiteralPath $path -PathType Container | Should -BeTrue
     }
 
     It 'Creates the cache folder when the data folder has brackets' {
         Reset-BaseWithDataDir -DataDir $script:Data
-        $path = Get-CachePath
+        $path = Get-SwCachePath
         $path | Should -BeExactly $script:Config.CachePath
         Test-Path -LiteralPath $path -PathType Container | Should -BeTrue
     }
@@ -110,7 +110,7 @@ Describe 'Get-ConfigPath and Get-CachePath with brackets in the data folder' {
         New-Item -ItemType Directory -Path (Join-Path $script:Lookalike 'config') -Force | Out-Null
         Reset-BaseWithDataDir -DataDir $script:Data
         Test-Path -LiteralPath $script:Config.ConfigPath | Should -BeFalse
-        Get-ConfigPath | Out-Null
+        Get-SwConfigPath | Out-Null
         Test-Path -LiteralPath $script:Config.ConfigPath -PathType Container | Should -BeTrue
     }
 
@@ -118,15 +118,15 @@ Describe 'Get-ConfigPath and Get-CachePath with brackets in the data folder' {
         New-Item -ItemType Directory -Path (Join-Path $script:Lookalike 'cache') -Force | Out-Null
         Reset-BaseWithDataDir -DataDir $script:Data
         Test-Path -LiteralPath $script:Config.CachePath | Should -BeFalse
-        Get-CachePath | Out-Null
+        Get-SwCachePath | Out-Null
         Test-Path -LiteralPath $script:Config.CachePath -PathType Container | Should -BeTrue
     }
 
     It 'Does not write into the look-alike folder' {
         New-Item -ItemType Directory -Path (Join-Path $script:Lookalike 'config') -Force | Out-Null
         Reset-BaseWithDataDir -DataDir $script:Data
-        Get-ConfigPath | Out-Null
-        Get-CachePath | Out-Null
+        Get-SwConfigPath | Out-Null
+        Get-SwCachePath | Out-Null
         @(Get-ChildItem -LiteralPath (Join-Path $script:Lookalike 'config') -Force).Count | Should -Be 0
         Test-Path -LiteralPath (Join-Path $script:Lookalike 'cache') | Should -BeFalse
     }

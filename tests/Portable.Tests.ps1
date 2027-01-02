@@ -36,7 +36,7 @@ AfterAll {
     if ($null -ne $script:SavedConfig) { $script:Config = $script:SavedConfig }
 }
 
-Describe 'Resolve-SweeprDataPaths' {
+Describe 'Resolve-SwDataPaths' {
     BeforeEach {
         $script:Case = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
         $script:AppRoot = Join-Path $script:Case 'app'
@@ -52,7 +52,7 @@ Describe 'Resolve-SweeprDataPaths' {
     }
 
     It 'Uses the user profile when there is no override and no marker' {
-        $paths = Resolve-SweeprDataPaths -RootDir $script:AppRoot
+        $paths = Resolve-SwDataPaths -RootDir $script:AppRoot
         $paths.Mode | Should -BeExactly 'Profile'
         Norm $paths.ConfigPath | Should -BeExactly (Norm "$($script:UserHome)/.config/sweepr")
         Norm $paths.CachePath | Should -BeExactly (Norm "$($script:UserHome)/.cache/sweepr")
@@ -60,7 +60,7 @@ Describe 'Resolve-SweeprDataPaths' {
 
     It 'Uses the data folder next to the program when sweepr.portable is a file' {
         Set-Content -LiteralPath (Join-Path $script:AppRoot 'sweepr.portable') -Value ''
-        $paths = Resolve-SweeprDataPaths -RootDir $script:AppRoot
+        $paths = Resolve-SwDataPaths -RootDir $script:AppRoot
         $paths.Mode | Should -BeExactly 'Portable'
         Norm $paths.ConfigPath | Should -BeExactly (Norm "$($script:AppRoot)/data/config")
         Norm $paths.CachePath | Should -BeExactly (Norm "$($script:AppRoot)/data/cache")
@@ -69,7 +69,7 @@ Describe 'Resolve-SweeprDataPaths' {
     It 'Uses SWEEPR_DATA_DIR as an override' {
         $override = Join-Path $script:Case 'elsewhere'
         $env:SWEEPR_DATA_DIR = $override
-        $paths = Resolve-SweeprDataPaths -RootDir $script:AppRoot
+        $paths = Resolve-SwDataPaths -RootDir $script:AppRoot
         $paths.Mode | Should -BeExactly 'Override'
         Norm $paths.ConfigPath | Should -BeExactly (Norm "$override/config")
         Norm $paths.CachePath | Should -BeExactly (Norm "$override/cache")
@@ -79,58 +79,58 @@ Describe 'Resolve-SweeprDataPaths' {
         Set-Content -LiteralPath (Join-Path $script:AppRoot 'sweepr.portable') -Value ''
         $override = Join-Path $script:Case 'elsewhere'
         $env:SWEEPR_DATA_DIR = $override
-        $paths = Resolve-SweeprDataPaths -RootDir $script:AppRoot
+        $paths = Resolve-SwDataPaths -RootDir $script:AppRoot
         $paths.Mode | Should -BeExactly 'Override'
         Norm $paths.ConfigPath | Should -BeExactly (Norm "$override/config")
     }
 
     It 'Prefers the portable marker over the profile' {
         Set-Content -LiteralPath (Join-Path $script:AppRoot 'sweepr.portable') -Value ''
-        (Resolve-SweeprDataPaths -RootDir $script:AppRoot).Mode | Should -BeExactly 'Portable'
+        (Resolve-SwDataPaths -RootDir $script:AppRoot).Mode | Should -BeExactly 'Portable'
     }
 
     It 'Treats an empty SWEEPR_DATA_DIR as not set' {
         $env:SWEEPR_DATA_DIR = ''
-        (Resolve-SweeprDataPaths -RootDir $script:AppRoot).Mode | Should -BeExactly 'Profile'
+        (Resolve-SwDataPaths -RootDir $script:AppRoot).Mode | Should -BeExactly 'Profile'
         Set-Content -LiteralPath (Join-Path $script:AppRoot 'sweepr.portable') -Value ''
-        (Resolve-SweeprDataPaths -RootDir $script:AppRoot).Mode | Should -BeExactly 'Portable'
+        (Resolve-SwDataPaths -RootDir $script:AppRoot).Mode | Should -BeExactly 'Portable'
     }
 
     It 'Does not count a sweepr.portable folder as the marker' {
         New-Item -ItemType Directory -Path (Join-Path $script:AppRoot 'sweepr.portable') -Force | Out-Null
-        (Resolve-SweeprDataPaths -RootDir $script:AppRoot).Mode | Should -BeExactly 'Profile'
+        (Resolve-SwDataPaths -RootDir $script:AppRoot).Mode | Should -BeExactly 'Profile'
     }
 
     It 'Creates nothing while resolving' {
         Set-Content -LiteralPath (Join-Path $script:AppRoot 'sweepr.portable') -Value ''
-        $null = Resolve-SweeprDataPaths -RootDir $script:AppRoot
+        $null = Resolve-SwDataPaths -RootDir $script:AppRoot
         Test-Path -LiteralPath (Join-Path $script:AppRoot 'data') | Should -BeFalse
         @(Get-ChildItem -LiteralPath $script:UserHome -Force).Count | Should -Be 0
     }
 }
 
-Describe 'Test-SweeprPortable' {
+Describe 'Test-SwPortable' {
     BeforeEach {
         $script:AppRoot = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
         New-Item -ItemType Directory -Path $script:AppRoot -Force | Out-Null
     }
 
     It 'Is false without the marker' {
-        Test-SweeprPortable -RootDir $script:AppRoot | Should -BeFalse
+        Test-SwPortable -RootDir $script:AppRoot | Should -BeFalse
     }
 
     It 'Is true when sweepr.portable is a file' {
         Set-Content -LiteralPath (Join-Path $script:AppRoot 'sweepr.portable') -Value ''
-        Test-SweeprPortable -RootDir $script:AppRoot | Should -BeTrue
+        Test-SwPortable -RootDir $script:AppRoot | Should -BeTrue
     }
 
     It 'Is false when sweepr.portable is a folder' {
         New-Item -ItemType Directory -Path (Join-Path $script:AppRoot 'sweepr.portable') -Force | Out-Null
-        Test-SweeprPortable -RootDir $script:AppRoot | Should -BeFalse
+        Test-SwPortable -RootDir $script:AppRoot | Should -BeFalse
     }
 }
 
-Describe 'Assert-SweeprDataWritable' {
+Describe 'Assert-SwDataWritable' {
     BeforeEach {
         $script:Case = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
         $script:UserHome = Join-Path $script:Case 'home'
@@ -142,7 +142,7 @@ Describe 'Assert-SweeprDataWritable' {
 
     It 'Creates a missing folder and leaves no probe file behind' {
         $target = Join-Path $script:Case 'data/config'
-        { Assert-SweeprDataWritable -Path $target } | Should -Not -Throw
+        { Assert-SwDataWritable -Path $target } | Should -Not -Throw
         Test-Path -LiteralPath $target -PathType Container | Should -BeTrue
         @(Get-ChildItem -LiteralPath $target -Force).Count | Should -Be 0
     }
@@ -150,7 +150,7 @@ Describe 'Assert-SweeprDataWritable' {
     It 'Accepts a folder that already exists' {
         $target = Join-Path $script:Case 'existing'
         New-Item -ItemType Directory -Path $target -Force | Out-Null
-        { Assert-SweeprDataWritable -Path $target } | Should -Not -Throw
+        { Assert-SwDataWritable -Path $target } | Should -Not -Throw
         @(Get-ChildItem -LiteralPath $target -Force).Count | Should -Be 0
     }
 
@@ -159,13 +159,13 @@ Describe 'Assert-SweeprDataWritable' {
         Set-Content -LiteralPath $blocker -Value 'a file, not a folder'
         $target = Join-Path $blocker 'config'
         $expected = "Sweepr data folder is not writable: $target. Sweepr does not fall back to your user profile."
-        { Assert-SweeprDataWritable -Path $target } | Should -Throw -ExpectedMessage $expected
+        { Assert-SwDataWritable -Path $target } | Should -Throw -ExpectedMessage $expected
     }
 
     It 'Does not fall back to the user profile when it fails' {
         $blocker = Join-Path $script:Case 'blocker'
         Set-Content -LiteralPath $blocker -Value 'a file, not a folder'
-        { Assert-SweeprDataWritable -Path (Join-Path $blocker 'config') } | Should -Throw -ExpectedMessage 'Sweepr data folder is not writable:*'
+        { Assert-SwDataWritable -Path (Join-Path $blocker 'config') } | Should -Throw -ExpectedMessage 'Sweepr data folder is not writable:*'
         @(Get-ChildItem -LiteralPath $script:UserHome -Force).Count | Should -Be 0
     }
 }
@@ -202,11 +202,11 @@ Describe 'Config values come from the resolver' {
         Norm $script:Config.WhitelistFile | Should -BeExactly (Norm "$data/config/whitelist.txt")
     }
 
-    It 'Hands out the configured folders through Get-ConfigPath and Get-CachePath' {
+    It 'Hands out the configured folders through Get-SwConfigPath and Get-SwCachePath' {
         $script:Config.ConfigPath = Join-Path $script:Case 'cfg'
         $script:Config.CachePath = Join-Path $script:Case 'cch'
-        Get-ConfigPath | Should -BeExactly $script:Config.ConfigPath
-        Get-CachePath | Should -BeExactly $script:Config.CachePath
+        Get-SwConfigPath | Should -BeExactly $script:Config.ConfigPath
+        Get-SwCachePath | Should -BeExactly $script:Config.CachePath
         Test-Path -LiteralPath $script:Config.ConfigPath -PathType Container | Should -BeTrue
         Test-Path -LiteralPath $script:Config.CachePath -PathType Container | Should -BeTrue
     }
@@ -328,7 +328,7 @@ Describe 'Get-SwInstallMethod' {
     }
 }
 
-Describe 'Resolve-SweeprDataPaths override edge cases' {
+Describe 'Resolve-SwDataPaths override edge cases' {
     BeforeEach {
         $script:Case = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
         $script:AppRoot = Join-Path $script:Case 'app'
@@ -346,7 +346,7 @@ Describe 'Resolve-SweeprDataPaths override edge cases' {
 
     It 'Treats a whitespace-only SWEEPR_DATA_DIR as not set' {
         $env:SWEEPR_DATA_DIR = '   '
-        $paths = Resolve-SweeprDataPaths -RootDir $script:AppRoot
+        $paths = Resolve-SwDataPaths -RootDir $script:AppRoot
         $paths.Mode | Should -BeExactly 'Profile'
         Norm $paths.ConfigPath | Should -BeExactly (Norm "$($script:UserHome)/.config/sweepr")
     }
@@ -355,7 +355,7 @@ Describe 'Resolve-SweeprDataPaths override edge cases' {
         Set-Location -LiteralPath $script:Case
         $env:SWEEPR_DATA_DIR = Join-Path 'rel' 'data'
         $full = (Get-Item -LiteralPath $script:Case).FullName
-        $paths = Resolve-SweeprDataPaths -RootDir $script:AppRoot
+        $paths = Resolve-SwDataPaths -RootDir $script:AppRoot
         $paths.Mode | Should -BeExactly 'Override'
         Norm $paths.ConfigPath | Should -BeExactly (Norm "$full/rel/data/config")
         Norm $paths.CachePath | Should -BeExactly (Norm "$full/rel/data/cache")

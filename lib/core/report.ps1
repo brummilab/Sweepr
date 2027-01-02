@@ -55,7 +55,7 @@ function ConvertTo-SweeprReportSize {
     param($Value)
 
     if ($null -eq $Value) { return '' }
-    try { return [System.Net.WebUtility]::HtmlEncode((Format-ByteSize ([long]$Value))) }
+    try { return [System.Net.WebUtility]::HtmlEncode((Format-SwByteSize ([long]$Value))) }
     catch { return '' }
 }
 
@@ -433,7 +433,7 @@ function Invoke-SweeprCheckReport {
 
     if (-not $NoOpen) {
         try { Open-SweeprCheckReport -Path $path }
-        catch { Write-Debug "sw check: report not opened: $($_.Exception.Message)" }
+        catch { Write-SwDebug "sw check: report not opened: $($_.Exception.Message)" }
     }
     return [string]$path
 }

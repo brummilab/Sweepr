@@ -20,7 +20,7 @@
 #   sw remove keeps features-removed.json next to operations.log (see tests\SwSetupRemoval*.Tests.ps1).
 #
 # The restore list (file name features-removed.json):
-#   Path: Join-Path $script:Config.ConfigPath 'features-removed.json' (Get-ConfigPath; so Profile,
+#   Path: Join-Path $script:Config.ConfigPath 'features-removed.json' (Get-SwConfigPath; so Profile,
 #   Portable and SWEEPR_DATA_DIR are followed automatically). The folder is created when missing.
 #   Content: {"version":1,"items":[ <record>, ... ]}. A record is
 #     { Id, Kind ('App'|'OptionalFeature'), Title, Target (Appx full name | feature name),
@@ -75,7 +75,7 @@
 #         exit code 0 = success; -1978335189 (0x8A15002B) and -1978335135 (0x8A150061) = RESTORED "already installed";
 #         anything else (or a throw) = FAILED
 #     App without StoreId, or without winget: no command; the text names the "Microsoft Store" and the Title
-#   Dry run (-DryRun or Test-DryRunMode): menu, then one line per selected record with the command (or
+#   Dry run (-DryRun or Test-SwDryRunMode): menu, then one line per selected record with the command (or
 #   Store hint); no cmdlet, no winget, no log line, the list file byte-identical.
 #   Real run: lists the selection, Read-Host prompt containing "(y/N)", only y/Y goes on. Then per record in
 #   menu order: RESTORED on success (the record is removed from the list and the file saved right away),
@@ -286,7 +286,7 @@ BeforeAll {
         $script:LogFile = Join-Path $script:ConfigDir 'operations.log'
         $script:SweeprOperationsLogFile = $script:LogFile
         $script:SweeprOperationsLogStarted = $false
-        Set-DryRunMode -Enabled $false
+        Set-SwDryRunMode -Enabled $false
 
         $script:Packages = @{}
         $script:Provisioned = @()
@@ -318,7 +318,7 @@ BeforeAll {
 
         $script:Catalog = @(Get-TestCatalog)
         Mock Get-SweeprFeatureCatalog { return @($script:Catalog) }
-        Mock Test-IsAdmin { return $script:IsAdmin }
+        Mock Test-SwAdmin { return $script:IsAdmin }
         Mock Test-FeaturesListAsJson { return $script:ListAsJson }
         Mock Test-FeaturesInteractive { return $script:Interactive }
         Mock Test-FeaturesWingetAvailable { return $script:WingetAvailable }
@@ -394,7 +394,7 @@ BeforeAll {
     }
 
     function script:Restore-FeatureEnvironment {
-        Set-DryRunMode -Enabled $false
+        Set-SwDryRunMode -Enabled $false
         $env:SystemRoot = $script:Saved.SystemRoot
         $env:SWEEPR_NO_OPLOG = $script:Saved.NoOplog
         $env:SWEEPR_DRY_RUN = $script:Saved.DryRun
@@ -1000,12 +1000,12 @@ Describe "sw features --restore dry run" {
     It "Leaves the dry-run mode on while it runs" {
         $null = Write-RemovedFile
         $null = Invoke-Features -Params @{ Restore = $true; DryRun = $true } -Keys @((Get-KeyEscape))
-        Test-DryRunMode | Should -BeTrue
+        Test-SwDryRunMode | Should -BeTrue
     }
 
     It "Previews instead of restoring when the dry-run mode is already on (SWEEPR_DRY_RUN)" {
         $before = Write-RemovedFile
-        Set-DryRunMode -Enabled $true
+        Set-SwDryRunMode -Enabled $true
         $result = Invoke-Restore -Select 0, 3
         (Get-PreviewText $result) | Should -Match 'Enable-WindowsOptionalFeature -Online -FeatureName Contoso-Legacy -NoRestart'
         $script:Calls.Count | Should -Be 0

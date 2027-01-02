@@ -20,7 +20,7 @@ function Get-SwRuntimeInfo {
         version query reaches the caller, which decides how to report it.
     #>
     $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
-    $windows = Get-WindowsVersion
+    $windows = Get-SwWindowsVersion
     return @{
         Version    = [string](Get-SwInstalledVersion -RootDir $root)
         PowerShell = [string]$PSVersionTable.PSVersion.ToString()
@@ -38,19 +38,13 @@ function Initialize-SwDataFolders {
         router checks beforehand that the data folder is writable and explains it to the user.
     #>
     $ErrorActionPreference = 'Stop'
-    foreach ($path in @((Get-ConfigPath), (Get-CachePath))) {
+    foreach ($path in @((Get-SwConfigPath), (Get-SwCachePath))) {
         # The base functions report a failure as an error record; make sure it really stops here.
         if (-not [System.IO.Directory]::Exists([string]$path)) {
             throw "Cannot create the Sweepr data folder: $path"
         }
     }
 }
-
-# Old names, kept as forwarding functions (not aliases, so test mocks of either name behave) until the
-# router is rewritten.
-function Get-SweeprVersion { Get-SwRuntimeInfo }
-
-function Initialize-Sweepr { Initialize-SwDataFolders }
 
 # The router relies on these for the rest of its run.
 $ErrorActionPreference = 'Stop'

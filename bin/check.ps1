@@ -456,7 +456,7 @@ function Write-CheckSummary {
     if ($clean.Status -ne 'ok') { Write-Host "Cleanup potential: error" }
     else {
         $files = if ($clean.Count -eq 1) { 'file' } else { 'files' }
-        Write-Host ("Cleanup potential: {0} in {1} {2}" -f (Format-ByteSize $clean.TotalBytes), $clean.Count, $files)
+        Write-Host ("Cleanup potential: {0} in {1} {2}" -f (Format-SwByteSize $clean.TotalBytes), $clean.Count, $files)
     }
 
     if ($apps.Status -ne 'ok') { Write-Host "Apps and features: error" }
@@ -467,7 +467,7 @@ function Write-CheckSummary {
         Write-Host "System health:"
         if ($system.Disks.Measured) {
             foreach ($drive in @($system.Disks.Drives)) {
-                Write-Host ("  Disk {0} {1} free of {2}" -f $drive.Drive, (Format-ByteSize ([long]$drive.FreeBytes)), (Format-ByteSize ([long]$drive.SizeBytes)))
+                Write-Host ("  Disk {0} {1} free of {2}" -f $drive.Drive, (Format-SwByteSize ([long]$drive.FreeBytes)), (Format-SwByteSize ([long]$drive.SizeBytes)))
             }
             # The other internal drives: only the date Windows reports, never an optimization.
             foreach ($drive in @($system.Disks.Drives)) {
@@ -504,7 +504,7 @@ function Write-CheckSummary {
     if ($projects.Status -ne 'ok') { Write-Host "Project artifacts: error" }
     else {
         $noun = if ($projects.Count -eq 1) { 'project' } else { 'projects' }
-        $size = Format-ByteSize $projects.TotalBytes
+        $size = Format-SwByteSize $projects.TotalBytes
         if ($projects.Complete) { Write-Host ("Project artifacts: {0} in {1} {2}" -f $size, $projects.Count, $noun) }
         else { Write-Host ("Project artifacts: at least {0} in {1} {2} (incomplete)" -f $size, $projects.Count, $noun) }
     }
@@ -549,19 +549,19 @@ function Invoke-CheckCommand {
 
     # --dry-run is accepted and changes nothing: sw check is always a dry run.
     $asJson = $Json.IsPresent -and (Test-CheckOutputAsJson)
-    $savedDryRun = [bool](Test-DryRunMode)
+    $savedDryRun = [bool](Test-SwDryRunMode)
     $savedNoOplog = $env:SWEEPR_NO_OPLOG
     $reportPath = $null
     $reportProblem = $null
     $result = $null
 
     try {
-        Set-DryRunMode -Enabled $true
+        Set-SwDryRunMode -Enabled $true
         $env:SWEEPR_NO_OPLOG = '1'
 
         # Not being able to ask the system counts as not elevated.
         $isAdmin = $false
-        try { $isAdmin = [bool](Test-IsAdmin) } catch { $isAdmin = $false }
+        try { $isAdmin = [bool](Test-SwAdmin) } catch { $isAdmin = $false }
         $sections = [ordered]@{}
         $notMeasured = [System.Collections.Generic.List[object]]::new()
 
@@ -580,7 +580,7 @@ function Invoke-CheckCommand {
             }
         }
         catch {
-            Write-Debug "sw check: cleanup area failed: $($_.Exception.Message)"
+            Write-SwDebug "sw check: cleanup area failed: $($_.Exception.Message)"
             $sections['Clean'] = New-CheckFailedSection
         }
 
@@ -593,7 +593,7 @@ function Invoke-CheckCommand {
             }
         }
         catch {
-            Write-Debug "sw check: apps area failed: $($_.Exception.Message)"
+            Write-SwDebug "sw check: apps area failed: $($_.Exception.Message)"
             $sections['Apps'] = New-CheckFailedSection
         }
 
@@ -604,7 +604,7 @@ function Invoke-CheckCommand {
             foreach ($entry in @(Get-CheckSystemNotMeasured -Health $health)) { $notMeasured.Add($entry) }
         }
         catch {
-            Write-Debug "sw check: system area failed: $($_.Exception.Message)"
+            Write-SwDebug "sw check: system area failed: $($_.Exception.Message)"
             $sections['System'] = New-CheckFailedSection
         }
 
@@ -620,7 +620,7 @@ function Invoke-CheckCommand {
             }
         }
         catch {
-            Write-Debug "sw check: project area failed: $($_.Exception.Message)"
+            Write-SwDebug "sw check: project area failed: $($_.Exception.Message)"
             $sections['Projects'] = New-CheckFailedSection
         }
 
@@ -643,7 +643,7 @@ function Invoke-CheckCommand {
                     if ($made.Count -gt 0) { $reportPath = [string]$made[$made.Count - 1] }
                 }
                 catch {
-                    Write-Debug "sw check: report failed: $($_.Exception.Message)"
+                    Write-SwDebug "sw check: report failed: $($_.Exception.Message)"
                     $reportProblem = "The report is not available: it could not be created."
                     $script:CheckExitCode = 1
                 }
@@ -651,7 +651,7 @@ function Invoke-CheckCommand {
         }
     }
     finally {
-        Set-DryRunMode -Enabled $savedDryRun
+        Set-SwDryRunMode -Enabled $savedDryRun
         $env:SWEEPR_NO_OPLOG = $savedNoOplog
     }
 
@@ -666,9 +666,9 @@ function Invoke-CheckCommand {
 
 # Run main
 if ($DebugMode) {
-    Enable-DebugMode
+    Enable-SwDebugMode
     $DebugPreference = "Continue"
 }
 try { Invoke-CheckCommand -Json:$Json -Report:$Report -NoOpen:$NoOpen -DryRun:$DryRun -ShowHelp:$ShowHelp }
-finally { Stop-Spinner }
+finally { Stop-SwSpinner }
 if ($script:CheckExitCode -ne 0) { exit $script:CheckExitCode }

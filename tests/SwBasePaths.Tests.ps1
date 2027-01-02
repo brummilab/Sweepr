@@ -1,7 +1,7 @@
 # Sweepr - tests for the data paths, system information, colour and icon tables, size format and
 # literal quoting of lib\core\base.ps1, plus its load contract.
 #
-# Interface pinned here (new names, each old name stays as a forwarding function, not an alias):
+# Interface pinned here:
 #   ConvertTo-SwPsLiteral -Value                  single-quoted PowerShell literal
 #   Get-SwColor -Name / Get-SwIcon -Name          table lookup with fallback to the defaults
 #   Get-SwDefaultColors / Get-SwDefaultIcons      new hashtable on every call
@@ -76,38 +76,6 @@ BeforeDiscovery {
         @{ Bytes = 1073741823; Expected = '1,024.0MB' }
         @{ Bytes = 1099511627775; Expected = '1,024.00GB' }
         @{ Bytes = -1; Expected = '-1B' }
-    )
-    $script:Forwarders = @(
-        @{ Old = 'ConvertTo-SweeprPsLiteral'; New = 'ConvertTo-SwPsLiteral'; Pass = $true
-            Invoke = { ConvertTo-SweeprPsLiteral -Value 'it''s' }; Filter = { $Value -eq 'it''s' } }
-        @{ Old = 'Get-SweeprColor'; New = 'Get-SwColor'; Pass = $true
-            Invoke = { Get-SweeprColor 'Green' }; Filter = { $Name -eq 'Green' } }
-        @{ Old = 'Get-SweeprIcon'; New = 'Get-SwIcon'; Pass = $true
-            Invoke = { Get-SweeprIcon 'Solid' }; Filter = { $Name -eq 'Solid' } }
-        @{ Old = 'Get-SweeprDefaultColors'; New = 'Get-SwDefaultColors'; Pass = $true
-            Invoke = { Get-SweeprDefaultColors }; Filter = { $true } }
-        @{ Old = 'Get-SweeprDefaultIcons'; New = 'Get-SwDefaultIcons'; Pass = $true
-            Invoke = { Get-SweeprDefaultIcons }; Filter = { $true } }
-        @{ Old = 'Initialize-SweeprVisualDefaults'; New = 'Initialize-SwVisualDefaults'; Pass = $false
-            Invoke = { Initialize-SweeprVisualDefaults }; Filter = { $true } }
-        @{ Old = 'Test-SweeprPortable'; New = 'Test-SwPortable'; Pass = $true
-            Invoke = { Test-SweeprPortable -RootDir 'Example-Root' }; Filter = { $RootDir -eq 'Example-Root' } }
-        @{ Old = 'Resolve-SweeprDataPaths'; New = 'Resolve-SwDataPaths'; Pass = $true
-            Invoke = { Resolve-SweeprDataPaths -RootDir 'Example-Root' }; Filter = { $RootDir -eq 'Example-Root' } }
-        @{ Old = 'Assert-SweeprDataWritable'; New = 'Assert-SwDataWritable'; Pass = $false
-            Invoke = { Assert-SweeprDataWritable -Path 'Example-Path' }; Filter = { $Path -eq 'Example-Path' } }
-        @{ Old = 'Get-ConfigPath'; New = 'Get-SwConfigPath'; Pass = $true
-            Invoke = { Get-ConfigPath }; Filter = { $true } }
-        @{ Old = 'Get-CachePath'; New = 'Get-SwCachePath'; Pass = $true
-            Invoke = { Get-CachePath }; Filter = { $true } }
-        @{ Old = 'Test-IsAdmin'; New = 'Test-SwAdmin'; Pass = $true
-            Invoke = { Test-IsAdmin }; Filter = { $true } }
-        @{ Old = 'Get-FreeSpace'; New = 'Get-SwFreeSpace'; Pass = $true
-            Invoke = { Get-FreeSpace -Drive 'Q:' }; Filter = { $Drive -eq 'Q:' } }
-        @{ Old = 'Get-WindowsVersion'; New = 'Get-SwWindowsVersion'; Pass = $true
-            Invoke = { Get-WindowsVersion }; Filter = { $true } }
-        @{ Old = 'Format-ByteSize'; New = 'Format-SwByteSize'; Pass = $true
-            Invoke = { Format-ByteSize 1024 }; Filter = { $Bytes -eq 1024 } }
     )
     $script:NastyValues = @(
         @{ Name = 'apostrophe in a word'; Value = 'it''s' }
@@ -1659,141 +1627,6 @@ Describe 'Side effects of part A functions' {
         $null = Format-SwByteSize -Bytes 1
         foreach ($name in 'Start-Process', 'Start-Job', 'Invoke-WebRequest', 'Invoke-RestMethod') {
             Should -Invoke -CommandName $name -Times 0 -Exactly
-        }
-    }
-}
-
-# ============================================================================
-# Old names (forwarding functions)
-# ============================================================================
-
-Describe 'Transition names of part A' {
-    BeforeEach {
-        Set-StrictMode -Version Latest
-        $ErrorActionPreference = 'Stop'
-        Start-Case
-    }
-    AfterEach { Stop-Case }
-    It 'Keeps <Old> as a function, not an alias' -ForEach $script:Forwarders {
-        (Get-Command -Name $Old -ErrorAction Stop).CommandType | Should -Be 'Function'
-        Get-Alias -Name $Old -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
-        (Get-Command -Name $New -ErrorAction Stop).CommandType | Should -Be 'Function'
-    }
-
-    It 'Gives <Old> the same parameters as <New> (names, types, positions, mandatory flags, defaults)' -ForEach $script:Forwarders {
-        $old = Get-ParamSignature $Old
-        $new = Get-ParamSignature $New
-        (@($old) -join "`n") | Should -BeExactly (@($new) -join "`n")
-    }
-
-    It 'Forwards <Old> to <New> with the same arguments' -ForEach $script:Forwarders {
-        Mock -CommandName $New -MockWith { 'forwarded' }
-        $result = & $Invoke
-        if ($Pass) { $result | Should -Be 'forwarded' }
-        Should -Invoke -CommandName $New -Times 1 -Exactly -ParameterFilter $Filter
-    }
-
-    It 'Forwards Get-FreeSpace without arguments to Get-SwFreeSpace with the system drive' {
-        $env:SystemDrive = 'Q:'
-        Mock Get-SwFreeSpace { 'forwarded' }
-        Get-FreeSpace | Should -Be 'forwarded'
-        Should -Invoke Get-SwFreeSpace -Times 1 -Exactly
-    }
-
-    It 'ConvertTo-SweeprPsLiteral gives the same literal as ConvertTo-SwPsLiteral' {
-        foreach ($value in @('it''s', ('a' + [char]0x2019 + 'b'), '', 'C:\Users\Example\My Files', '$(Get-Date)')) {
-            ConvertTo-SweeprPsLiteral -Value $value | Should -BeExactly (ConvertTo-SwPsLiteral -Value $value)
-        }
-        ConvertTo-SweeprPsLiteral -Value $null | Should -BeExactly (ConvertTo-SwPsLiteral -Value $null)
-    }
-
-    It 'Get-SweeprColor and Get-SweeprIcon give the same values as the new functions, also for unknown names' {
-        foreach ($name in 'Green', 'NC', 'Gray') { Get-SweeprColor -Name $name | Should -BeExactly (Get-SwColor -Name $name) }
-        foreach ($name in 'Solid', 'Error', 'DryRun') { Get-SweeprIcon -Name $name | Should -BeExactly (Get-SwIcon -Name $name) }
-        $null -eq (Get-SweeprColor -Name 'Nope') | Should -BeTrue
-        $null -eq (Get-SweeprIcon -Name 'Nope') | Should -BeTrue
-    }
-
-    It 'Get-SweeprDefaultColors and Get-SweeprDefaultIcons give the same tables as the new functions' {
-        $oldColors = Get-SweeprDefaultColors
-        $newColors = Get-SwDefaultColors
-        $oldColors.Count | Should -Be $newColors.Count
-        foreach ($key in $newColors.Keys) { $oldColors[$key] | Should -BeExactly $newColors[$key] }
-        $oldIcons = Get-SweeprDefaultIcons
-        $newIcons = Get-SwDefaultIcons
-        $oldIcons.Count | Should -Be $newIcons.Count
-        foreach ($key in $newIcons.Keys) { $oldIcons[$key] | Should -BeExactly $newIcons[$key] }
-    }
-
-    It 'Initialize-SweeprVisualDefaults fills the tables like Initialize-SwVisualDefaults' {
-        $script:Colors = @{ Cyan = 'custom' }
-        $script:Icons = @{ Solid = '*' }
-        Initialize-SweeprVisualDefaults
-        $script:Colors['Cyan'] | Should -BeExactly 'custom'
-        $script:Colors.Count | Should -Be 10
-        $script:Icons['Solid'] | Should -BeExactly '*'
-        $script:Icons.Count | Should -Be 15
-    }
-
-    It 'Test-SweeprPortable and Resolve-SweeprDataPaths give the same results as the new functions' {
-        $program = [System.IO.Path]::Combine($TestDrive, 'forward-program')
-        [void][System.IO.Directory]::CreateDirectory($program)
-        $env:USERPROFILE = [System.IO.Path]::Combine($TestDrive, 'forward-home')
-        Remove-Item Env:SWEEPR_DATA_DIR -ErrorAction SilentlyContinue
-        Test-SweeprPortable -RootDir $program | Should -Be (Test-SwPortable -RootDir $program)
-        $old = Resolve-SweeprDataPaths -RootDir $program
-        $new = Resolve-SwDataPaths -RootDir $program
-        foreach ($key in 'Mode', 'ConfigPath', 'CachePath') { $old[$key] | Should -BeExactly $new[$key] }
-        [System.IO.File]::WriteAllText([System.IO.Path]::Combine($program, 'sweepr.portable'), '')
-        Test-SweeprPortable -RootDir $program | Should -BeTrue
-        (Resolve-SweeprDataPaths -RootDir $program).Mode | Should -BeExactly 'Portable'
-        $env:SWEEPR_DATA_DIR = [System.IO.Path]::Combine($TestDrive, 'forward-override')
-        (Resolve-SweeprDataPaths -RootDir $program).Mode | Should -BeExactly 'Override'
-    }
-
-    It 'Assert-SweeprDataWritable creates the folder and stops with the same message as Assert-SwDataWritable' {
-        $path = [System.IO.Path]::Combine($TestDrive, 'forward-assert', 'config')
-        Assert-SweeprDataWritable -Path $path
-        [System.IO.Directory]::Exists($path) | Should -BeTrue
-        $blocker = [System.IO.Path]::Combine($TestDrive, 'forward-blocker')
-        [System.IO.File]::WriteAllText($blocker, 'a file')
-        $bad = $blocker + [System.IO.Path]::DirectorySeparatorChar + 'config'
-        $oldMessage = $null
-        $newMessage = $null
-        try { Assert-SweeprDataWritable -Path $bad } catch { $oldMessage = $_.Exception.Message }
-        try { Assert-SwDataWritable -Path $bad } catch { $newMessage = $_.Exception.Message }
-        $null -ne $oldMessage | Should -BeTrue
-        $oldMessage | Should -BeExactly $newMessage
-    }
-
-    It 'Get-ConfigPath and Get-CachePath give the same folders as the new functions' {
-        $script:Config.ConfigPath = [System.IO.Path]::Combine($TestDrive, 'forward-config')
-        $script:Config.CachePath = [System.IO.Path]::Combine($TestDrive, 'forward-cache')
-        Get-ConfigPath | Should -BeExactly (Get-SwConfigPath)
-        Get-CachePath | Should -BeExactly (Get-SwCachePath)
-        [System.IO.Directory]::Exists($script:Config.ConfigPath) | Should -BeTrue
-        [System.IO.Directory]::Exists($script:Config.CachePath) | Should -BeTrue
-    }
-
-    It 'Test-IsAdmin, Get-FreeSpace, Get-WindowsVersion and Format-ByteSize give the same results as the new functions' {
-        $oldAdmin = $null
-        $newAdmin = $null
-        $oldThrew = $false
-        $newThrew = $false
-        try { $oldAdmin = Test-IsAdmin } catch { $oldThrew = $true }
-        try { $newAdmin = Test-SwAdmin } catch { $newThrew = $true }
-        $oldThrew | Should -Be $newThrew
-        $oldAdmin | Should -Be $newAdmin
-        Get-FreeSpace -Drive 'ZZ:' | Should -BeExactly 'Unknown'
-        Get-FreeSpace -Drive 'ZZ:' | Should -BeExactly (Get-SwFreeSpace -Drive 'ZZ:')
-        $oldVersion = Get-WindowsVersion
-        $newVersion = Get-SwWindowsVersion
-        foreach ($key in 'Name', 'Version', 'Build', 'Arch') { $oldVersion[$key] | Should -BeExactly $newVersion[$key] }
-        Invoke-WithCulture 'en-US' {
-            foreach ($value in 0, 1023, 1024, 1572864, 1073741824) {
-                Format-ByteSize -Bytes $value | Should -BeExactly (Format-SwByteSize -Bytes $value)
-            }
-            Format-ByteSize $null | Should -BeExactly '0B'
         }
     }
 }

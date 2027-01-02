@@ -6,7 +6,7 @@
 # module's behavior; each rule and invariant has at least one test. The rules for the marker, the file,
 # rotation, retries and failures are in tests/SwLogWrite.Tests.ps1.
 #
-# Interface pinned here (new names; each old name stays as a forwarding function):
+# Interface pinned here:
 #   Write-SwOperation [-Action] [-Path] [-Detail]    appends at most one line to the operations log
 #   ConvertTo-SwLogValue [-Value]                    control characters written out as text
 # Script variables that tests replace: $script:SweeprOperationsLogFile, $script:SweeprOperationsLogStarted,

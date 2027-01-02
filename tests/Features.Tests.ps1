@@ -86,10 +86,10 @@ Describe "Features module file" {
 
     It "Loads on its own and brings base.ps1 along" {
         $pwshPath = (Get-Process -Id $PID).Path
-        $command = ". '$($script:FeaturesFile)'; (Get-Command Get-SweeprFeatureCatalog).Name; (Get-Command Test-IsAdmin).Name"
+        $command = ". '$($script:FeaturesFile)'; (Get-Command Get-SweeprFeatureCatalog).Name; (Get-Command Test-SwAdmin).Name"
         $out = @(& $pwshPath -NoProfile -NonInteractive -Command $command 2>&1 | ForEach-Object { "$_" })
         $out | Should -Contain 'Get-SweeprFeatureCatalog'
-        $out | Should -Contain 'Test-IsAdmin'
+        $out | Should -Contain 'Test-SwAdmin'
     }
 
     It "Contains no state-changing cmdlet calls (read-only module)" {
@@ -361,7 +361,7 @@ Describe "Feature inventory" {
         $script:FeaturesFail = $false
         $script:IsAdmin = $true
 
-        Mock Test-IsAdmin { return $script:IsAdmin }
+        Mock Test-SwAdmin { return $script:IsAdmin }
         Mock Get-AppxPackage {
             if ($script:AppsFail) { throw 'Access denied' }
             if ($script:Packages.ContainsKey($Name)) { return $script:Packages[$Name] }
@@ -566,7 +566,7 @@ Describe "Feature inventory" {
     It "Still lists apps and sets FeaturesNeedAdmin when the admin check itself throws" {
         $script:Packages['Contoso.Example'] = New-TestPackage -Name 'Contoso.Example'
         $script:Features['ExampleFeature'] = [pscustomobject]@{ FeatureName = 'ExampleFeature'; State = 'Enabled' }
-        Mock Test-IsAdmin { throw 'cannot determine identity' }
+        Mock Test-SwAdmin { throw 'cannot determine identity' }
         $catalog = @(
             (New-TestEntry -Id 'app.example' -Kind App -Match @('Contoso.Example')),
             (New-TestEntry -Id 'feature.example' -Kind OptionalFeature -Match @('ExampleFeature'))

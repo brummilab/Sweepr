@@ -12,9 +12,9 @@
 #       [Alias('all-users-future')] [switch]$AllUsersFuture, [switch]$Restore, [Alias('h')] [switch]$ShowHelp
 #   Plain ASCII. Dot-sources base, log, ui, file_ops and features. The script ends with
 #       try { Invoke-FeaturesCommand -DryRun:$DryRun -List:$List -AllUsersFuture:$AllUsersFuture -ShowHelp:$ShowHelp ... }
-#       finally { Stop-Spinner }
+#       finally { Stop-SwSpinner }
 #   followed by `exit $script:FeaturesExitCode` when that is not 0. Debug mode is enabled like in
-#   bin\uninstall.ps1 (Enable-DebugMode); the tests do not exercise it.
+#   bin\uninstall.ps1 (Enable-SwDebugMode); the tests do not exercise it.
 #
 #   Top-level functions (all lifted by the tests):
 #     Show-FeaturesHelp                    usage text: --dry-run, --list, --all-users-future, --restore, --help
@@ -56,7 +56,7 @@
 #   FeaturesNeedAdmin, "Run Sweepr in an administrator PowerShell for optional Windows features." is
 #   written (in the menu head, see above) and the features are simply not offered. Nothing to offer -> message, no menu, exit 0.
 #   Menu -> Escape/Q cancels, an empty selection stops with a message, both without a prompt.
-#   Dry run (-DryRun or Test-DryRunMode already true, e.g. SWEEPR_DRY_RUN=1): sets the dry-run mode,
+#   Dry run (-DryRun or Test-SwDryRunMode already true, e.g. SWEEPR_DRY_RUN=1): sets the dry-run mode,
 #   prints one exact Get-SweeprFeatureCommand line per selected row (with -AllUsersFuture when
 #   given), calls no changing cmdlet, writes no operations.log line, no features-removed.json. It may
 #   or may not ask for a confirmation (the tests answer "y"). Real run: lists the selection with
@@ -248,7 +248,7 @@ BeforeAll {
         $script:LogFile = Join-Path $script:ConfigDir 'operations.log'
         $script:SweeprOperationsLogFile = $script:LogFile
         $script:SweeprOperationsLogStarted = $false
-        Set-DryRunMode -Enabled $false
+        Set-SwDryRunMode -Enabled $false
 
         $script:Packages = @{}
         $script:Provisioned = @()
@@ -278,7 +278,7 @@ BeforeAll {
         Mock Get-SweeprFeatureCatalog { return @($script:Catalog) }
         $script:Catalog = @(Get-TestCatalog)
 
-        Mock Test-IsAdmin { return $script:IsAdmin }
+        Mock Test-SwAdmin { return $script:IsAdmin }
         Mock Test-FeaturesListAsJson { return $script:ListAsJson }
         if (Get-Command Test-FeaturesInteractive -ErrorAction SilentlyContinue) {
             Mock Test-FeaturesInteractive { return $true }
@@ -361,7 +361,7 @@ BeforeAll {
     }
 
     function script:Restore-FeatureEnvironment {
-        Set-DryRunMode -Enabled $false
+        Set-SwDryRunMode -Enabled $false
         $env:SystemRoot = $script:Saved.SystemRoot
         $env:SWEEPR_NO_OPLOG = $script:Saved.NoOplog
         $env:SWEEPR_DRY_RUN = $script:Saved.DryRun
@@ -1114,12 +1114,12 @@ Describe "sw features dry run" {
     It "Leaves the dry-run mode on while it runs" {
         Set-AllInstalled
         $null = Invoke-Features -Params @{ DryRun = $true } -Keys @((Get-KeyEscape))
-        Test-DryRunMode | Should -BeTrue
+        Test-SwDryRunMode | Should -BeTrue
     }
 
     It "Previews instead of removing when the dry-run mode is already on (SWEEPR_DRY_RUN)" {
         Set-AllInstalled
-        Set-DryRunMode -Enabled $true
+        Set-SwDryRunMode -Enabled $true
         $result = Invoke-Features -Keys (New-SelectionKeys -Select 0, 3 -Rows 5)
         $result.Text | Should -Match 'Remove-AppxPackage -Package Contoso\.Example_2\.5\.0\.0_x64__examplepublisher'
         $script:Calls.Count | Should -Be 0

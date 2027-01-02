@@ -6,7 +6,7 @@
 # The rule numbers in the test names (G-, F- and S-) number the rules and the safety invariants of the
 # module's behavior; each rule and invariant has at least one test.
 #
-# Interface pinned here (new names; each old name stays as a forwarding function, not an alias):
+# Interface pinned here:
 #   Remove-SwTreeEntry -Path                         removes one entry, never recursive, throws on failure
 #   Remove-SwDirectoryTree -Path [-ValidatedTree] [-Report] [-WhitelistState] [-CanRemove]   $true/$false
 #   Move-SwItemToRecycleBin -Path -Snapshot          the only Recycle Bin call, throws on any failure
@@ -25,7 +25,7 @@
 #   Get-SwSafeDirectoryTreeItems, Get-SwValidatedTreeSize, Get-SwPathSize
 #   Remove-SwTreeEntry, Remove-SwDirectoryTree, Move-SwItemToRecycleBin, Remove-Item, Get-Date
 #   Get-SwWhitelistState, Test-SwWhitelisted, Test-SwSafePath, Read-SwListBytes
-#   Write-SweeprOperation, Write-DryRun, Write-Success, Write-Warning, Write-Debug, Set-SectionActivity,
+#   Write-SwOperation, Write-SwDryRun, Write-SwSuccess, Write-Warning, Write-SwDebug, Set-SwSectionActivity,
 #   Add-SwDryRunListEntries
 #
 # Platform notes:
@@ -43,44 +43,6 @@
 #   - Non-ASCII text is built from code points, so this file stays ASCII.
 
 BeforeDiscovery {
-    $script:Forwarders = @(
-        @{ Old = 'Remove-TreeEntry'; New = 'Remove-SwTreeEntry'; Pass = $false
-            Invoke = { Remove-TreeEntry -Path 'Example-Path' }
-            Filter = { $Path -eq 'Example-Path' } }
-        @{ Old = 'Remove-SafeDirectoryTree'; New = 'Remove-SwDirectoryTree'; Pass = $true
-            Invoke = { Remove-SafeDirectoryTree -Path 'Example-Path' -ValidatedTree @{ Success = $true; Items = @() } -Report @{} -WhitelistState 'state-object' -CanRemove { $true } }
-            Filter = { $Path -eq 'Example-Path' -and $ValidatedTree -is [hashtable] -and $Report -is [hashtable] -and $WhitelistState -eq 'state-object' -and $CanRemove -is [scriptblock] } }
-        @{ Old = 'Move-SweeprItemToRecycleBin'; New = 'Move-SwItemToRecycleBin'; Pass = $false
-            Invoke = { Move-SweeprItemToRecycleBin -Path 'Example-Path' -Snapshot 'snapshot-object' }
-            Filter = { $Path -eq 'Example-Path' -and $Snapshot -eq 'snapshot-object' } }
-        @{ Old = 'Remove-SafeItem'; New = 'Remove-SwItem'; Pass = $true
-            Invoke = { Remove-SafeItem -Path 'Example-Path' -Description 'Example description' -Force -Recurse -Recycle -Guard { $true } }
-            Filter = { $Path -eq 'Example-Path' -and $Description -eq 'Example description' -and $Force -and $Recurse -and $Recycle -and $Guard -is [scriptblock] } }
-        @{ Old = 'Remove-SafeItems'; New = 'Remove-SwItems'; Pass = $false
-            Invoke = { Remove-SafeItems -Paths @('Example-One', 'Example-Two') -Description 'Example description' -CanRemove { $true } }
-            Filter = { @($Paths).Count -eq 2 -and $Description -eq 'Example description' -and $CanRemove -is [scriptblock] } }
-        @{ Old = 'Remove-OldFiles'; New = 'Remove-SwOldFiles'; Pass = $false
-            Invoke = { Remove-OldFiles -Path 'Example-Path' -DaysOld 9 -Filter '*.log' -Description 'Example description' }
-            Filter = { $Path -eq 'Example-Path' -and $DaysOld -eq 9 -and $Filter -eq '*.log' -and $Description -eq 'Example description' } }
-        @{ Old = 'Clear-DirectoryContents'; New = 'Clear-SwDirectoryContents'; Pass = $false
-            Invoke = { Clear-DirectoryContents -Path 'Example-Path' -Description 'Example description' -CanRemove { $true } }
-            Filter = { $Path -eq 'Example-Path' -and $Description -eq 'Example description' -and $CanRemove -is [scriptblock] } }
-        @{ Old = 'Add-DryRunListEntries'; New = 'Add-SwDryRunListEntries'; Pass = $false
-            Invoke = { Add-DryRunListEntries -Description 'Example description' -Paths @('Example-One', 'Example-Two') -SizeBytes @(1, 2) -FileCounts @(3, 4) }
-            Filter = { $Description -eq 'Example description' -and @($Paths).Count -eq 2 -and @($SizeBytes).Count -eq 2 -and @($FileCounts).Count -eq 2 } }
-        @{ Old = 'Get-CleanupStats'; New = 'Get-SwCleanupStats'; Pass = $true
-            Invoke = { Get-CleanupStats }
-            Filter = { $true } }
-        @{ Old = 'Reset-CleanupStats'; New = 'Reset-SwCleanupStats'; Pass = $false
-            Invoke = { Reset-CleanupStats }
-            Filter = { $true } }
-        @{ Old = 'Set-DryRunMode'; New = 'Set-SwDryRunMode'; Pass = $false
-            Invoke = { Set-DryRunMode $true }
-            Filter = { $Enabled -eq $true } }
-        @{ Old = 'Test-DryRunMode'; New = 'Test-SwDryRunMode'; Pass = $true
-            Invoke = { Test-DryRunMode }
-            Filter = { $true } }
-    )
 
     # F-23, F-30: results that do not count as one boolean true.
     $script:NotTrue = @(
@@ -430,12 +392,12 @@ BeforeAll {
         $script:Said = New-Object System.Collections.Generic.List[string]
         $script:DrySaid = New-Object System.Collections.Generic.List[string]
         if (-not $RealWriter) {
-            Mock Write-SweeprOperation { $script:Ops.Add([pscustomobject]@{ Action = $Action; Path = $Path; Detail = $Detail }) }
+            Mock Write-SwOperation { $script:Ops.Add([pscustomobject]@{ Action = $Action; Path = $Path; Detail = $Detail }) }
         }
         if (-not $RealOutput) {
-            Mock Write-Success { $script:Said.Add([string]$Message) }
-            Mock Write-DryRun { $script:DrySaid.Add([string]$Message) }
-            Mock Set-SectionActivity { }
+            Mock Write-SwSuccess { $script:Said.Add([string]$Message) }
+            Mock Write-SwDryRun { $script:DrySaid.Add([string]$Message) }
+            Mock Set-SwSectionActivity { }
         }
     }
 
@@ -1046,7 +1008,7 @@ Describe 'Remove-SwDirectoryTree' {
         $script:FailOn = P $locked 'c.txt'
         $null = Remove-SwDirectoryTree -Path $locked
         $script:Ops.Count | Should -Be 0
-        Should -Invoke -CommandName Write-SweeprOperation -Times 0 -Exactly
+        Should -Invoke -CommandName Write-SwOperation -Times 0 -Exactly
     }
 
     It 'F-19 does not throw when a removal fails (<Preference>)' -ForEach @(
@@ -1498,7 +1460,7 @@ Describe 'Remove-SwItem removes and previews' {
         Should -Invoke -CommandName Remove-SwDirectoryTree -Times 0 -Exactly
         Should -Invoke -CommandName Move-SwItemToRecycleBin -Times 0 -Exactly
         $script:Ops.Count | Should -Be 0
-        Should -Invoke -CommandName Write-SweeprOperation -Times 0 -Exactly
+        Should -Invoke -CommandName Write-SwOperation -Times 0 -Exactly
     }
 
     It 'F-25 counts the preview like a removal: kilobytes rounded up, one path, one item' {
@@ -1518,7 +1480,7 @@ Describe 'Remove-SwItem removes and previews' {
         $script:DrySaid[0] | Should -BeLike '*a.txt*'
         $script:DrySaid[0] | Should -BeLike ('*' + (Format-SwByteSize -Bytes 4096) + '*')
         $script:Said.Count | Should -Be 0
-        Should -Invoke -CommandName Set-SectionActivity -Times 1 -Exactly
+        Should -Invoke -CommandName Set-SwSectionActivity -Times 1 -Exactly
     }
 
     It 'F-25 names the description instead of the leaf when a description is given' {
@@ -1620,7 +1582,7 @@ Describe 'Remove-SwItem removes and previews' {
         $script:Said[0] | Should -BeLike '*Old cache*'
         $script:Said[0] | Should -BeLike ('*' + (Format-SwByteSize -Bytes 4096) + '*')
         $script:DrySaid.Count | Should -Be 0
-        Should -Invoke -CommandName Set-SectionActivity -Times 1 -Exactly
+        Should -Invoke -CommandName Set-SwSectionActivity -Times 1 -Exactly
     }
 
     It 'F-26 removes a file through Remove-SwTreeEntry' {
@@ -1760,7 +1722,7 @@ Describe 'Remove-SwItem removes and previews' {
         $script:Ops[0].Path | Should -BeExactly $root
         $script:Ops[0].Detail | Should -BeExactly (Format-SwByteSize -Bytes 5000)
         $script:Said.Count | Should -Be 1
-        Should -Invoke -CommandName Set-SectionActivity -Times 1 -Exactly
+        Should -Invoke -CommandName Set-SwSectionActivity -Times 1 -Exactly
     }
 
     It 'F-27 gives false, FAILED, exactly one warning that names the path, no count and no further removal when the shell fails' {
@@ -2226,7 +2188,7 @@ Describe 'Remove-SwItems' {
         $stats['TotalItems'] | Should -Be 1
         $script:Said.Count | Should -Be 1
         $script:DrySaid.Count | Should -Be 0
-        Should -Invoke -CommandName Set-SectionActivity -Times 1 -Exactly
+        Should -Invoke -CommandName Set-SwSectionActivity -Times 1 -Exactly
     }
 
     It 'F-31 leaves both folders in a dry run and writes one preview line with the description, the count and the size' {
@@ -2279,7 +2241,7 @@ Describe 'Remove-SwItems' {
         $script:TotalItems | Should -Be 0
         $script:TotalSizeCleaned | Should -Be 0
         Should -Invoke -CommandName Add-SwDryRunListEntries -Times 0 -Exactly
-        Should -Invoke -CommandName Set-SectionActivity -Times 0 -Exactly
+        Should -Invoke -CommandName Set-SwSectionActivity -Times 0 -Exactly
     }
 
     It 'F-31 previews only the sibling when the whitelist protects a file of a data folder, with one preview line' {
@@ -2830,7 +2792,7 @@ Describe 'Dry-run state' {
         Should -Invoke -CommandName Remove-SwTreeEntry -Times 0 -Exactly
         Should -Invoke -CommandName Remove-SwDirectoryTree -Times 0 -Exactly
         Should -Invoke -CommandName Move-SwItemToRecycleBin -Times 0 -Exactly
-        Should -Invoke -CommandName Write-SweeprOperation -Times 0 -Exactly
+        Should -Invoke -CommandName Write-SwOperation -Times 0 -Exactly
         $script:Ops.Count | Should -Be 0
     }
 
@@ -3014,14 +2976,14 @@ Describe 'Add-SwDryRunListEntries' {
         Same-Listing (Get-Listing $script:Work) $before | Should -BeTrue
     }
 
-    It 'F-37 reports a write failure through Write-Debug and does not throw' {
-        Mock Write-Debug { }
+    It 'F-37 reports a write failure through Write-SwDebug and does not throw' {
+        Mock Write-SwDebug { }
         $stream = [System.IO.FileStream]::new($script:ListFile, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
         try {
             { Add-SwDryRunListEntries -Description 'x' -Paths @('C:\a') } | Should -Not -Throw
         }
         finally { $stream.Dispose() }
-        Should -Invoke -CommandName Write-Debug -Times 1
+        Should -Invoke -CommandName Write-SwDebug -Times 1
     }
 
     It 'F-37 writes nothing to the pipeline' {
@@ -3336,27 +3298,27 @@ Describe 'Operations log lines of the removal paths' {
         $file = New-File (P $script:Target 'a.txt') 10
         $null = Remove-SwItem -Path $file
         [System.IO.File]::Exists($script:SweeprOperationsLogFile) | Should -BeFalse
-        Mock Write-SweeprOperation { }
+        Mock Write-SwOperation { }
         $other = New-File (P $script:Target 'b.txt') 10
         $null = Remove-SwItem -Path $other
-        Should -Invoke -CommandName Write-SweeprOperation -Times 1 -Exactly
+        Should -Invoke -CommandName Write-SwOperation -Times 1 -Exactly
     }
 
     It 'F-43 does not change the result or the count when the writer throws: the file stays removed and the call gives true' {
         $file = New-File (P $script:Target 'a.txt') 10
-        Mock Write-SweeprOperation { throw 'writer-canary' }
-        Mock Write-Debug { }
+        Mock Write-SwOperation { throw 'writer-canary' }
+        Mock Write-SwDebug { }
         $result = @(Get-Result { Remove-SwItem -Path $file })
         $result.Count | Should -Be 1
         Assert-Result $result[0] $true 'removed although the line was lost'
         Exists $file | Should -BeFalse
         $script:FilesCleaned | Should -Be 1
-        Should -Invoke -CommandName Write-Debug -Times 1
+        Should -Invoke -CommandName Write-SwDebug -Times 1
     }
 
     It 'F-43 does not report a failed removal as removed and does not change false when the FAILED line cannot be written' {
         $file = New-File (P $script:Target 'a.txt') 10
-        Mock Write-SweeprOperation { throw 'writer-canary' }
+        Mock Write-SwOperation { throw 'writer-canary' }
         Mock Remove-Item { throw 'access-denied-canary' }
         $result = @(Get-Result { Remove-SwItem -Path $file })
         Assert-Result $result[0] $false 'failed removal'
@@ -3369,8 +3331,8 @@ Describe 'Operations log lines of the removal paths' {
         $two = New-Tree 'full' @('b.txt')
         $proj = New-Tree 'proj' @('keep/k.txt')
         Set-Whitelist @((P $proj 'keep'))
-        Mock Write-SweeprOperation { throw 'writer-canary' }
-        Mock Write-Debug { }
+        Mock Write-SwOperation { throw 'writer-canary' }
+        Mock Write-SwDebug { }
         { Remove-SwItems -Paths @($proj, $one, $two) } | Should -Not -Throw
         Exists $one | Should -BeFalse
         Exists $two | Should -BeFalse
@@ -4013,11 +3975,11 @@ Describe 'Safety invariants of the removal paths' {
         @{ Cause = 'the list entries throw'; Mode = 'list' }
     ) {
         switch ($Mode) {
-            'writer' { Mock Write-SweeprOperation { throw 'writer-canary' } }
-            'writer-debug' { Mock Write-SweeprOperation { throw 'writer-canary' }; Mock Write-Debug { throw 'debug-canary' } }
-            'success' { Mock Write-Success { throw 'success-canary' } }
-            'dryrun' { Mock Write-DryRun { throw 'dryrun-canary' } }
-            'activity' { Mock Set-SectionActivity { throw 'activity-canary' } }
+            'writer' { Mock Write-SwOperation { throw 'writer-canary' } }
+            'writer-debug' { Mock Write-SwOperation { throw 'writer-canary' }; Mock Write-SwDebug { throw 'debug-canary' } }
+            'success' { Mock Write-SwSuccess { throw 'success-canary' } }
+            'dryrun' { Mock Write-SwDryRun { throw 'dryrun-canary' } }
+            'activity' { Mock Set-SwSectionActivity { throw 'activity-canary' } }
             'list' { Mock Add-SwDryRunListEntries { throw 'list-canary' } }
         }
         $file = New-File (P $script:Target 'a.txt') 10
@@ -4139,122 +4101,6 @@ Describe 'Interface of the removal functions' {
         $defaults['Remove-SwOldFiles.Description'] | Should -BeExactly 'Old files'
         $defaults['Clear-SwDirectoryContents.Description'] | Should -BeExactly ''
         $defaults['Set-SwDryRunMode.Enabled'] | Should -BeExactly '$false'
-    }
-}
-
-# ============================================================================
-# Old names (forwarding functions) of the removal half
-# ============================================================================
-
-Describe 'Transition names of the removal functions' {
-    BeforeEach {
-        Set-StrictMode -Version Latest
-        $ErrorActionPreference = 'Stop'
-        Initialize-Case
-    }
-    AfterEach { Stop-Case }
-
-    It 'Keeps <Old> as a function, not an alias' -ForEach $script:Forwarders {
-        (Get-Command -Name $Old -ErrorAction Stop).CommandType | Should -Be 'Function'
-        Get-Alias -Name $Old -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
-        (Get-Command -Name $New -ErrorAction Stop).CommandType | Should -Be 'Function'
-    }
-
-    It 'Gives <Old> the same parameters as <New> (names, types, positions, mandatory flags, defaults)' -ForEach $script:Forwarders {
-        $old = Get-ParamSignature $Old
-        $new = Get-ParamSignature $New
-        (@($old) -join "`n") | Should -BeExactly (@($new) -join "`n")
-    }
-
-    It 'Forwards <Old> to <New> with the same arguments' -ForEach $script:Forwarders {
-        Mock -CommandName $New -MockWith { 'forwarded' }
-        $result = & $Invoke
-        if ($Pass) { $result | Should -Be 'forwarded' }
-        Should -Invoke -CommandName $New -Times 1 -Exactly -ParameterFilter $Filter
-    }
-
-    It 'Remove-SafeItem removes and previews like Remove-SwItem' {
-        $one = New-File (P $script:Target 'a.txt') 10
-        $two = New-File (P $script:Target 'b.txt') 10
-        Assert-Result (Remove-SafeItem -Path $one -Description 'Old name') $true 'removal'
-        Exists $one | Should -BeFalse
-        $script:SweeprDryRunMode = $true
-        Assert-Result (Remove-SafeItem -Path $two -Force -Recurse) $true 'preview'
-        Exists $two | Should -BeTrue
-        Assert-Result (Remove-SafeItem -Path $two -Guard { $false }) $false 'guard'
-    }
-
-    It 'Remove-SafeItems, Clear-DirectoryContents and Remove-OldFiles act like their new names' {
-        $file = New-File (P $script:Target 'a.txt') 10
-        $root = New-Tree 'Temp' @('b.txt', 'nested/c.txt')
-        $logs = New-Dir (P $script:Target 'Logs')
-        $old = New-File (P $logs 'old.log') 10
-        [System.IO.File]::SetLastWriteTime($old, (Get-Date).AddDays(-30))
-        Remove-SafeItems -Paths @($file) -Description 'Old name'
-        Clear-DirectoryContents -Path $root
-        Remove-OldFiles -Path $logs -DaysOld 7 -Filter '*.log'
-        Exists $file | Should -BeFalse
-        @(Get-ChildItem -LiteralPath $root -Force).Count | Should -Be 0
-        Exists $old | Should -BeFalse
-    }
-
-    It 'Remove-SafeDirectoryTree, Remove-TreeEntry and Move-SweeprItemToRecycleBin act like their new names' {
-        $root = New-Tree 'full' @('a.txt', 'nested/b.txt')
-        $report = @{}
-        Assert-Result (Remove-SafeDirectoryTree -Path $root -Report $report) $true 'tree'
-        $report['Removed'] | Should -Be 3
-        Exists $root | Should -BeFalse
-        $file = New-File (P $script:Target 'a.txt') 10
-        Remove-TreeEntry -Path $file
-        Exists $file | Should -BeFalse
-        $dir = New-Tree 'recycle-me' @('a.txt')
-        Mock Test-SwPathSnapshot { $false }
-        $null = Assert-Throws { Move-SweeprItemToRecycleBin -Path $dir -Snapshot ([pscustomobject]@{ Path = $dir }) }
-        Exists (P $dir 'a.txt') | Should -BeTrue
-    }
-
-    It 'Get-CleanupStats, Reset-CleanupStats, Set-DryRunMode, Test-DryRunMode and Add-DryRunListEntries act like their new names' {
-        $script:TotalSizeCleaned = 3
-        $script:FilesCleaned = 2
-        (Get-CleanupStats)['TotalSizeKB'] | Should -Be 3
-        Reset-CleanupStats
-        (Get-CleanupStats)['FilesCleaned'] | Should -Be 0
-        Set-DryRunMode $true
-        Assert-Result (Test-DryRunMode) $true 'enabled'
-        Assert-Result (Test-SwDryRunMode) $true 'new name agrees'
-        Set-DryRunMode -Enabled $false
-        Assert-Result (Test-DryRunMode) $false 'disabled'
-        $script:DryRunCollector = New-Object 'System.Collections.Generic.List[object]'
-        Add-DryRunListEntries -Description 'Old name' -Paths @('C:\a') -SizeBytes @(5) -FileCounts @(2)
-        $script:DryRunCollector.Count | Should -Be 1
-        $script:DryRunCollector[0].SizeBytes | Should -Be 5
-    }
-
-    It 'Does not let a mock of an old name reach into the module: calls inside the module use the new names' {
-        Mock Remove-TreeEntry { throw 'old removal name used inside the module' }
-        Mock Remove-SafeDirectoryTree { throw 'old tree name used inside the module' }
-        Mock Move-SweeprItemToRecycleBin { throw 'old recycle name used inside the module' }
-        Mock Get-ValidatedTreeSize { throw 'old measurement name used inside the module' }
-        Mock Get-SafeDirectoryTreeItems { throw 'old tree listing name used inside the module' }
-        Mock Get-PathSize { throw 'old size name used inside the module' }
-        Mock Get-SweeprPathSnapshot { throw 'old snapshot name used inside the module' }
-        Mock Test-SweeprPathSnapshot { $false }
-        Mock Test-SafePath { $false }
-        Mock Remove-SafeItems { throw 'old name used inside the module' }
-        Mock Add-DryRunListEntries { throw 'old list name used inside the module' }
-        Mock Test-DryRunMode { $true }
-        $file = New-File (P $script:Target 'a.txt') 10
-        $tree = New-Tree 'full' @('b.txt', 'nested/c.txt')
-        $clearRoot = New-Tree 'Temp' @('d.txt', 'nested/e.txt')
-        Assert-Result (Remove-SwItem -Path $file) $true 'file'
-        Assert-Result (Remove-SwItem -Path $tree) $true 'tree'
-        Clear-SwDirectoryContents -Path $clearRoot
-        Exists $file | Should -BeFalse
-        Exists $tree | Should -BeFalse
-        @(Get-ChildItem -LiteralPath $clearRoot -Force).Count | Should -Be 0
-        $script:SweeprDryRunMode = $true
-        Remove-SwItems -Paths @((New-File (P $script:Target 'f.txt') 10))
-        $script:FilesCleaned | Should -BeGreaterThan 0
     }
 }
 

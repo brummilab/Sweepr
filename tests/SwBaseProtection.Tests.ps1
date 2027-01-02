@@ -1,7 +1,7 @@
 # Sweepr - tests for the protection rules, the whitelist, the list-file readers and the safe path
 # resolution of lib\core\base.ps1.
 #
-# Interface pinned here (new names, each old name stays as a forwarding function, not an alias):
+# Interface pinned here:
 #   Test-SwProtectedPath -Path [-AlreadyResolved]   $true = must not be changed; fails closed
 #   Resolve-SwSafePath -Path                        final spelling of the path, or $null
 #   Get-SwWhitelistState                            opaque state for any number of candidates
@@ -144,23 +144,6 @@ BeforeDiscovery {
         @('C:\x # c', 'C:\x # c', @('C:\x # c'))
     )
     $script:EntryCases = foreach ($row in $entryRows) { @{ Line = $row[0]; Plain = $row[1]; Raw = $row[2] } }
-
-    $script:Forwarders = @(
-        @{ Old = 'Test-ProtectedPath'; New = 'Test-SwProtectedPath'; Pass = $true
-            Invoke = { Test-ProtectedPath 'Example-Path' -AlreadyResolved }; Filter = { $Path -eq 'Example-Path' -and $AlreadyResolved } }
-        @{ Old = 'Resolve-SafePath'; New = 'Resolve-SwSafePath'; Pass = $true
-            Invoke = { Resolve-SafePath -Path 'Example-Path' }; Filter = { $Path -eq 'Example-Path' } }
-        @{ Old = 'Get-WhitelistState'; New = 'Get-SwWhitelistState'; Pass = $true
-            Invoke = { Get-WhitelistState }; Filter = { $true } }
-        @{ Old = 'Test-Whitelisted'; New = 'Test-SwWhitelisted'; Pass = $true
-            Invoke = { Test-Whitelisted -Path 'Example-Path' -State 'state-object' }; Filter = { $Path -eq 'Example-Path' -and $State -eq 'state-object' } }
-        @{ Old = 'Read-SweeprListBytes'; New = 'Read-SwListBytes'; Pass = $true
-            Invoke = { Read-SweeprListBytes -Path 'Example-Path' }; Filter = { $Path -eq 'Example-Path' } }
-        @{ Old = 'ConvertFrom-SweeprListBytes'; New = 'ConvertFrom-SwListBytes'; Pass = $true
-            Invoke = { ConvertFrom-SweeprListBytes -Bytes ([byte[]](65, 66)) }; Filter = { @($Bytes).Count -eq 2 } }
-        @{ Old = 'ConvertFrom-SweeprListEntry'; New = 'ConvertFrom-SwListEntry'; Pass = $true
-            Invoke = { ConvertFrom-SweeprListEntry -Line 'C:\x' -IncludeRaw }; Filter = { $Line -eq 'C:\x' -and $IncludeRaw } }
-    )
 
     $script:Encodings = @(
         @{ Kind = 'UTF-8 with BOM' }
@@ -1441,19 +1424,14 @@ Describe 'ConvertFrom-SwListEntry' {
         @($entries | Where-Object { $_ -match '^(?:[A-Za-z]:\\|\\\\[^\\])' }).Count | Should -Be 1
     }
 
-    It 'B-29 emits the lines one by one so they can be piped into ConvertFrom-SwListEntry and its old name' {
+    It 'B-29 emits the lines one by one so they can be piped into ConvertFrom-SwListEntry' {
         $uuml = [string][char]0xDC
         $bytes = [System.Text.Encoding]::UTF8.GetBytes('C:\Projekte\' + $uuml + 'bersicht' + "`r`n" + 'D:\Zwei' + "`r`n")
-        foreach ($pair in @(@('ConvertFrom-SwListBytes', 'ConvertFrom-SwListEntry'), @('ConvertFrom-SweeprListBytes', 'ConvertFrom-SweeprListEntry'))) {
-            $decode = $pair[0]
-            $convert = $pair[1]
-            $entries = @(& $decode -Bytes $bytes | ForEach-Object { & $convert -Line $_ } | Where-Object { $_ })
-            $entries.Count | Should -Be 2 -Because $decode
-            $entries[0] | Should -BeExactly ('C:\Projekte\' + $uuml + 'bersicht')
-            $entries[1] | Should -BeExactly 'D:\Zwei'
-        }
+        $entries = @(ConvertFrom-SwListBytes -Bytes $bytes | ForEach-Object { ConvertFrom-SwListEntry -Line $_ } | Where-Object { $_ })
+        $entries.Count | Should -Be 2
+        $entries[0] | Should -BeExactly ('C:\Projekte\' + $uuml + 'bersicht')
+        $entries[1] | Should -BeExactly 'D:\Zwei'
         @(ConvertFrom-SwListBytes -Bytes ([byte[]]@())).Count | Should -Be 0
-        @(ConvertFrom-SweeprListEntry -Line '%SWTEST_D%\x' -IncludeRaw).Count | Should -Be 2
         @(ConvertFrom-SwListEntry -Line '%SWTEST_D%\x' -IncludeRaw).Count | Should -Be 2
     }
 }
@@ -2293,99 +2271,5 @@ Describe 'Side effects of part B functions' {
         $script:Config = @{ ConfigPath = ''; CachePath = ''; WhitelistFile = [System.IO.Path]::Combine($script:FxRoot, 'none', 'whitelist.txt') }
         $records = @(& $Call *>&1)
         $records.Count | Should -Be 1
-    }
-}
-
-# ============================================================================
-# Old names (forwarding functions)
-# ============================================================================
-
-Describe 'Transition names of part B' {
-    BeforeAll {
-        $script:FxRoot = [System.IO.Path]::Combine($TestDrive, 'forward-fixture')
-        $script:FxHome = [System.IO.Path]::Combine($script:FxRoot, 'Users', 'Example')
-        $script:FxProt = [System.IO.Path]::Combine($script:FxRoot, 'protected')
-        Use-Fixture -UserProfile $script:FxHome -Local (Win $script:FxHome 'AppData\Local') -Roaming (Win $script:FxHome 'AppData\Roaming')
-    }
-    AfterAll { Restore-Fixture }
-    BeforeEach {
-        Set-StrictMode -Version Latest
-        $ErrorActionPreference = 'Stop'
-        Start-Case
-    }
-    AfterEach { Stop-Case }
-
-    It 'Keeps <Old> as a function, not an alias' -ForEach $script:Forwarders {
-        (Get-Command -Name $Old -ErrorAction Stop).CommandType | Should -Be 'Function'
-        Get-Alias -Name $Old -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
-        (Get-Command -Name $New -ErrorAction Stop).CommandType | Should -Be 'Function'
-    }
-
-    It 'Gives <Old> the same parameters as <New> (names, types, positions, mandatory flags, defaults)' -ForEach $script:Forwarders {
-        $old = Get-ParamSignature $Old
-        $new = Get-ParamSignature $New
-        (@($old) -join "`n") | Should -BeExactly (@($new) -join "`n")
-    }
-
-    It 'Forwards <Old> to <New> with the same arguments' -ForEach $script:Forwarders {
-        Mock -CommandName $New -MockWith { 'forwarded' }
-        $result = & $Invoke
-        if ($Pass) { $result | Should -Be 'forwarded' }
-        Should -Invoke -CommandName $New -Times 1 -Exactly -ParameterFilter $Filter
-    }
-
-    It 'Test-ProtectedPath gives the same answers as Test-SwProtectedPath' {
-        $script:ProtectedPaths = @($script:FxProt)
-        $script:ExactProtectedPaths = @($script:FxHome)
-        $script:SweeprCleanPathGuard = $true
-        foreach ($path in @('', '   ', $null, $script:FxProt, (Win $script:FxProt 'child'), $script:FxHome, (Win $script:FxHome 'Docs'), (Win $script:FxHome '.ssh\id'), (Win $script:FxRoot 'other'))) {
-            Test-ProtectedPath -Path $path | Should -Be (Test-SwProtectedPath -Path $path)
-            Test-ProtectedPath -Path $path -AlreadyResolved | Should -Be (Test-SwProtectedPath -Path $path -AlreadyResolved)
-        }
-        Test-ProtectedPath (Win $script:FxProt 'child') | Should -BeTrue
-    }
-
-    It 'Resolve-SafePath gives the same results as Resolve-SwSafePath' {
-        [void][System.IO.Directory]::CreateDirectory($script:FxRoot)
-        foreach ($path in @('', $script:FxRoot, (Win $script:FxRoot 'missing\x'), ($script:FxRoot + '\bad' + [char]0 + 'x'))) {
-            $old = Resolve-SafePath -Path $path
-            $new = Resolve-SwSafePath -Path $path
-            if ($null -eq $new) { $null -eq $old | Should -BeTrue } else { $old | Should -BeExactly $new }
-        }
-    }
-
-    It 'Get-WhitelistState and Test-Whitelisted give the same answers as the new functions' {
-        $listFile = [System.IO.Path]::Combine($script:FxRoot, 'forward-list', 'whitelist.txt')
-        [void][System.IO.Directory]::CreateDirectory([System.IO.Path]::GetDirectoryName($listFile))
-        [System.IO.File]::WriteAllBytes($listFile, (Get-EncodedBytes 'UTF-8 with BOM' "C:\Keep\A`r`n"))
-        $script:Config = @{ ConfigPath = ''; CachePath = ''; WhitelistFile = $listFile }
-        $script:DefaultWhitelistPatterns = @()
-        $oldState = Get-WhitelistState
-        $newState = Get-SwWhitelistState
-        foreach ($path in @('C:\Keep\A\x', 'C:\Keep\B\x', 'D:\Other', '')) {
-            Test-Whitelisted -Path $path -State $oldState | Should -Be (Test-SwWhitelisted -Path $path -State $newState)
-            Test-Whitelisted -Path $path | Should -Be (Test-SwWhitelisted -Path $path)
-        }
-    }
-
-    It 'Read-SweeprListBytes, ConvertFrom-SweeprListBytes and ConvertFrom-SweeprListEntry give the same results as the new functions' {
-        $path = [System.IO.Path]::Combine($script:FxRoot, 'forward-bytes.txt')
-        [void][System.IO.Directory]::CreateDirectory($script:FxRoot)
-        $bytes = Get-EncodedBytes 'UTF-8 with BOM' "C:\Keep\A`r`n# comment`r`n"
-        [System.IO.File]::WriteAllBytes($path, $bytes)
-        ((Read-SweeprListBytes -Path $path) -join ',') | Should -BeExactly ((Read-SwListBytes -Path $path) -join ',')
-        ((Get-Items (ConvertFrom-SweeprListBytes -Bytes $bytes)) -join '|') | Should -BeExactly ((Get-Items (ConvertFrom-SwListBytes -Bytes $bytes)) -join '|')
-        foreach ($line in @('C:\Keep\A', '"C:/Keep/B"', '#c', '', '%SWTEST_FORWARD_UNDEFINED%\x')) {
-            $old = Get-Items (ConvertFrom-SweeprListEntry -Line $line -IncludeRaw)
-            $new = Get-Items (ConvertFrom-SwListEntry -Line $line -IncludeRaw)
-            ($old -join '|') | Should -BeExactly ($new -join '|')
-            $oldPlain = ConvertFrom-SweeprListEntry -Line $line
-            $newPlain = ConvertFrom-SwListEntry -Line $line
-            if ($null -eq $newPlain) { $null -eq $oldPlain | Should -BeTrue } else { $oldPlain | Should -BeExactly $newPlain }
-        }
-    }
-
-    It 'Read-SweeprListBytes throws for a folder like Read-SwListBytes' {
-        { Read-SweeprListBytes -Path $TestDrive } | Should -Throw
     }
 }

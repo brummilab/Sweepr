@@ -52,7 +52,7 @@ function Write-SwFileOpsDebug {
     # A diagnostic line must never turn a removal that happened into an error.
     param([string]$Message)
 
-    try { Write-Debug $Message }
+    try { Write-SwDebug $Message }
     catch { $null = $_ }
 }
 
@@ -149,7 +149,7 @@ function Write-SwFileOpsOperation {
     # removal that already happened or did not.
     param([string]$Action, [string]$Path, [string]$Detail)
 
-    try { Write-SweeprOperation -Action $Action -Path $Path -Detail $Detail }
+    try { Write-SwOperation -Action $Action -Path $Path -Detail $Detail }
     catch { Write-SwFileOpsDebug "operations log line not written: $($_.Exception.Message)" }
 }
 
@@ -158,15 +158,15 @@ function Write-SwFileOpsLine {
     param([string]$Kind, [string]$Message)
 
     try {
-        if ($Kind -eq 'DryRun') { Write-DryRun $Message }
-        else { Write-Success $Message }
+        if ($Kind -eq 'DryRun') { Write-SwDryRun $Message }
+        else { Write-SwSuccess $Message }
     }
     catch { Write-SwFileOpsDebug "status line not written: $($_.Exception.Message)" }
 }
 
 function Set-SwFileOpsActivity {
     # Marks the current section as active, so it does not report "Nothing to tidy".
-    try { Set-SectionActivity }
+    try { Set-SwSectionActivity }
     catch { Write-SwFileOpsDebug "section activity not set: $($_.Exception.Message)" }
 }
 
@@ -915,7 +915,7 @@ function Add-SwDryRunListEntries {
         the file stays alone. Otherwise, when $script:ExportListFile names a file that exists, a block is
         appended: "# <description>", one line per path, an empty line; CRLF, UTF-8 without a byte order
         mark, so a line can be copied into the whitelist. The file is never created or shortened. A
-        write failure is reported through Write-Debug and nothing else. Never throws.
+        write failure is reported through Write-SwDebug and nothing else. Never throws.
     #>
     param(
         [string]$Description,
@@ -1516,155 +1516,6 @@ function Remove-SwOldFiles {
     }
     catch { Write-SwFileOpsDebug "old files not removed: $($_.Exception.Message)" }
 }
-
-# ============================================================================
-# Old names, kept as forwarding functions (not aliases, so a test mock of either name behaves) until the
-# callers move to the new ones. They forward exactly what was bound.
-# ============================================================================
-
-function Test-SafePath {
-    param(
-        [Parameter(Mandatory = $true, Position = 0)][string]$Path,
-        [object]$WhitelistState = $null
-    )
-    Test-SwSafePath @PSBoundParameters
-}
-
-function Get-SweeprPathSnapshot {
-    param(
-        [Parameter(Position = 0)][string]$Path,
-        [switch]$AllowLeafLink
-    )
-    Get-SwPathSnapshot @PSBoundParameters
-}
-
-function Test-SweeprPathSnapshot {
-    param([Parameter(Position = 0)][object]$Snapshot)
-    Test-SwPathSnapshot @PSBoundParameters
-}
-
-function Test-IsReparsePoint {
-    param([string]$Path)
-    Test-SwReparsePoint @PSBoundParameters
-}
-
-function Get-TreeItemsNoFollow {
-    param(
-        [Parameter(Mandatory = $true)][string]$Path,
-        [switch]$SkipUnreadable
-    )
-    Get-SwTreeItems @PSBoundParameters
-}
-
-function Get-SafeDirectoryTreeItems {
-    param(
-        [Parameter(Mandatory = $true)][string]$Path,
-        [object]$WhitelistState = $null
-    )
-    Get-SwSafeDirectoryTreeItems @PSBoundParameters
-}
-
-function Get-ValidatedTreeSize {
-    param([hashtable]$Tree)
-    Get-SwValidatedTreeSize @PSBoundParameters
-}
-
-function Get-PathSize {
-    param([Parameter(Mandatory = $true)][string]$Path)
-    Get-SwPathSize @PSBoundParameters
-}
-
-function Get-PathSizeKB {
-    param([string]$Path)
-    Get-SwPathSizeKB @PSBoundParameters
-}
-
-function Add-SweeprNotMeasured {
-    param([string]$Name, [string]$Reason)
-    Add-SwNotMeasured @PSBoundParameters
-}
-
-function Remove-TreeEntry {
-    param([string]$Path)
-    Remove-SwTreeEntry @PSBoundParameters
-}
-
-function Remove-SafeDirectoryTree {
-    param(
-        [Parameter(Mandatory = $true)][string]$Path,
-        [hashtable]$ValidatedTree,
-        [hashtable]$Report,
-        [object]$WhitelistState,
-        [scriptblock]$CanRemove
-    )
-    Remove-SwDirectoryTree @PSBoundParameters
-}
-
-function Move-SweeprItemToRecycleBin {
-    param([string]$Path, [object]$Snapshot)
-    Move-SwItemToRecycleBin @PSBoundParameters
-}
-
-function Remove-SafeItem {
-    param(
-        [Parameter(Mandatory = $true)][string]$Path,
-        [string]$Description = "",
-        [switch]$Force,
-        [switch]$Recurse,
-        [switch]$Recycle,
-        [scriptblock]$Guard
-    )
-    Remove-SwItem @PSBoundParameters
-}
-
-function Remove-SafeItems {
-    param(
-        [Parameter(Mandatory = $true)][AllowEmptyString()][AllowEmptyCollection()][string[]]$Paths,
-        [string]$Description = 'Items',
-        [scriptblock]$CanRemove
-    )
-    Remove-SwItems @PSBoundParameters
-}
-
-function Remove-OldFiles {
-    param(
-        [Parameter(Mandatory = $true)][string]$Path,
-        [int]$DaysOld = 7,
-        [string]$Filter = '*',
-        [string]$Description = 'Old files'
-    )
-    Remove-SwOldFiles @PSBoundParameters
-}
-
-function Clear-DirectoryContents {
-    param(
-        [Parameter(Mandatory = $true)][string]$Path,
-        [string]$Description = "",
-        [scriptblock]$CanRemove
-    )
-    Clear-SwDirectoryContents @PSBoundParameters
-}
-
-function Add-DryRunListEntries {
-    param(
-        [string]$Description,
-        [AllowNull()][AllowEmptyCollection()][string[]]$Paths,
-        [long[]]$SizeBytes = @(),
-        [int[]]$FileCounts = @()
-    )
-    Add-SwDryRunListEntries @PSBoundParameters
-}
-
-function Get-CleanupStats { Get-SwCleanupStats }
-
-function Reset-CleanupStats { Reset-SwCleanupStats }
-
-function Set-DryRunMode {
-    param([Parameter(Position = 0)][bool]$Enabled = $false)
-    Set-SwDryRunMode @PSBoundParameters
-}
-
-function Test-DryRunMode { Test-SwDryRunMode }
 
 # ============================================================================
 # State, evaluated once per load (see the header)

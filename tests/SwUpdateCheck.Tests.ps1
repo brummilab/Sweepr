@@ -1,7 +1,6 @@
 # Sweepr - tests for lib\core\update_check.ps1
 #
-# Covers rules V-1 to V-24, the security invariants and the transition
-# names (old names stay as forwarding functions, not aliases).
+# Covers rules V-1 to V-24 and the security invariants.
 #
 # Interface pinned here:
 #   Test-SwUpdateHintAllowed -CommandName <s> -Arguments <s[]>    $true/$false (V-1 to V-5)
@@ -10,14 +9,13 @@
 #   Write-SwUpdateHint -Context <ctx>                             at most one yellow host line (V-23, V-24)
 #   Start-SwBackgroundProcess                                     the only process start (mocked everywhere here)
 #   Invoke-SwUpdateLookup                                         what the background command calls (V-15)
-#   Old names: Test-SweeprUpdateNoticeAllowed, Start-SweeprUpdateCheck, Show-SweeprUpdateNotice
 #
 # What these tests assume about the mechanism:
 #   - Start-SwBackgroundProcess gets the start data as parameters (any names): the absolute path of
 #     powershell.exe and the arguments with -EncodedCommand <base64>. The tests search all bound values.
 #   - V-1 "stderr not redirected" is asked through a mockable function Test-SwStdErrRedirected ($true when
-#     redirected); "interactive" through Test-SweeprInteractiveOutput (log.ps1).
-#   - The current time comes from Get-Date (mocked to move the clock), the cache folder from Get-CachePath
+#     redirected); "interactive" through Test-SwInteractiveOutput (log.ps1).
+#   - The current time comes from Get-Date (mocked to move the clock), the cache folder from Get-SwCachePath
 #     (base.ps1, mocked), the network from Invoke-RestMethod or Invoke-WebRequest (both mocked).
 #
 # The background lookup is run in this process: the captured -EncodedCommand is decoded and executed with the
@@ -61,7 +59,7 @@ BeforeAll {
     . (Join-Path $script:CoreDir 'log.ps1')
     . (Join-Path $script:CoreDir 'update_check.ps1')
 
-    $script:Palette = Get-SweeprDefaultColors
+    $script:Palette = Get-SwDefaultColors
     $script:OnWindows = [System.IO.Path]::DirectorySeparatorChar -eq '\'
     $script:SavedSystemRoot = $env:SystemRoot
     if (-not $script:OnWindows) { $env:SystemRoot = 'C:\Windows' }
@@ -222,7 +220,7 @@ Describe 'Sw update check' {
         $script:SavedDryRun = $env:SWEEPR_DRY_RUN
         $env:SWEEPR_DRY_RUN = $null
 
-        Mock Get-CachePath { $script:CacheDir }
+        Mock Get-SwCachePath { $script:CacheDir }
         Mock Start-SwBackgroundProcess {
             $script:StartCalls.Add([pscustomobject]@{
                     Bound       = (Copy-Bound $PesterBoundParameters)
@@ -258,7 +256,7 @@ Describe 'Sw update check' {
         BeforeEach {
             $script:Interactive = $true
             $script:ErrRedirected = $false
-            Mock Test-SweeprInteractiveOutput { $script:Interactive }
+            Mock Test-SwInteractiveOutput { $script:Interactive }
             Mock Test-SwStdErrRedirected { $script:ErrRedirected }
         }
 
@@ -352,13 +350,6 @@ Describe 'Sw update check' {
             $script:Requests.Count | Should -Be 0
             @(Get-ChildItem -LiteralPath $script:CacheDir -Force).Count | Should -Be 0
         }
-
-        It 'Old name Test-SweeprUpdateNoticeAllowed gives the same answers' {
-            foreach ($case in @(@('clean', @()), @('check', @()), @('status', @('--json')), @('', @()))) {
-                Test-SweeprUpdateNoticeAllowed -CommandName $case[0] -Arguments $case[1] |
-                    Should -Be (Test-SwUpdateHintAllowed -CommandName $case[0] -Arguments $case[1])
-            }
-        }
     }
 
     Context 'Starting a probe (V-6 to V-11)' {
@@ -451,7 +442,7 @@ Describe 'Sw update check' {
         }
 
         It 'Returns $null without throwing when the cache folder cannot be found (V-11)' {
-            Mock Get-CachePath { throw 'no cache folder' }
+            Mock Get-SwCachePath { throw 'no cache folder' }
             { Invoke-Probe } | Should -Not -Throw
             Invoke-Probe | Should -BeNullOrEmpty
             Should -Invoke Start-SwBackgroundProcess -Times 0 -Exactly -Scope It
@@ -1014,47 +1005,6 @@ function Invoke-SwUpdateLookup {
             [System.IO.File]::WriteAllText($script:CacheFile, [string][char]0 + 'garbage')
             { Write-SwUpdateHint -Context $ctx } | Should -Not -Throw
             @(Write-SwUpdateHint -Context $ctx *>&1 | Where-Object { $null -ne $_ }).Count | Should -Be 0
-        }
-    }
-
-    Context 'Transition names' {
-        It 'Keeps <Name> as a function, not an alias' -ForEach @(
-            @{ Name = 'Test-SweeprUpdateNoticeAllowed' }
-            @{ Name = 'Start-SweeprUpdateCheck' }
-            @{ Name = 'Show-SweeprUpdateNotice' }
-        ) {
-            (Get-Command -Name $Name -ErrorAction Stop).CommandType | Should -Be 'Function'
-            Get-Alias -Name $Name -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
-        }
-
-        It 'Start-SweeprUpdateCheck forwards to Start-SwUpdateProbe' {
-            Mock Start-SwUpdateProbe { 'context-from-new-name' }
-            Start-SweeprUpdateCheck -RootDir 'X:\Example' -Version '1.2.3' -Method 'Scoop' | Should -Be 'context-from-new-name'
-            Should -Invoke Start-SwUpdateProbe -Times 1 -Exactly -Scope It -ParameterFilter {
-                $RootDir -eq 'X:\Example' -and $Version -eq '1.2.3' -and $Method -eq 'Scoop'
-            }
-        }
-
-        It 'Start-SweeprUpdateCheck behaves like Start-SwUpdateProbe' {
-            Start-SweeprUpdateCheck -RootDir $script:RepoRoot -Version '0.2.0-beta.1' -Method 'Source' | Should -BeNullOrEmpty
-            $ctx = Start-SweeprUpdateCheck -RootDir $script:RepoRoot -Version '1.0.0' -Method 'Source'
-            $ctx | Should -Not -BeNullOrEmpty
-            Should -Invoke Start-SwBackgroundProcess -Times 1 -Exactly -Scope It
-        }
-
-        It 'Show-SweeprUpdateNotice forwards to Write-SwUpdateHint' {
-            Mock Write-SwUpdateHint { }
-            Show-SweeprUpdateNotice -Context 'some-context'
-            Should -Invoke Write-SwUpdateHint -Times 1 -Exactly -Scope It -ParameterFilter { $Context -eq 'some-context' }
-        }
-
-        It 'Show-SweeprUpdateNotice writes the same line as Write-SwUpdateHint' {
-            Set-LatestEverywhere '2.0.7'
-            $ctx = Invoke-ProbeAndLookup -Version '1.0.0' -Method 'Source'
-            $old = ConvertTo-HostText @(Show-SweeprUpdateNotice -Context $ctx 6>&1)
-            $new = ConvertTo-HostText @(Write-SwUpdateHint -Context $ctx 6>&1)
-            $old | Should -BeExactly $new
-            $old | Should -Not -BeNullOrEmpty
         }
     }
 }

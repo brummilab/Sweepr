@@ -4,7 +4,7 @@
 # The rule numbers in the test names (LG- and S-) number the rules and the safety invariants of the
 # module's behavior; each rule and invariant has at least one test.
 #
-# Interface pinned here (new names; each old name stays as a forwarding function):
+# Interface pinned here:
 #   Test-SwInteractiveOutput                         $true only on a real console
 #   Initialize-SwSpinner                             compiles Sweepr.SwSpinner once, never while loading
 #   Start-SwSpinner [-Message], Update-SwSpinner [-Message], Stop-SwSpinner

@@ -103,20 +103,20 @@ BeforeAll {
     }
 
     # True when the node (syntax tree, comments and strings do not count) reads the bytes of
-    # the file (Read-SweeprListBytes, Read-SwListBytes or [IO.File]::ReadAll*) AND decodes them through
-    # ConvertFrom-SweeprListBytes or ConvertFrom-SwListBytes (BOM aware, UTF-8 by default).
+    # the file (Read-SwListBytes or [IO.File]::ReadAll*) AND decodes them through
+    # ConvertFrom-SwListBytes (BOM aware, UTF-8 by default).
     function script:Test-ExplicitUtf8Read {
         param($Node)
         $reads = $Node.FindAll({
                 param($n)
-                ($n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -in @('Read-SweeprListBytes', 'Read-SwListBytes')) -or
+                ($n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Read-SwListBytes') -or
                 ($n -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -and
                 $n.Member.Extent.Text -in @('ReadAllBytes', 'ReadAllLines', 'ReadAllText') -and
                 $n.Expression.Extent.Text -match 'IO\.File\]$')
             }, $true)
         $decodes = $Node.FindAll({
                 param($n)
-                $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -in @('ConvertFrom-SweeprListBytes', 'ConvertFrom-SwListBytes')
+                $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'ConvertFrom-SwListBytes'
             }, $true)
         return (@($reads).Count -gt 0) -and (@($decodes).Count -gt 0)
     }
@@ -156,9 +156,9 @@ Describe 'Whitelist file is read as UTF-8 (H1)' {
     ) {
         # The path is the first line: a BOM left in the text would spoil exactly this entry.
         Write-EncodedFile -Path $script:Config.WhitelistFile -Kind $Kind -Lines @('C:\Daten\Übersicht', 'C:\Daten\Straße')
-        Test-Whitelisted -Path 'C:\Daten\Übersicht' | Should -BeTrue
-        Test-Whitelisted -Path 'C:\Daten\Übersicht\Unterordner\datei.tmp' | Should -BeTrue
-        Test-Whitelisted -Path 'C:\Daten\Straße\x' | Should -BeTrue
+        Test-SwWhitelisted -Path 'C:\Daten\Übersicht' | Should -BeTrue
+        Test-SwWhitelisted -Path 'C:\Daten\Übersicht\Unterordner\datei.tmp' | Should -BeTrue
+        Test-SwWhitelisted -Path 'C:\Daten\Straße\x' | Should -BeTrue
     }
 
     It 'Does not protect look-alike spellings of an umlaut entry (<Kind>)' -ForEach @(
@@ -167,9 +167,9 @@ Describe 'Whitelist file is read as UTF-8 (H1)' {
         @{ Kind = 'utf16le' }
     ) {
         Write-EncodedFile -Path $script:Config.WhitelistFile -Kind $Kind -Lines @('C:\Daten\Übersicht')
-        Test-Whitelisted -Path 'C:\Daten\Ubersicht\x' | Should -BeFalse
-        Test-Whitelisted -Path 'C:\Daten\Übersicht2\x' | Should -BeFalse
-        Test-Whitelisted -Path 'C:\Daten\ÃœÂ¬bersicht\x' | Should -BeFalse
+        Test-SwWhitelisted -Path 'C:\Daten\Ubersicht\x' | Should -BeFalse
+        Test-SwWhitelisted -Path 'C:\Daten\Übersicht2\x' | Should -BeFalse
+        Test-SwWhitelisted -Path 'C:\Daten\ÃœÂ¬bersicht\x' | Should -BeFalse
     }
 
     It 'Keeps ASCII entries working in every encoding (<Kind>)' -ForEach @(
@@ -178,20 +178,20 @@ Describe 'Whitelist file is read as UTF-8 (H1)' {
         @{ Kind = 'utf16le' }
     ) {
         Write-EncodedFile -Path $script:Config.WhitelistFile -Kind $Kind -Lines @('# comment with Übung', 'C:\Plain\Keep')
-        Test-Whitelisted -Path 'C:\Plain\Keep\x' | Should -BeTrue
-        Test-Whitelisted -Path 'C:\Plain\Other' | Should -BeFalse
+        Test-SwWhitelisted -Path 'C:\Plain\Keep\x' | Should -BeTrue
+        Test-SwWhitelisted -Path 'C:\Plain\Other' | Should -BeFalse
     }
 
     It 'Treats an unreadable file as protect-everything, not as empty' {
         # A directory in place of the file: it exists, but reading it fails.
         New-Item -ItemType Directory -Path $script:Config.WhitelistFile | Out-Null
-        Test-Whitelisted -Path 'C:\Anything\else' | Should -BeTrue
+        Test-SwWhitelisted -Path 'C:\Anything\else' | Should -BeTrue
     }
 }
 
 Describe 'Whitelist reading code names its encoding (H1)' {
-    It 'Get-WhitelistState has no Get-Content call without -Encoding' {
-        $ast = Get-FunctionAst -RelativePath 'lib/core/base.ps1' -Name 'Get-WhitelistState'
+    It 'Get-SwWhitelistState has no Get-Content call without -Encoding' {
+        $ast = Get-FunctionAst -RelativePath 'lib/core/base.ps1' -Name 'Get-SwWhitelistState'
         $ast | Should -Not -BeNullOrEmpty
         @(Get-ContentUse -Node $ast | Where-Object { -not $_.HasEncoding }).Count | Should -Be 0
     }
@@ -212,8 +212,6 @@ Describe 'Whitelist and purge_paths.txt are written as UTF-8 with BOM (H1)' {
         . (Join-Path $script:RepoRoot 'bin/clean.ps1')
         # The same for the purge command: it defines Edit-SwPurgePaths and runs nothing.
         . (Join-Path $script:RepoRoot 'bin/purge.ps1')
-        function script:Write-Info { param($Message) }
-        function script:Write-Success { param($Message) }
     }
 
     AfterAll {
@@ -305,33 +303,33 @@ Describe 'Whitelist entry spellings (H2)' {
         @{ Name = 'trailing-backslash'; Entry = 'C:\Users\Example\Trail\'; Inside = 'C:\Users\Example\Trail\x'; Outside = 'C:\Users\Example\Trail2\x' }
     ) {
         Set-Content -LiteralPath $script:Config.WhitelistFile -Value @('# first line is a comment', $Entry)
-        Test-Whitelisted -Path $Inside | Should -BeTrue
-        Test-Whitelisted -Path $Outside | Should -BeFalse
+        Test-SwWhitelisted -Path $Inside | Should -BeTrue
+        Test-SwWhitelisted -Path $Outside | Should -BeFalse
     }
 
     It 'Protects the entry folder itself, with or without a trailing backslash on the candidate' {
         Set-Content -LiteralPath $script:Config.WhitelistFile -Value @('"C:\Users\Example\Projekt"')
-        Test-Whitelisted -Path 'C:\Users\Example\Projekt' | Should -BeTrue
-        Test-Whitelisted -Path 'C:\Users\Example\Projekt\' | Should -BeTrue
+        Test-SwWhitelisted -Path 'C:\Users\Example\Projekt' | Should -BeTrue
+        Test-SwWhitelisted -Path 'C:\Users\Example\Projekt\' | Should -BeTrue
     }
 
     It 'Keeps several entries independent in one file' {
         Set-Content -LiteralPath $script:Config.WhitelistFile -Value @('"C:\Users\Example\A"', 'C:/Users/Example/B', '%LOCALAPPDATA%\C', '~\D')
         foreach ($name in 'Users\Example\A', 'Users\Example\B', 'Users\Example\AppData\Local\C', 'Users\Example\D') {
-            Test-Whitelisted -Path "C:\$name\x" | Should -BeTrue
+            Test-SwWhitelisted -Path "C:\$name\x" | Should -BeTrue
         }
-        Test-Whitelisted -Path 'C:\Users\Example\E\x' | Should -BeFalse
+        Test-SwWhitelisted -Path 'C:\Users\Example\E\x' | Should -BeFalse
     }
 
     It 'Leaves an undefined %VAR% literal and protects nothing more' {
         Set-Content -LiteralPath $script:Config.WhitelistFile -Value @('%SWEEPR_TEST_UNDEFINED%\Foo', '"%SWEEPR_TEST_UNDEFINED%\Bar"')
-        Test-Whitelisted -Path 'C:\Foo\x' | Should -BeFalse
-        Test-Whitelisted -Path 'C:\Bar\x' | Should -BeFalse
-        Test-Whitelisted -Path 'C:\Users\Example\Foo\x' | Should -BeFalse
-        Test-Whitelisted -Path 'C:\Users\Example' | Should -BeFalse
-        Test-Whitelisted -Path 'C:\' | Should -BeFalse
-        Test-Whitelisted -Path '\Foo\x' | Should -BeFalse
-        Test-Whitelisted -Path '\\server\share\Foo\x' | Should -BeFalse
+        Test-SwWhitelisted -Path 'C:\Foo\x' | Should -BeFalse
+        Test-SwWhitelisted -Path 'C:\Bar\x' | Should -BeFalse
+        Test-SwWhitelisted -Path 'C:\Users\Example\Foo\x' | Should -BeFalse
+        Test-SwWhitelisted -Path 'C:\Users\Example' | Should -BeFalse
+        Test-SwWhitelisted -Path 'C:\' | Should -BeFalse
+        Test-SwWhitelisted -Path '\Foo\x' | Should -BeFalse
+        Test-SwWhitelisted -Path '\\server\share\Foo\x' | Should -BeFalse
     }
 
     It 'Keeps a bare variable entry without a value from protecting the drive or the profile' {
@@ -339,29 +337,29 @@ Describe 'Whitelist entry spellings (H2)' {
         # undefined case: the entry stays literal and must not become an empty pattern.
         Remove-Item Env:\SWEEPR_TEST_EMPTY -ErrorAction SilentlyContinue
         Set-Content -LiteralPath $script:Config.WhitelistFile -Value @('%SWEEPR_TEST_EMPTY%', '%SWEEPR_TEST_EMPTY%\')
-        Test-Whitelisted -Path 'C:\Users\Example\Documents\x' | Should -BeFalse
-        Test-Whitelisted -Path '\\server\share\x' | Should -BeFalse
-        Test-Whitelisted -Path 'C:\x' | Should -BeFalse
+        Test-SwWhitelisted -Path 'C:\Users\Example\Documents\x' | Should -BeFalse
+        Test-SwWhitelisted -Path '\\server\share\x' | Should -BeFalse
+        Test-SwWhitelisted -Path 'C:\x' | Should -BeFalse
     }
 
     It 'Ignores an empty quoted entry instead of turning it into an empty pattern' {
         Set-Content -LiteralPath $script:Config.WhitelistFile -Value @('""', "''", '"   "')
-        Test-Whitelisted -Path 'C:\Users\Example\x' | Should -BeFalse
-        Test-Whitelisted -Path '\\server\share\x' | Should -BeFalse
-        Test-Whitelisted -Path 'C:\' | Should -BeFalse
+        Test-SwWhitelisted -Path 'C:\Users\Example\x' | Should -BeFalse
+        Test-SwWhitelisted -Path '\\server\share\x' | Should -BeFalse
+        Test-SwWhitelisted -Path 'C:\' | Should -BeFalse
     }
 
     It 'Still ignores comment lines, also when they look like paths' {
         Set-Content -LiteralPath $script:Config.WhitelistFile -Value @('# C:\Users\Example\Commented', '#"C:\Users\Example\Quoted"', '', '   ')
-        Test-Whitelisted -Path 'C:\Users\Example\Commented\x' | Should -BeFalse
-        Test-Whitelisted -Path 'C:\Users\Example\Quoted\x' | Should -BeFalse
+        Test-SwWhitelisted -Path 'C:\Users\Example\Commented\x' | Should -BeFalse
+        Test-SwWhitelisted -Path 'C:\Users\Example\Quoted\x' | Should -BeFalse
     }
 
     It 'Normalizes an entry the same way as the state seen by a tree walk' {
         Set-Content -LiteralPath $script:Config.WhitelistFile -Value @('"C:/Users/Example/Walk/"')
-        $state = Get-WhitelistState
-        Test-Whitelisted -Path 'C:\Users\Example\Walk\sub\file.tmp' -State $state | Should -BeTrue
-        Test-Whitelisted -Path 'C:\Users\Example\Walker\file.tmp' -State $state | Should -BeFalse
+        $state = Get-SwWhitelistState
+        Test-SwWhitelisted -Path 'C:\Users\Example\Walk\sub\file.tmp' -State $state | Should -BeTrue
+        Test-SwWhitelisted -Path 'C:\Users\Example\Walker\file.tmp' -State $state | Should -BeFalse
     }
 }
 
@@ -476,9 +474,9 @@ Describe 'Whitelist regressions against the previous reader' {
     It 'Protects every entry of a file with bare CR line endings' {
         $text = "# comment`rC:\Keep\A`rC:\Keep\B`r"
         [System.IO.File]::WriteAllBytes($script:Config.WhitelistFile, (New-Object System.Text.UTF8Encoding($false)).GetBytes($text))
-        Test-Whitelisted -Path 'C:\Keep\A\x' | Should -BeTrue
-        Test-Whitelisted -Path 'C:\Keep\B\x' | Should -BeTrue
-        Test-Whitelisted -Path 'C:\Keep\C\x' | Should -BeFalse
+        Test-SwWhitelisted -Path 'C:\Keep\A\x' | Should -BeTrue
+        Test-SwWhitelisted -Path 'C:\Keep\B\x' | Should -BeTrue
+        Test-SwWhitelisted -Path 'C:\Keep\C\x' | Should -BeFalse
     }
 
     It 'Protects a real folder name containing a defined %VAR% in its literal and expanded spelling (<Entry>)' -ForEach @(
@@ -488,16 +486,16 @@ Describe 'Whitelist regressions against the previous reader' {
         @{ Entry = 'C:/Data/%SWEEPR_TEST_DEFINED%'; Literal = 'C:\Data\%SWEEPR_TEST_DEFINED%\x'; Expanded = 'C:\Data\Value\x'; Other = 'C:\Data\Other\x' }
     ) {
         Set-Content -LiteralPath $script:Config.WhitelistFile -Value @($Entry)
-        Test-Whitelisted -Path $Literal | Should -BeTrue
-        Test-Whitelisted -Path $Expanded | Should -BeTrue
-        Test-Whitelisted -Path $Other | Should -BeFalse
+        Test-SwWhitelisted -Path $Literal | Should -BeTrue
+        Test-SwWhitelisted -Path $Expanded | Should -BeTrue
+        Test-SwWhitelisted -Path $Other | Should -BeFalse
     }
 
     It 'Does not widen protection for a defined %VAR% in a relative entry' {
         Set-Content -LiteralPath $script:Config.WhitelistFile -Value @('%SWEEPR_TEST_DEFINED%\Foo')
-        Test-Whitelisted -Path 'C:\Foo\x' | Should -BeFalse
-        Test-Whitelisted -Path 'C:\Users\Example\Foo\x' | Should -BeFalse
-        Test-Whitelisted -Path 'C:\' | Should -BeFalse
+        Test-SwWhitelisted -Path 'C:\Foo\x' | Should -BeFalse
+        Test-SwWhitelisted -Path 'C:\Users\Example\Foo\x' | Should -BeFalse
+        Test-SwWhitelisted -Path 'C:\' | Should -BeFalse
     }
 
     It 'Reads a file with a <Kind> byte order mark' -ForEach @(
@@ -505,9 +503,9 @@ Describe 'Whitelist regressions against the previous reader' {
         @{ Kind = 'utf32be' }
     ) {
         Write-EncodedFile -Path $script:Config.WhitelistFile -Kind $Kind -Lines @('C:\Daten\Übersicht', 'C:\Plain\Keep')
-        Test-Whitelisted -Path 'C:\Daten\Übersicht\x' | Should -BeTrue
-        Test-Whitelisted -Path 'C:\Plain\Keep\x' | Should -BeTrue
-        Test-Whitelisted -Path 'C:\Plain\Other\x' | Should -BeFalse
+        Test-SwWhitelisted -Path 'C:\Daten\Übersicht\x' | Should -BeTrue
+        Test-SwWhitelisted -Path 'C:\Plain\Keep\x' | Should -BeTrue
+        Test-SwWhitelisted -Path 'C:\Plain\Other\x' | Should -BeFalse
     }
 
     # On Windows the default read share of File.ReadAllBytes would refuse this file; on Linux
@@ -516,9 +514,9 @@ Describe 'Whitelist regressions against the previous reader' {
         Write-EncodedFile -Path $script:Config.WhitelistFile -Kind 'utf8' -Lines @('C:\Held\Keep')
         $writer = New-Object System.IO.FileStream($script:Config.WhitelistFile, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Write, [System.IO.FileShare]::ReadWrite)
         try {
-            Test-Whitelisted -Path 'C:\Held\Keep\x' | Should -BeTrue
+            Test-SwWhitelisted -Path 'C:\Held\Keep\x' | Should -BeTrue
             # Protected because the entry matches, not because the file counted as unreadable.
-            Test-Whitelisted -Path 'C:\Held\Other\x' | Should -BeFalse
+            Test-SwWhitelisted -Path 'C:\Held\Other\x' | Should -BeFalse
         }
         finally {
             $writer.Dispose()

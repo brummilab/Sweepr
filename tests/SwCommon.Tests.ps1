@@ -1,14 +1,12 @@
 # Sweepr - tests for lib\core\common.ps1
 #
-# Covers the load contract, rules V-1 to V-7, what the module does not do and the
-# transition names (old names stay as forwarding functions, not aliases).
+# Covers the load contract, rules V-1 to V-7 and what the module does not do.
 #
 # Interface pinned here:
 #   Get-SwRuntimeInfo          hashtable Version, PowerShell, Windows (V-1 to V-4)
 #   Initialize-SwDataFolders   creates the config and cache folder of the current data paths (V-5 to V-7)
-#   Get-SweeprVersion / Initialize-Sweepr   old names, forwarding functions
 #
-# Platform neutral: the Windows version query (Get-WindowsVersion from base.ps1) is mocked, the data
+# Platform neutral: the Windows version query (Get-SwWindowsVersion from base.ps1) is mocked, the data
 # folders live in $TestDrive. Loading tests run in a child PowerShell against a copy of lib\core in a fake
 # installation root, so the folder of common.ps1 decides the root (not the working directory).
 
@@ -62,9 +60,9 @@ Describe 'Sw common loader' {
         [System.IO.File]::WriteAllText((Join-Path $script:OtherCwd 'VERSION'), '6.6.6')
 
         $common = ConvertTo-Literal (Join-Path $script:FakeRoot 'lib\core\common.ps1')
-        $names = "'Get-SwInstalledVersion','Repair-SwModuleSearchPath','Get-CachePath','Get-ConfigPath','Write-Info','Stop-Spinner'," +
-            "'Test-SafePath','Format-SwSizeRow','Show-SwResultFrame','Show-SwLogo','Get-SwConsoleSize','Measure-SwDisplayWidth'," +
-            "'Get-SwRuntimeInfo','Initialize-SwDataFolders','Get-SweeprVersion','Initialize-Sweepr'"
+        $names = "'Get-SwInstalledVersion','Repair-SwModuleSearchPath','Get-SwCachePath','Get-SwConfigPath','Write-SwInfo','Stop-SwSpinner'," +
+            "'Test-SwSafePath','Format-SwSizeRow','Show-SwResultFrame','Show-SwLogo','Get-SwConsoleSize','Measure-SwDisplayWidth'," +
+            "'Get-SwRuntimeInfo','Initialize-SwDataFolders'"
         $script:LoadResult = Invoke-ChildPowerShell -WorkingDirectory $script:OtherCwd -RemoveEnvironment @('SWEEPR_DATA_DIR') -Environment @{
             USERPROFILE = $script:FakeProfile
             HOME        = $script:FakeProfile
@@ -83,8 +81,8 @@ Set-StrictMode -Off
 `$r.Root = `$script:SWEEPR_ROOT
 `$r.Ver = `$script:SWEEPR_VER
 `$r.Missing = @(foreach (`$n in @($names)) { if (-not (Get-Command `$n -ErrorAction SilentlyContinue)) { `$n } })
-`$r.UpdateCheck = @(foreach (`$n in @('Test-SwUpdateHintAllowed','Start-SwUpdateProbe','Start-SweeprUpdateCheck','Show-SweeprUpdateNotice')) { if (Get-Command `$n -ErrorAction SilentlyContinue) { `$n } })
-function Get-WindowsVersion { @{ Name = 'Windows'; Version = '10.0.19045'; Build = '19045'; Arch = 'x64' } }
+`$r.UpdateCheck = @(foreach (`$n in @('Test-SwUpdateHintAllowed','Start-SwUpdateProbe','Write-SwUpdateHint')) { if (Get-Command `$n -ErrorAction SilentlyContinue) { `$n } })
+function Get-SwWindowsVersion { @{ Name = 'Windows'; Version = '10.0.19045'; Build = '19045'; Arch = 'x64' } }
 `$r.Version = [string](Get-SwRuntimeInfo).Version
 `$r | ConvertTo-Json -Compress
 "@
@@ -133,7 +131,7 @@ function Get-WindowsVersion { @{ Name = 'Windows'; Version = '10.0.19045'; Build
 
 Describe 'Get-SwRuntimeInfo' {
     BeforeEach {
-        Mock Get-WindowsVersion { @{ Name = 'Windows Example'; Version = '10.0.22631'; Build = '22631'; Arch = 'x64' } }
+        Mock Get-SwWindowsVersion { @{ Name = 'Windows Example'; Version = '10.0.22631'; Build = '22631'; Arch = 'x64' } }
     }
 
     It 'Returns a hashtable with Version, PowerShell and Windows' {
@@ -157,7 +155,7 @@ Describe 'Get-SwRuntimeInfo' {
     }
 
     It 'Passes an error of the Windows version query to the caller (V-4)' {
-        Mock Get-WindowsVersion { throw 'query failed' }
+        Mock Get-SwWindowsVersion { throw 'query failed' }
         { Get-SwRuntimeInfo } | Should -Throw '*query failed*'
     }
 }
@@ -230,34 +228,5 @@ Describe 'Initialize-SwDataFolders' {
         Use-DataRoot $blocker
         Get-Command Initialize-SwDataFolders -CommandType Function -ErrorAction Stop | Out-Null
         { Initialize-SwDataFolders } | Should -Throw
-    }
-}
-
-Describe 'Sw common transition names' {
-    It 'Keeps <Name> as a function, not an alias' -ForEach @(
-        @{ Name = 'Get-SweeprVersion' }
-        @{ Name = 'Initialize-Sweepr' }
-    ) {
-        (Get-Command -Name $Name -ErrorAction Stop).CommandType | Should -Be 'Function'
-        Get-Alias -Name $Name -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
-    }
-
-    It 'Get-SweeprVersion returns the same values as Get-SwRuntimeInfo' {
-        Mock Get-WindowsVersion { @{ Name = 'Windows Example'; Version = '10.0.22631'; Build = '22631'; Arch = 'x64' } }
-        $old = Get-SweeprVersion
-        $new = Get-SwRuntimeInfo
-        foreach ($key in 'Version', 'PowerShell', 'Windows') { $old[$key] | Should -BeExactly $new[$key] }
-    }
-
-    It 'Get-SweeprVersion forwards to Get-SwRuntimeInfo' {
-        Mock Get-SwRuntimeInfo { @{ Version = 'forwarded'; PowerShell = 'x'; Windows = 'y' } }
-        (Get-SweeprVersion).Version | Should -Be 'forwarded'
-        Should -Invoke Get-SwRuntimeInfo -Times 1 -Exactly
-    }
-
-    It 'Initialize-Sweepr forwards to Initialize-SwDataFolders' {
-        Mock Initialize-SwDataFolders { }
-        Initialize-Sweepr
-        Should -Invoke Initialize-SwDataFolders -Times 1 -Exactly
     }
 }

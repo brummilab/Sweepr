@@ -20,7 +20,7 @@ AfterAll {
     $script:Config.ConfigPath = $script:SavedConfigPath
     $script:Config.CachePath = $script:SavedCachePath
     $script:Config.WhitelistFile = $script:SavedWhitelistFile
-    Set-DryRunMode -Enabled $true
+    Set-SwDryRunMode -Enabled $true
 }
 
 Describe 'Data folder protection in the whitelist state' {
@@ -38,67 +38,67 @@ Describe 'Data folder protection in the whitelist state' {
     }
 
     It 'Protects the config folder itself and its descendants' {
-        Test-Whitelisted -Path 'C:\Scratch\Example\data' | Should -BeTrue
-        Test-Whitelisted -Path 'C:\Scratch\Example\data\' | Should -BeTrue
-        Test-Whitelisted -Path 'C:\Scratch\Example\data\whitelist.txt' | Should -BeTrue
-        Test-Whitelisted -Path 'C:\Scratch\Example\data\nested\operations.log' | Should -BeTrue
+        Test-SwWhitelisted -Path 'C:\Scratch\Example\data' | Should -BeTrue
+        Test-SwWhitelisted -Path 'C:\Scratch\Example\data\' | Should -BeTrue
+        Test-SwWhitelisted -Path 'C:\Scratch\Example\data\whitelist.txt' | Should -BeTrue
+        Test-SwWhitelisted -Path 'C:\Scratch\Example\data\nested\operations.log' | Should -BeTrue
     }
 
     It 'Protects the cache folder itself and its descendants' {
-        Test-Whitelisted -Path 'C:\Scratch\Example\cache' | Should -BeTrue
-        Test-Whitelisted -Path 'C:\Scratch\Example\cache\update-check.json' | Should -BeTrue
-        Test-Whitelisted -Path 'C:\Scratch\Example\cache\a\b\c.bin' | Should -BeTrue
+        Test-SwWhitelisted -Path 'C:\Scratch\Example\cache' | Should -BeTrue
+        Test-SwWhitelisted -Path 'C:\Scratch\Example\cache\update-check.json' | Should -BeTrue
+        Test-SwWhitelisted -Path 'C:\Scratch\Example\cache\a\b\c.bin' | Should -BeTrue
     }
 
     It 'Compares case-insensitively like every other protected path' {
-        Test-Whitelisted -Path 'c:\scratch\EXAMPLE\DATA\Whitelist.txt' | Should -BeTrue
-        Test-Whitelisted -Path 'C:\SCRATCH\example\Cache\x' | Should -BeTrue
+        Test-SwWhitelisted -Path 'c:\scratch\EXAMPLE\DATA\Whitelist.txt' | Should -BeTrue
+        Test-SwWhitelisted -Path 'C:\SCRATCH\example\Cache\x' | Should -BeTrue
     }
 
     It 'Does not protect prefix siblings or the parent folder' {
-        Test-Whitelisted -Path 'C:\Scratch\Example\data2' | Should -BeFalse
-        Test-Whitelisted -Path 'C:\Scratch\Example\data2\file.tmp' | Should -BeFalse
-        Test-Whitelisted -Path 'C:\Scratch\Example\data-old\file.tmp' | Should -BeFalse
-        Test-Whitelisted -Path 'C:\Scratch\Example\cache2\file.tmp' | Should -BeFalse
-        Test-Whitelisted -Path 'C:\Scratch\Example' | Should -BeFalse
-        Test-Whitelisted -Path 'C:\Scratch\Example\other.tmp' | Should -BeFalse
+        Test-SwWhitelisted -Path 'C:\Scratch\Example\data2' | Should -BeFalse
+        Test-SwWhitelisted -Path 'C:\Scratch\Example\data2\file.tmp' | Should -BeFalse
+        Test-SwWhitelisted -Path 'C:\Scratch\Example\data-old\file.tmp' | Should -BeFalse
+        Test-SwWhitelisted -Path 'C:\Scratch\Example\cache2\file.tmp' | Should -BeFalse
+        Test-SwWhitelisted -Path 'C:\Scratch\Example' | Should -BeFalse
+        Test-SwWhitelisted -Path 'C:\Scratch\Example\other.tmp' | Should -BeFalse
     }
 
     It 'Reads brackets in the data folder name literally' {
         $script:Config.ConfigPath = 'C:\Scratch\Example\[x]\data'
         $script:Config.CachePath = 'C:\Scratch\Example\[x]\cache'
-        Test-Whitelisted -Path 'C:\Scratch\Example\[x]\data\whitelist.txt' | Should -BeTrue
-        Test-Whitelisted -Path 'C:\Scratch\Example\[x]\cache\item' | Should -BeTrue
+        Test-SwWhitelisted -Path 'C:\Scratch\Example\[x]\data\whitelist.txt' | Should -BeTrue
+        Test-SwWhitelisted -Path 'C:\Scratch\Example\[x]\cache\item' | Should -BeTrue
         # As a wildcard [x] would match the folder named "x"; it must not.
-        Test-Whitelisted -Path 'C:\Scratch\Example\x\data\whitelist.txt' | Should -BeFalse
-        Test-Whitelisted -Path 'C:\Scratch\Example\x\cache\item' | Should -BeFalse
+        Test-SwWhitelisted -Path 'C:\Scratch\Example\x\data\whitelist.txt' | Should -BeFalse
+        Test-SwWhitelisted -Path 'C:\Scratch\Example\x\cache\item' | Should -BeFalse
     }
 
     It 'Reads wildcard characters in the data folder name literally' {
         $script:Config.ConfigPath = 'C:\Scratch\Example\d*ta'
-        Test-Whitelisted -Path 'C:\Scratch\Example\d*ta\whitelist.txt' | Should -BeTrue
-        Test-Whitelisted -Path 'C:\Scratch\Example\data\whitelist.txt' | Should -BeFalse
+        Test-SwWhitelisted -Path 'C:\Scratch\Example\d*ta\whitelist.txt' | Should -BeTrue
+        Test-SwWhitelisted -Path 'C:\Scratch\Example\data\whitelist.txt' | Should -BeFalse
     }
 
     It 'Exposes the protection through a state read once and passed on' {
-        $state = Get-WhitelistState
-        Test-Whitelisted -Path 'C:\Scratch\Example\data\whitelist.txt' -State $state | Should -BeTrue
-        Test-Whitelisted -Path 'C:\Scratch\Example\cache\x' -State $state | Should -BeTrue
-        Test-Whitelisted -Path 'C:\Scratch\Example\data2\x' -State $state | Should -BeFalse
+        $state = Get-SwWhitelistState
+        Test-SwWhitelisted -Path 'C:\Scratch\Example\data\whitelist.txt' -State $state | Should -BeTrue
+        Test-SwWhitelisted -Path 'C:\Scratch\Example\cache\x' -State $state | Should -BeTrue
+        Test-SwWhitelisted -Path 'C:\Scratch\Example\data2\x' -State $state | Should -BeFalse
     }
 
     It 'Follows the active paths instead of a value cached at load time' {
         $script:Config.ConfigPath = 'C:\Scratch\Example\moved'
-        Test-Whitelisted -Path 'C:\Scratch\Example\moved\whitelist.txt' | Should -BeTrue
-        Test-Whitelisted -Path 'C:\Scratch\Example\data\whitelist.txt' | Should -BeFalse
+        Test-SwWhitelisted -Path 'C:\Scratch\Example\moved\whitelist.txt' | Should -BeTrue
+        Test-SwWhitelisted -Path 'C:\Scratch\Example\data\whitelist.txt' | Should -BeFalse
     }
 
     It 'Ignores an empty path setting instead of protecting or exposing everything' {
         $script:Config.ConfigPath = ''
         $script:Config.CachePath = $null
-        { Get-WhitelistState } | Should -Not -Throw
-        Test-Whitelisted -Path 'C:\Scratch\Example\other.tmp' | Should -BeFalse
-        Test-Whitelisted -Path 'C:\' | Should -BeFalse
+        { Get-SwWhitelistState } | Should -Not -Throw
+        Test-SwWhitelisted -Path 'C:\Scratch\Example\other.tmp' | Should -BeFalse
+        Test-SwWhitelisted -Path 'C:\' | Should -BeFalse
     }
 
     It 'Keeps user whitelist rules working next to the data folder rule' {
@@ -106,9 +106,9 @@ Describe 'Data folder protection in the whitelist state' {
         New-Item -ItemType Directory -Path $script:RulesRoot | Out-Null
         $script:Config.WhitelistFile = Join-Path $script:RulesRoot 'whitelist.txt'
         Set-Content -LiteralPath $script:Config.WhitelistFile -Value 'C:\Scratch\Example\keep-me'
-        Test-Whitelisted -Path 'C:\Scratch\Example\keep-me\file' | Should -BeTrue
-        Test-Whitelisted -Path 'C:\Scratch\Example\data\file' | Should -BeTrue
-        Test-Whitelisted -Path 'C:\Scratch\Example\keep-me-not\file' | Should -BeFalse
+        Test-SwWhitelisted -Path 'C:\Scratch\Example\keep-me\file' | Should -BeTrue
+        Test-SwWhitelisted -Path 'C:\Scratch\Example\data\file' | Should -BeTrue
+        Test-SwWhitelisted -Path 'C:\Scratch\Example\keep-me-not\file' | Should -BeFalse
     }
 }
 
@@ -134,59 +134,59 @@ Describe 'Data folder below a cleanup target' {
         $script:Config.CachePath = $script:Cache
         # The user whitelist lives elsewhere and is empty: only the data folder rule can protect.
         $script:Config.WhitelistFile = Join-Path $script:Case 'elsewhere-whitelist.txt'
-        Set-DryRunMode -Enabled $false
+        Set-SwDryRunMode -Enabled $false
     }
 
     AfterEach {
         $script:Config.ConfigPath = $script:SavedConfigPath
         $script:Config.CachePath = $script:SavedCachePath
         $script:Config.WhitelistFile = $script:SavedWhitelistFile
-        Set-DryRunMode -Enabled $true
+        Set-SwDryRunMode -Enabled $true
     }
 
-    It 'Reports Test-SafePath false for the data and cache folders and their files' {
-        Test-SafePath -Path $script:DataFile | Should -BeFalse
-        Test-SafePath -Path $script:LogFile | Should -BeFalse
-        Test-SafePath -Path $script:Data | Should -BeFalse
-        Test-SafePath -Path $script:CacheFile | Should -BeFalse
-        Test-SafePath -Path $script:Cache | Should -BeFalse
+    It 'Reports Test-SwSafePath false for the data and cache folders and their files' {
+        Test-SwSafePath -Path $script:DataFile | Should -BeFalse
+        Test-SwSafePath -Path $script:LogFile | Should -BeFalse
+        Test-SwSafePath -Path $script:Data | Should -BeFalse
+        Test-SwSafePath -Path $script:CacheFile | Should -BeFalse
+        Test-SwSafePath -Path $script:Cache | Should -BeFalse
     }
 
-    It 'Keeps Test-SafePath true for a prefix sibling and a loose file' {
-        Test-SafePath -Path $script:SiblingFile | Should -BeTrue
-        Test-SafePath -Path $script:Sibling | Should -BeTrue
-        Test-SafePath -Path $script:LooseFile | Should -BeTrue
+    It 'Keeps Test-SwSafePath true for a prefix sibling and a loose file' {
+        Test-SwSafePath -Path $script:SiblingFile | Should -BeTrue
+        Test-SwSafePath -Path $script:Sibling | Should -BeTrue
+        Test-SwSafePath -Path $script:LooseFile | Should -BeTrue
     }
 
-    It 'Remove-SafeItem keeps a file inside the data folder' {
-        Remove-SafeItem -Path $script:DataFile -Force | Should -BeFalse
-        Remove-SafeItem -Path $script:LogFile -Force | Should -BeFalse
+    It 'Remove-SwItem keeps a file inside the data folder' {
+        Remove-SwItem -Path $script:DataFile -Force | Should -BeFalse
+        Remove-SwItem -Path $script:LogFile -Force | Should -BeFalse
         Test-Path -LiteralPath $script:DataFile | Should -BeTrue
         Test-Path -LiteralPath $script:LogFile | Should -BeTrue
     }
 
-    It 'Remove-SafeItem keeps the data and cache folders when asked to remove them' {
-        Remove-SafeItem -Path $script:Data -Recurse -Force | Should -BeFalse
-        Remove-SafeItem -Path $script:Cache -Recurse -Force | Should -BeFalse
+    It 'Remove-SwItem keeps the data and cache folders when asked to remove them' {
+        Remove-SwItem -Path $script:Data -Recurse -Force | Should -BeFalse
+        Remove-SwItem -Path $script:Cache -Recurse -Force | Should -BeFalse
         Test-Path -LiteralPath $script:DataFile | Should -BeTrue
         Test-Path -LiteralPath $script:CacheFile | Should -BeTrue
     }
 
-    It 'Remove-SafeItem refuses the whole cleanup target that contains the data folder' {
-        Remove-SafeItem -Path $script:Target -Recurse -Force | Should -BeFalse
+    It 'Remove-SwItem refuses the whole cleanup target that contains the data folder' {
+        Remove-SwItem -Path $script:Target -Recurse -Force | Should -BeFalse
         Test-Path -LiteralPath $script:DataFile | Should -BeTrue
         Test-Path -LiteralPath $script:CacheFile | Should -BeTrue
         Test-Path -LiteralPath $script:SiblingFile | Should -BeTrue
     }
 
-    It 'Remove-SafeItem still removes a prefix sibling of the data folder' {
-        Remove-SafeItem -Path $script:SiblingFile -Force | Should -BeTrue
+    It 'Remove-SwItem still removes a prefix sibling of the data folder' {
+        Remove-SwItem -Path $script:SiblingFile -Force | Should -BeTrue
         Test-Path -LiteralPath $script:SiblingFile | Should -BeFalse
         Test-Path -LiteralPath $script:DataFile | Should -BeTrue
     }
 
-    It 'Remove-SafeItems keeps data and cache files and removes the rest of a batch' {
-        Remove-SafeItems -Paths @($script:DataFile, $script:LogFile, $script:CacheFile, $script:SiblingFile, $script:LooseFile) -Description 'Mixed batch'
+    It 'Remove-SwItems keeps data and cache files and removes the rest of a batch' {
+        Remove-SwItems -Paths @($script:DataFile, $script:LogFile, $script:CacheFile, $script:SiblingFile, $script:LooseFile) -Description 'Mixed batch'
         Test-Path -LiteralPath $script:DataFile | Should -BeTrue
         Test-Path -LiteralPath $script:LogFile | Should -BeTrue
         Test-Path -LiteralPath $script:CacheFile | Should -BeTrue
@@ -194,39 +194,39 @@ Describe 'Data folder below a cleanup target' {
         Test-Path -LiteralPath $script:LooseFile | Should -BeFalse
     }
 
-    It 'Remove-OldFiles keeps old files inside the data folder' {
-        Remove-OldFiles -Path $script:Data -DaysOld 7 -Description 'Old data'
-        Remove-OldFiles -Path $script:Cache -DaysOld 7 -Description 'Old cache'
+    It 'Remove-SwOldFiles keeps old files inside the data folder' {
+        Remove-SwOldFiles -Path $script:Data -DaysOld 7 -Description 'Old data'
+        Remove-SwOldFiles -Path $script:Cache -DaysOld 7 -Description 'Old cache'
         Test-Path -LiteralPath $script:DataFile | Should -BeTrue
         Test-Path -LiteralPath $script:LogFile | Should -BeTrue
         Test-Path -LiteralPath $script:CacheFile | Should -BeTrue
     }
 
-    It 'Remove-OldFiles still removes old files in the cleanup target itself' {
-        Remove-OldFiles -Path $script:Target -DaysOld 7 -Description 'Old temp'
+    It 'Remove-SwOldFiles still removes old files in the cleanup target itself' {
+        Remove-SwOldFiles -Path $script:Target -DaysOld 7 -Description 'Old temp'
         Test-Path -LiteralPath $script:LooseFile | Should -BeFalse
         Test-Path -LiteralPath $script:DataFile | Should -BeTrue
         Test-Path -LiteralPath $script:CacheFile | Should -BeTrue
     }
 
-    It 'Clear-DirectoryContents keeps the data folder when clearing its parent' {
-        Clear-DirectoryContents -Path $script:Target -Description 'Temp'
+    It 'Clear-SwDirectoryContents keeps the data folder when clearing its parent' {
+        Clear-SwDirectoryContents -Path $script:Target -Description 'Temp'
         Test-Path -LiteralPath $script:DataFile | Should -BeTrue
         Test-Path -LiteralPath $script:LogFile | Should -BeTrue
         Test-Path -LiteralPath $script:CacheFile | Should -BeTrue
         Test-Path -LiteralPath $script:Data -PathType Container | Should -BeTrue
     }
 
-    It 'Clear-DirectoryContents does not clear the data folder itself' {
-        Clear-DirectoryContents -Path $script:Data -Description 'Data'
-        Clear-DirectoryContents -Path $script:Cache -Description 'Cache'
+    It 'Clear-SwDirectoryContents does not clear the data folder itself' {
+        Clear-SwDirectoryContents -Path $script:Data -Description 'Data'
+        Clear-SwDirectoryContents -Path $script:Cache -Description 'Cache'
         Test-Path -LiteralPath $script:DataFile | Should -BeTrue
         Test-Path -LiteralPath $script:LogFile | Should -BeTrue
         Test-Path -LiteralPath $script:CacheFile | Should -BeTrue
     }
 
-    It 'Clear-DirectoryContents still clears a prefix sibling of the data folder' {
-        Clear-DirectoryContents -Path $script:Sibling -Description 'Sibling'
+    It 'Clear-SwDirectoryContents still clears a prefix sibling of the data folder' {
+        Clear-SwDirectoryContents -Path $script:Sibling -Description 'Sibling'
         Test-Path -LiteralPath $script:SiblingFile | Should -BeFalse
         Test-Path -LiteralPath $script:Data -PathType Container | Should -BeTrue
     }
@@ -248,8 +248,8 @@ Describe 'Data folder protection in dry run' {
         $script:Config.ConfigPath = $script:Data
         $script:Config.CachePath = Join-Path $script:Target 'cache'
         $script:Config.WhitelistFile = Join-Path $script:Case 'elsewhere-whitelist.txt'
-        Set-DryRunMode -Enabled $true
-        Mock Write-DryRun { }
+        Set-SwDryRunMode -Enabled $true
+        Mock Write-SwDryRun { }
         $script:FilesCleaned = 0
         $script:TotalItems = 0
     }
@@ -258,32 +258,32 @@ Describe 'Data folder protection in dry run' {
         $script:Config.ConfigPath = $script:SavedConfigPath
         $script:Config.CachePath = $script:SavedCachePath
         $script:Config.WhitelistFile = $script:SavedWhitelistFile
-        Set-DryRunMode -Enabled $true
+        Set-SwDryRunMode -Enabled $true
     }
 
-    It 'Remove-SafeItem reports a data folder file as protected and counts nothing' {
-        Remove-SafeItem -Path $script:DataFile -Force | Should -BeFalse
-        Should -Invoke Write-DryRun -Times 0 -Exactly -Scope It
+    It 'Remove-SwItem reports a data folder file as protected and counts nothing' {
+        Remove-SwItem -Path $script:DataFile -Force | Should -BeFalse
+        Should -Invoke Write-SwDryRun -Times 0 -Exactly -Scope It
         $script:FilesCleaned | Should -Be 0
         Test-Path -LiteralPath $script:DataFile | Should -BeTrue
     }
 
-    It 'Remove-SafeItems leaves the data folder file out of the dry-run list' {
-        Remove-SafeItems -Paths @($script:DataFile) -Description 'Data only'
-        Should -Invoke Write-DryRun -Times 0 -Exactly -Scope It
+    It 'Remove-SwItems leaves the data folder file out of the dry-run list' {
+        Remove-SwItems -Paths @($script:DataFile) -Description 'Data only'
+        Should -Invoke Write-SwDryRun -Times 0 -Exactly -Scope It
         $script:FilesCleaned | Should -Be 0
     }
 
-    It 'Remove-SafeItems still lists a prefix sibling in dry run and removes nothing' {
-        Remove-SafeItems -Paths @($script:DataFile, $script:SiblingFile) -Description 'Mixed'
-        Should -Invoke Write-DryRun -Times 1 -Exactly -Scope It
+    It 'Remove-SwItems still lists a prefix sibling in dry run and removes nothing' {
+        Remove-SwItems -Paths @($script:DataFile, $script:SiblingFile) -Description 'Mixed'
+        Should -Invoke Write-SwDryRun -Times 1 -Exactly -Scope It
         $script:FilesCleaned | Should -Be 1
         Test-Path -LiteralPath $script:DataFile | Should -BeTrue
         Test-Path -LiteralPath $script:SiblingFile | Should -BeTrue
     }
 
-    It 'Clear-DirectoryContents on the parent does not count the data folder in dry run' {
-        Clear-DirectoryContents -Path $script:Target -Description 'Temp'
+    It 'Clear-SwDirectoryContents on the parent does not count the data folder in dry run' {
+        Clear-SwDirectoryContents -Path $script:Target -Description 'Temp'
         $script:FilesCleaned | Should -Be 1
         Test-Path -LiteralPath $script:DataFile | Should -BeTrue
         Test-Path -LiteralPath $script:SiblingFile | Should -BeTrue
@@ -303,24 +303,24 @@ Describe 'Data folder with brackets in its name' {
         $script:Config.ConfigPath = $script:Data
         $script:Config.CachePath = Join-Path $script:Data 'cache'
         $script:Config.WhitelistFile = Join-Path $script:Case 'elsewhere-whitelist.txt'
-        Set-DryRunMode -Enabled $false
+        Set-SwDryRunMode -Enabled $false
     }
 
     AfterEach {
         $script:Config.ConfigPath = $script:SavedConfigPath
         $script:Config.CachePath = $script:SavedCachePath
         $script:Config.WhitelistFile = $script:SavedWhitelistFile
-        Set-DryRunMode -Enabled $true
+        Set-SwDryRunMode -Enabled $true
     }
 
     It 'Keeps files in a folder named with brackets' {
-        Remove-SafeItem -Path $script:DataFile -Force | Should -BeFalse
-        Clear-DirectoryContents -Path $script:Target -Description 'Temp'
+        Remove-SwItem -Path $script:DataFile -Force | Should -BeFalse
+        Clear-SwDirectoryContents -Path $script:Target -Description 'Temp'
         Test-Path -LiteralPath $script:DataFile | Should -BeTrue
     }
 
     It 'Does not let the bracket name act as a wildcard that protects a lookalike folder' {
-        Remove-SafeItem -Path $script:DecoyFile -Force | Should -BeTrue
+        Remove-SwItem -Path $script:DecoyFile -Force | Should -BeTrue
         Test-Path -LiteralPath $script:DecoyFile | Should -BeFalse
     }
 }
@@ -338,25 +338,25 @@ Describe 'Profile mode stays unchanged' {
         $script:ConfigFile = Join-Path $script:Config.ConfigPath 'operations.log'
         $script:CacheFile = Join-Path $script:Config.CachePath 'update-check.json'
         foreach ($file in $script:TempFile, $script:ConfigFile, $script:CacheFile) { Set-Content -LiteralPath $file -Value 'x' }
-        Set-DryRunMode -Enabled $false
+        Set-SwDryRunMode -Enabled $false
     }
 
     AfterEach {
         $script:Config.ConfigPath = $script:SavedConfigPath
         $script:Config.CachePath = $script:SavedCachePath
         $script:Config.WhitelistFile = $script:SavedWhitelistFile
-        Set-DryRunMode -Enabled $true
+        Set-SwDryRunMode -Enabled $true
     }
 
     It 'Still cleans an ordinary temp folder that is not the data folder' {
-        Clear-DirectoryContents -Path $script:TempDir -Description 'Temp'
+        Clear-SwDirectoryContents -Path $script:TempDir -Description 'Temp'
         Test-Path -LiteralPath $script:TempFile | Should -BeFalse
     }
 
     It 'Protects the profile data and cache folders the same way' {
-        Test-Whitelisted -Path $script:ConfigFile | Should -BeTrue
-        Test-Whitelisted -Path $script:CacheFile | Should -BeTrue
-        Remove-SafeItem -Path $script:ConfigFile -Force | Should -BeFalse
+        Test-SwWhitelisted -Path $script:ConfigFile | Should -BeTrue
+        Test-SwWhitelisted -Path $script:CacheFile | Should -BeTrue
+        Remove-SwItem -Path $script:ConfigFile -Force | Should -BeFalse
         Test-Path -LiteralPath $script:ConfigFile | Should -BeTrue
         Test-Path -LiteralPath $script:CacheFile | Should -BeTrue
     }

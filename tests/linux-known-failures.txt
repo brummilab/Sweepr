@@ -25,13 +25,13 @@ CD-8 Get-SwBoundedFileScan: age.CD-8 [W] uses the newer of CreationTime and Last
 CD-8 Get-SwBoundedFileScan: order of the checks, budget, links and unreadable folders.CD-8 [W] does not deliver a cloud placeholder file, which has the reparse point attribute, and keeps Complete $true
 Clear-SwReportRoot.CL-31 [W] keeps a report when its creation time is recent although its write time is old
 Clear-SwUserTempFiles.CL-21a [W] leaves out a known folder (Documents, Desktop) as TEMP
-Data folder below a cleanup target.Clear-DirectoryContents still clears a prefix sibling of the data folder
-Data folder below a cleanup target.Remove-OldFiles still removes old files in the cleanup target itself
-Data folder below a cleanup target.Remove-SafeItem still removes a prefix sibling of the data folder
-Data folder below a cleanup target.Remove-SafeItems keeps data and cache files and removes the rest of a batch
-Data folder below a cleanup target.Reports Test-SafePath false for the data and cache folders and their files
-Data folder protection in dry run.Clear-DirectoryContents on the parent does not count the data folder in dry run
-Data folder protection in dry run.Remove-SafeItems still lists a prefix sibling in dry run and removes nothing
+Data folder below a cleanup target.Clear-SwDirectoryContents still clears a prefix sibling of the data folder
+Data folder below a cleanup target.Remove-SwOldFiles still removes old files in the cleanup target itself
+Data folder below a cleanup target.Remove-SwItem still removes a prefix sibling of the data folder
+Data folder below a cleanup target.Remove-SwItems keeps data and cache files and removes the rest of a batch
+Data folder below a cleanup target.Reports Test-SwSafePath false for the data and cache folders and their files
+Data folder protection in dry run.Clear-SwDirectoryContents on the parent does not count the data folder in dry run
+Data folder protection in dry run.Remove-SwItems still lists a prefix sibling in dry run and removes nothing
 Data folder with brackets in its name.Does not let the bracket name act as a wildcard that protects a lookalike folder
 Default protection lists.B-10 [W] protects a path with a trailing dot in a segment of a system folder
 Default protection lists.B-5 [W] protects the system root and its children (default lists)

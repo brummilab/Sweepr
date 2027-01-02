@@ -330,7 +330,7 @@ function Invoke-FeaturesRemoval {
         $catalogEntry = $null
         $skipReason = $null
         try {
-            if ($WithProvisioned -and -not [bool](Test-IsAdmin)) {
+            if ($WithProvisioned -and -not [bool](Test-SwAdmin)) {
                 $skipReason = "administrator rights are gone"
             }
             else {
@@ -353,7 +353,7 @@ function Invoke-FeaturesRemoval {
         }
 
         if (-not $fresh) {
-            Write-SweeprOperation -Action "SKIPPED" -Path $logPath -Detail $skipReason
+            Write-SwOperation -Action "SKIPPED" -Path $logPath -Detail $skipReason
             Write-Host "skipped ($skipReason)" -ForegroundColor Yellow
             continue
         }
@@ -371,7 +371,7 @@ function Invoke-FeaturesRemoval {
             $message = $_.Exception.Message
         }
         if ($message) {
-            Write-SweeprOperation -Action "FAILED" -Path $logPath -Detail $message
+            Write-SwOperation -Action "FAILED" -Path $logPath -Detail $message
             Write-Host "failed ($message)" -ForegroundColor Red
             continue
         }
@@ -387,7 +387,7 @@ function Invoke-FeaturesRemoval {
             $saved = [pscustomobject]@{ Ok = $false; Added = $false; Error = "Cannot save the restore list $(Get-SweeprFeaturesRemovedPath) ($($_.Exception.Message))" }
         }
         if (-not $saved.Ok) {
-            Write-SweeprOperation -Action "FAILED" -Path $logPath -Detail "not removed: $($saved.Error)"
+            Write-SwOperation -Action "FAILED" -Path $logPath -Detail "not removed: $($saved.Error)"
             Write-Host "failed, not removed ($($saved.Error))" -ForegroundColor Red
             continue
         }
@@ -399,11 +399,11 @@ function Invoke-FeaturesRemoval {
             catch {
                 $message = Get-FeaturesErrorText $_
                 Undo-FeaturesSavedRecord -Row $fresh -Saved $saved
-                Write-SweeprOperation -Action "FAILED" -Path $logPath -Detail "$userCommand failed: $message"
+                Write-SwOperation -Action "FAILED" -Path $logPath -Detail "$userCommand failed: $message"
                 Write-Host "failed ($message)" -ForegroundColor Red
                 continue
             }
-            Write-SweeprOperation -Action "REMOVED" -Path $logPath -Detail $userCommand
+            Write-SwOperation -Action "REMOVED" -Path $logPath -Detail $userCommand
             if (-not $provisionedCommand) {
                 Write-Host "removed" -ForegroundColor Green
                 continue
@@ -412,12 +412,12 @@ function Invoke-FeaturesRemoval {
             $provisionedPath = "appx-provisioned:$($fresh.ProvisionedName)"
             try {
                 $null = Remove-AppxProvisionedPackage -Online -PackageName $fresh.ProvisionedName -ErrorAction Stop
-                Write-SweeprOperation -Action "REMOVED" -Path $provisionedPath -Detail $provisionedCommand
+                Write-SwOperation -Action "REMOVED" -Path $provisionedPath -Detail $provisionedCommand
                 Write-Host "removed, also for future users" -ForegroundColor Green
             }
             catch {
                 $message = Get-FeaturesErrorText $_
-                Write-SweeprOperation -Action "FAILED" -Path $provisionedPath -Detail "$provisionedCommand failed: $message"
+                Write-SwOperation -Action "FAILED" -Path $provisionedPath -Detail "$provisionedCommand failed: $message"
                 Write-Host "removed for you, provisioned package failed ($message)" -ForegroundColor Red
             }
         }
@@ -428,7 +428,7 @@ function Invoke-FeaturesRemoval {
             catch {
                 $message = Get-FeaturesErrorText $_
                 Undo-FeaturesSavedRecord -Row $fresh -Saved $saved
-                Write-SweeprOperation -Action "FAILED" -Path $logPath -Detail "$userCommand failed: $message"
+                Write-SwOperation -Action "FAILED" -Path $logPath -Detail "$userCommand failed: $message"
                 Write-Host "failed ($message)" -ForegroundColor Red
                 continue
             }
@@ -441,7 +441,7 @@ function Invoke-FeaturesRemoval {
                 $detail = "$userCommand; restart needed"
                 $restartNeeded = $true
             }
-            Write-SweeprOperation -Action "DISABLED" -Path $logPath -Detail $detail
+            Write-SwOperation -Action "DISABLED" -Path $logPath -Detail $detail
             Write-Host "disabled" -ForegroundColor Green
         }
     }
@@ -579,14 +579,14 @@ function Invoke-FeaturesRestoreRun {
         catch { $failure = $_.Exception.Message }
         if ($failure) {
             $script:FeaturesExitCode = 1
-            Write-SweeprOperation -Action "FAILED" -Path $logPath -Detail $failure
+            Write-SwOperation -Action "FAILED" -Path $logPath -Detail $failure
             Write-Host "failed ($failure)" -ForegroundColor Red
             continue
         }
 
         if ($row.Kind -eq 'App') {
             if (Test-FeaturesAppInstalled -Target $row.Target) {
-                Write-SweeprOperation -Action "RESTORED" -Path $logPath -Detail "already installed; saved record removed"
+                Write-SwOperation -Action "RESTORED" -Path $logPath -Detail "already installed; saved record removed"
                 Write-Host "already installed" -ForegroundColor Green
                 Complete-FeaturesRestoredRecord -Row $row
                 continue
@@ -595,7 +595,7 @@ function Invoke-FeaturesRestoreRun {
             if (-not $command) { $hint = Get-FeaturesStoreHint -Title $row.Title -Reason "No Store id is known" }
             elseif (-not $WingetAvailable) { $hint = Get-FeaturesStoreHint -Title $row.Title -Reason "winget is not available" }
             if ($hint) {
-                Write-SweeprOperation -Action "SKIPPED" -Path $logPath -Detail $hint
+                Write-SwOperation -Action "SKIPPED" -Path $logPath -Detail $hint
                 Write-Host "skipped ($hint)" -ForegroundColor Yellow
                 continue
             }
@@ -610,7 +610,7 @@ function Invoke-FeaturesRestoreRun {
             }
             # 0x8A15002B (no applicable update) and 0x8A150061 (package already installed): the app is there.
             if (-not $failure -and ($exitCode -eq -1978335189 -or $exitCode -eq -1978335135)) {
-                Write-SweeprOperation -Action "RESTORED" -Path $logPath -Detail "already installed (winget exit code $exitCode); saved record removed"
+                Write-SwOperation -Action "RESTORED" -Path $logPath -Detail "already installed (winget exit code $exitCode); saved record removed"
                 Write-Host "already installed" -ForegroundColor Green
                 Complete-FeaturesRestoredRecord -Row $row
                 continue
@@ -618,11 +618,11 @@ function Invoke-FeaturesRestoreRun {
             if (-not $failure -and $exitCode -ne 0) { $failure = "exit code $exitCode" }
             if ($failure) {
                 $script:FeaturesExitCode = 1
-                Write-SweeprOperation -Action "FAILED" -Path $logPath -Detail "$command failed: $failure"
+                Write-SwOperation -Action "FAILED" -Path $logPath -Detail "$command failed: $failure"
                 Write-Host "failed ($failure)" -ForegroundColor Red
                 continue
             }
-            Write-SweeprOperation -Action "RESTORED" -Path $logPath -Detail $command
+            Write-SwOperation -Action "RESTORED" -Path $logPath -Detail $command
             Write-Host "restored" -ForegroundColor Green
             Complete-FeaturesRestoredRecord -Row $row
             continue
@@ -631,15 +631,15 @@ function Invoke-FeaturesRestoreRun {
         # Optional feature: catalog and rights are checked again right before the change.
         if (-not $catalogEntry) {
             $reason = "no longer in the list of removable entries"
-            Write-SweeprOperation -Action "SKIPPED" -Path $logPath -Detail $reason
+            Write-SwOperation -Action "SKIPPED" -Path $logPath -Detail $reason
             Write-Host "skipped ($reason)" -ForegroundColor Yellow
             continue
         }
         $isAdmin = $false
-        try { $isAdmin = [bool](Test-IsAdmin) } catch { $isAdmin = $false }
+        try { $isAdmin = [bool](Test-SwAdmin) } catch { $isAdmin = $false }
         if (-not $isAdmin) {
             $reason = "administrator rights are gone"
-            Write-SweeprOperation -Action "SKIPPED" -Path $logPath -Detail $reason
+            Write-SwOperation -Action "SKIPPED" -Path $logPath -Detail $reason
             Write-Host "skipped ($reason)" -ForegroundColor Yellow
             continue
         }
@@ -650,7 +650,7 @@ function Invoke-FeaturesRestoreRun {
         catch {
             $failure = Get-FeaturesErrorText $_
             $script:FeaturesExitCode = 1
-            Write-SweeprOperation -Action "FAILED" -Path $logPath -Detail "$command failed: $failure"
+            Write-SwOperation -Action "FAILED" -Path $logPath -Detail "$command failed: $failure"
             Write-Host "failed ($failure)" -ForegroundColor Red
             continue
         }
@@ -663,7 +663,7 @@ function Invoke-FeaturesRestoreRun {
             $detail = "$command; restart needed"
             $restartNeeded = $true
         }
-        Write-SweeprOperation -Action "RESTORED" -Path $logPath -Detail $detail
+        Write-SwOperation -Action "RESTORED" -Path $logPath -Detail $detail
         Write-Host "restored" -ForegroundColor Green
         Complete-FeaturesRestoredRecord -Row $row
     }
@@ -677,12 +677,12 @@ function Invoke-FeaturesRestoreFlow {
 
     $selected = Show-FeaturesMenu -Items $Rows -Notice $Notice -Heading "Select what to restore"
     if ($null -eq $selected) {
-        Write-Info "Cancelled"
+        Write-SwInfo "Cancelled"
         return
     }
     $selected = @($selected)
     if ($selected.Count -eq 0) {
-        Write-Info "Nothing selected"
+        Write-SwInfo "Nothing selected"
         return
     }
 
@@ -716,7 +716,7 @@ function Invoke-FeaturesRestoreFlow {
     Write-Host ""
     $confirm = Read-Host "Continue? (y/N)"
     if ($confirm -ne 'y' -and $confirm -ne 'Y') {
-        Write-Info "Cancelled"
+        Write-SwInfo "Cancelled"
         return
     }
 
@@ -732,31 +732,31 @@ function Invoke-FeaturesRestoreCommand {
     param([switch]$DryRun, [switch]$List, [switch]$AllUsersFuture)
 
     if ($List -or $AllUsersFuture) {
-        Write-SweeprError "--restore cannot be combined with --list or --all-users-future."
+        Write-SwError "--restore cannot be combined with --list or --all-users-future."
         $script:FeaturesExitCode = 2
         return
     }
 
     if ($DryRun) {
         $env:SWEEPR_DRY_RUN = "1"
-        Set-DryRunMode -Enabled $true
+        Set-SwDryRunMode -Enabled $true
     }
-    $preview = [bool]$DryRun -or [bool](Test-DryRunMode)
+    $preview = [bool]$DryRun -or [bool](Test-SwDryRunMode)
 
     $stored = Read-SweeprFeaturesRemoved
     if (-not $stored.Ok) {
-        Write-SweeprError "$($stored.Error). The file was not changed; fix or move it aside to use --restore."
+        Write-SwError "$($stored.Error). The file was not changed; fix or move it aside to use --restore."
         $script:FeaturesExitCode = 1
         return
     }
     $records = @($stored.Items)
     if ($records.Count -eq 0) {
-        Write-Info "Nothing to restore: Sweepr has no saved removals."
+        Write-SwInfo "Nothing to restore: Sweepr has no saved removals."
         return
     }
 
     if (-not (Test-FeaturesInteractive)) {
-        Write-SweeprError "sw features --restore needs an interactive console."
+        Write-SwError "sw features --restore needs an interactive console."
         $script:FeaturesExitCode = 2
         return
     }
@@ -765,7 +765,7 @@ function Invoke-FeaturesRestoreCommand {
     $valid = @($records | Where-Object { Test-SweeprFeatureRemovedRecord -Record $_ })
 
     $isAdmin = $false
-    try { $isAdmin = [bool](Test-IsAdmin) } catch { $isAdmin = $false }
+    try { $isAdmin = [bool](Test-SwAdmin) } catch { $isAdmin = $false }
     # The file is user-writable: a record is only offered when the current catalog allows it too.
     $catalog = @(Get-SweeprFeatureCatalog)
     $bound = @()
@@ -781,7 +781,7 @@ function Invoke-FeaturesRestoreCommand {
 
     if ($offered.Count -eq 0) {
         if ($notice) { Write-FeaturesNeedAdminHint }
-        else { Write-Info "Nothing to restore: no saved entry in features-removed.json can be offered." }
+        else { Write-SwInfo "Nothing to restore: no saved entry in features-removed.json can be offered." }
     }
     else {
         Invoke-FeaturesRestoreFlow -Rows (Get-FeaturesRestoreRows -Records $offered) -Notice $notice -Preview $preview
@@ -817,13 +817,13 @@ function Invoke-FeaturesCommand {
         return
     }
 
-    $preview = [bool]$DryRun -or [bool](Test-DryRunMode)
+    $preview = [bool]$DryRun -or [bool](Test-SwDryRunMode)
 
     # Rights first: a real --all-users-future run stops before it reads, asks or changes anything.
     $isAdmin = $false
-    try { $isAdmin = [bool](Test-IsAdmin) } catch { $isAdmin = $false }
+    try { $isAdmin = [bool](Test-SwAdmin) } catch { $isAdmin = $false }
     if ($AllUsersFuture -and -not $List -and -not $preview -and -not $isAdmin) {
-        Write-SweeprError "Run Sweepr in an administrator PowerShell for --all-users-future."
+        Write-SwError "Run Sweepr in an administrator PowerShell for --all-users-future."
         $script:FeaturesExitCode = 1
         return
     }
@@ -845,7 +845,7 @@ function Invoke-FeaturesCommand {
 
     if ($DryRun) {
         $env:SWEEPR_DRY_RUN = "1"
-        Set-DryRunMode -Enabled $true
+        Set-SwDryRunMode -Enabled $true
     }
 
     $notice = ""
@@ -853,24 +853,24 @@ function Invoke-FeaturesCommand {
 
     if ($items.Count -eq 0) {
         if ($notice) { Write-FeaturesNeedAdminHint }
-        Write-Info "Nothing to remove: none of the listed apps or features is present."
+        Write-SwInfo "Nothing to remove: none of the listed apps or features is present."
         return
     }
 
     if (-not (Test-FeaturesInteractive)) {
-        Write-SweeprError "sw features needs an interactive console. Use sw features --list to see what is offered."
+        Write-SwError "sw features needs an interactive console. Use sw features --list to see what is offered."
         $script:FeaturesExitCode = 2
         return
     }
 
     $selected = Show-FeaturesMenu -Items $items -Notice $notice
     if ($null -eq $selected) {
-        Write-Info "Cancelled"
+        Write-SwInfo "Cancelled"
         return
     }
     $selected = @($selected)
     if ($selected.Count -eq 0) {
-        Write-Info "Nothing selected"
+        Write-SwInfo "Nothing selected"
         return
     }
 
@@ -907,7 +907,7 @@ function Invoke-FeaturesCommand {
     Write-Host ""
     $confirm = Read-Host "Continue? (y/N)"
     if ($confirm -ne 'y' -and $confirm -ne 'Y') {
-        Write-Info "Cancelled"
+        Write-SwInfo "Cancelled"
         return
     }
 
@@ -921,9 +921,9 @@ function Invoke-FeaturesCommand {
 
 # Run main
 if ($DebugMode) {
-    Enable-DebugMode
+    Enable-SwDebugMode
     $DebugPreference = "Continue"
 }
 try { Invoke-FeaturesCommand -DryRun:$DryRun -List:$List -AllUsersFuture:$AllUsersFuture -Restore:$Restore -ShowHelp:$ShowHelp }
-finally { Stop-Spinner }
+finally { Stop-SwSpinner }
 if ($script:FeaturesExitCode -ne 0) { exit $script:FeaturesExitCode }

@@ -6,7 +6,7 @@
 # module's behavior; each rule and invariant has at least one test. The form of the line itself is in
 # tests/SwLogLine.Tests.ps1.
 #
-# Interface pinned here (new names; each old name stays as a forwarding function):
+# Interface pinned here:
 #   Write-SwOperation [-Action] [-Path] [-Detail]    appends at most one record, with the marker before the first
 #   Add-SwOperationText -File -Text                  appends text (UTF-8 without BOM), retries, throws at the end
 #   Move-SwOperationLogAside -File                   moves the file to <File>.old, replacing an older .old

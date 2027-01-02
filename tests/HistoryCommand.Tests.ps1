@@ -908,13 +908,13 @@ Describe 'Read-SwHistory: one file only, read only, no lock (H-1, H-2, H-12, S1,
     It 'S1 never calls the write functions of the log module while reading and formatting' {
         . ([System.IO.Path]::Combine($script:CoreDir, 'base.ps1'))
         . ([System.IO.Path]::Combine($script:CoreDir, 'log.ps1'))
-        Mock Write-SweeprOperation { }
+        Mock Write-SwOperation { }
         Mock Add-SwOperationText { }
         $path = New-LogFile (Get-ExampleLines)
         $h = Read-SwHistory -Path $path
         $null = Get-HistoryJson -History $h -LogPath $path
         $null = Get-HistoryText -History $h -LogPath $path
-        Should -Invoke Write-SweeprOperation -Exactly -Times 0 -Scope It
+        Should -Invoke Write-SwOperation -Exactly -Times 0 -Scope It
         Should -Invoke Add-SwOperationText -Exactly -Times 0 -Scope It
     }
 
@@ -1355,7 +1355,7 @@ Describe 'bin/history.ps1: script shape and loading (H-18)' {
 `$r.Eap = [string]`$ErrorActionPreference
 `$r.Strict = try { `$null = `$notDefinedAnywhere; 'off' } catch { 'on' }
 `$r.Files = `$after - `$before
-`$r.Base = [bool](Get-Command Write-SweeprOperation -ErrorAction SilentlyContinue)
+`$r.Base = [bool](Get-Command Write-SwOperation -ErrorAction SilentlyContinue)
 Write-Output '##RESULT##'
 `$r | ConvertTo-Json -Compress
 "@

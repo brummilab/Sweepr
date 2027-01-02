@@ -8,9 +8,6 @@
 # the VERSION file in the same commit (a test keeps both equal).
 $script:SwFallbackVersion = '0.1.0'
 
-# Transition name until the release documentation and its callers move to the new one.
-$script:SweeprDefaultVersion = $script:SwFallbackVersion
-
 function Get-SwInstalledVersion {
     <#
     .SYNOPSIS

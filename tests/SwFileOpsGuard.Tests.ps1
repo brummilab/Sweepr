@@ -5,7 +5,7 @@
 # The rule numbers in the test names (G-, F- and S-) number the rules and the safety invariants of the
 # module's behavior; each rule and invariant has at least one test.
 #
-# Interface pinned here (new names; each old name stays as a forwarding function, not an alias):
+# Interface pinned here:
 #   Test-SwSafePath -Path [-WhitelistState]          $true = may be touched; protection and whitelist
 #   Get-SwPathSnapshot -Path [-AllowLeafLink]        hashtable Path, Entries, AllowLeafLink, or $null
 #   Test-SwPathSnapshot -Snapshot                    $true only when the identity chain is unchanged
@@ -37,38 +37,6 @@
 #   - Non-ASCII text is built from code points, so this file stays ASCII.
 
 BeforeDiscovery {
-    $script:Forwarders = @(
-        @{ Old = 'Test-SafePath'; New = 'Test-SwSafePath'; Pass = $true
-            Invoke = { Test-SafePath -Path 'Example-Path' -WhitelistState 'state-object' }
-            Filter = { $Path -eq 'Example-Path' -and $WhitelistState -eq 'state-object' } }
-        @{ Old = 'Get-SweeprPathSnapshot'; New = 'Get-SwPathSnapshot'; Pass = $true
-            Invoke = { Get-SweeprPathSnapshot -Path 'Example-Path' -AllowLeafLink }
-            Filter = { $Path -eq 'Example-Path' -and $AllowLeafLink } }
-        @{ Old = 'Test-SweeprPathSnapshot'; New = 'Test-SwPathSnapshot'; Pass = $true
-            Invoke = { Test-SweeprPathSnapshot -Snapshot 'snapshot-object' }
-            Filter = { $Snapshot -eq 'snapshot-object' } }
-        @{ Old = 'Test-IsReparsePoint'; New = 'Test-SwReparsePoint'; Pass = $true
-            Invoke = { Test-IsReparsePoint -Path 'Example-Path' }
-            Filter = { $Path -eq 'Example-Path' } }
-        @{ Old = 'Get-TreeItemsNoFollow'; New = 'Get-SwTreeItems'; Pass = $true
-            Invoke = { Get-TreeItemsNoFollow -Path 'Example-Path' -SkipUnreadable }
-            Filter = { $Path -eq 'Example-Path' -and $SkipUnreadable } }
-        @{ Old = 'Get-SafeDirectoryTreeItems'; New = 'Get-SwSafeDirectoryTreeItems'; Pass = $true
-            Invoke = { Get-SafeDirectoryTreeItems -Path 'Example-Path' -WhitelistState 'state-object' }
-            Filter = { $Path -eq 'Example-Path' -and $WhitelistState -eq 'state-object' } }
-        @{ Old = 'Get-ValidatedTreeSize'; New = 'Get-SwValidatedTreeSize'; Pass = $true
-            Invoke = { Get-ValidatedTreeSize -Tree @{ Items = @() } }
-            Filter = { $Tree -is [hashtable] -and $Tree.ContainsKey('Items') } }
-        @{ Old = 'Get-PathSize'; New = 'Get-SwPathSize'; Pass = $true
-            Invoke = { Get-PathSize -Path 'Example-Path' }
-            Filter = { $Path -eq 'Example-Path' } }
-        @{ Old = 'Get-PathSizeKB'; New = 'Get-SwPathSizeKB'; Pass = $true
-            Invoke = { Get-PathSizeKB -Path 'Example-Path' }
-            Filter = { $Path -eq 'Example-Path' } }
-        @{ Old = 'Add-SweeprNotMeasured'; New = 'Add-SwNotMeasured'; Pass = $false
-            Invoke = { Add-SweeprNotMeasured -Name 'Example-Name' -Reason 'Example-Reason' }
-            Filter = { $Name -eq 'Example-Name' -and $Reason -eq 'Example-Reason' } }
-    )
 
     # G-6 and S-15: names that contain characters with a meaning for wildcards or the shell.
     $script:OddNames = @(
@@ -632,7 +600,7 @@ if (-not (Get-Command Remove-SwItem -CommandType Function -ErrorAction SilentlyC
         $code = @"
 `$ErrorActionPreference = 'Stop'
 . $(ConvertTo-TestLiteral (P $core 'file_ops.ps1'))
-foreach (`$name in 'Test-SwSafePath', 'Test-SwProtectedPath', 'Resolve-SwSafePath', 'Get-SwWhitelistState', 'Test-SwWhitelisted', 'Format-SwByteSize', 'Get-SwColor', 'Write-SweeprOperation', 'Write-DryRun', 'Write-Success', 'Set-SectionActivity', 'Test-SafePath', 'Test-ProtectedPath', 'Get-SweeprColor') {
+foreach (`$name in 'Test-SwSafePath', 'Test-SwProtectedPath', 'Resolve-SwSafePath', 'Get-SwWhitelistState', 'Test-SwWhitelisted', 'Format-SwByteSize', 'Get-SwColor', 'Write-SwOperation', 'Write-SwDryRun', 'Write-SwSuccess', 'Set-SwSectionActivity') {
     if (-not (Get-Command `$name -ErrorAction SilentlyContinue)) { 'missing:' + `$name }
 }
 'done'
@@ -2376,113 +2344,5 @@ Describe 'Interface of the guard functions' {
     It 'gives the switch parameters of the guard functions the type switch' {
         (Get-Command Get-SwPathSnapshot).Parameters['AllowLeafLink'].ParameterType | Should -Be ([System.Management.Automation.SwitchParameter])
         (Get-Command Get-SwTreeItems).Parameters['SkipUnreadable'].ParameterType | Should -Be ([System.Management.Automation.SwitchParameter])
-    }
-}
-
-# ============================================================================
-# Old names (forwarding functions) of the guard half
-# ============================================================================
-
-Describe 'Transition names of the guard functions' {
-    BeforeEach {
-        Set-StrictMode -Version Latest
-        $ErrorActionPreference = 'Stop'
-        Start-Case
-        $script:Work = New-Work
-        $script:Config = @{ ConfigPath = (P $script:Work 'appdata' 'config'); CachePath = (P $script:Work 'appdata' 'cache'); WhitelistFile = (P $script:Work 'appdata' 'config' 'whitelist.txt') }
-        $script:DefaultWhitelistPatterns = @()
-        $script:ProtectedPaths = @((P $script:Work 'protected'))
-        $script:ExactProtectedPaths = @()
-        $script:SweeprCleanPathGuard = $false
-        $script:SwWalkBudgetSeconds = 15
-    }
-    AfterEach { Stop-Case }
-
-    It 'Keeps <Old> as a function, not an alias' -ForEach $script:Forwarders {
-        (Get-Command -Name $Old -ErrorAction Stop).CommandType | Should -Be 'Function'
-        Get-Alias -Name $Old -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
-        (Get-Command -Name $New -ErrorAction Stop).CommandType | Should -Be 'Function'
-    }
-
-    It 'Gives <Old> the same parameters as <New> (names, types, positions, mandatory flags, defaults)' -ForEach $script:Forwarders {
-        $old = Get-ParamSignature $Old
-        $new = Get-ParamSignature $New
-        (@($old) -join "`n") | Should -BeExactly (@($new) -join "`n")
-    }
-
-    It 'Forwards <Old> to <New> with the same arguments' -ForEach $script:Forwarders {
-        Mock -CommandName $New -MockWith { 'forwarded' }
-        $result = & $Invoke
-        if ($Pass) { $result | Should -Be 'forwarded' }
-        Should -Invoke -CommandName $New -Times 1 -Exactly -ParameterFilter $Filter
-    }
-
-    It 'Test-SafePath gives the same answers as Test-SwSafePath' {
-        $keep = P $script:Work 'keep'
-        Set-Whitelist @($keep)
-        foreach ($path in @((P $script:Work 'protected' 'child'), $keep, (P $script:Work 'free'), '   ')) {
-            Test-SafePath -Path $path | Should -Be (Test-SwSafePath -Path $path)
-        }
-        Test-SafePath (P $script:Work 'free') | Should -BeTrue
-    }
-
-    It 'Get-PathSize, Get-PathSizeKB and Get-ValidatedTreeSize give the same results as the new functions' {
-        $file = New-File (P $script:Work 'f.bin') 1500
-        Get-PathSize -Path $file | Should -Be (Get-SwPathSize -Path $file)
-        Get-PathSizeKB -Path $file | Should -Be (Get-SwPathSizeKB -Path $file)
-        $tree = @{ Items = @([pscustomobject]@{ FullName = 'x'; PSIsContainer = $false; Length = 9 }) }
-        Get-ValidatedTreeSize -Tree $tree | Should -Be (Get-SwValidatedTreeSize -Tree $tree)
-    }
-
-    It 'Test-IsReparsePoint and Get-SweeprPathSnapshot give the same results as the new functions' {
-        $dir = New-Dir (P $script:Work 'dir')
-        Test-IsReparsePoint -Path $dir | Should -Be (Test-SwReparsePoint -Path $dir)
-        $old = Get-SweeprPathSnapshot -Path $dir
-        $new = Get-SwPathSnapshot -Path $dir
-        ($null -eq $old) | Should -Be ($null -eq $new)
-        Test-SweeprPathSnapshot -Snapshot $null | Should -Be (Test-SwPathSnapshot -Snapshot $null)
-    }
-
-    It 'Add-SweeprNotMeasured adds the same entry as Add-SwNotMeasured' {
-        $script:NotMeasuredCollector = New-Object 'System.Collections.Generic.List[object]'
-        Add-SweeprNotMeasured -Name 'Old name' -Reason 'because'
-        $script:NotMeasuredCollector.Count | Should -Be 1
-        $script:NotMeasuredCollector[0].Name | Should -BeExactly 'Old name'
-        $script:NotMeasuredCollector[0].Reason | Should -BeExactly 'because'
-    }
-
-    It 'Get-TreeItemsNoFollow and Get-SafeDirectoryTreeItems give the same results as the new functions' {
-        Use-FakeIdentity
-        $root = New-Dir (P $script:Work 'root')
-        New-File (P $root 'a.txt') 5 | Out-Null
-        New-File (P $root 'sub' 'b.txt') 5 | Out-Null
-        $oldNames = @(Get-TreeItemsNoFollow -Path $root | ForEach-Object { $_.FullName } | Sort-Object)
-        $newNames = @(Get-SwTreeItems -Path $root | ForEach-Object { $_.FullName } | Sort-Object)
-        $oldNames -join '|' | Should -BeExactly ($newNames -join '|')
-        $oldTree = Get-SafeDirectoryTreeItems -Path $root
-        $newTree = Get-SwSafeDirectoryTreeItems -Path $root
-        $oldTree['Success'] | Should -Be $newTree['Success']
-        @($oldTree['Items']).Count | Should -Be @($newTree['Items']).Count
-    }
-
-    It 'Does not let a mock of an old name reach into the module: calls inside the module use the new names' {
-        Use-FakeIdentity
-        $root = New-Dir (P $script:Work 'root')
-        New-File (P $root 'a.txt') 5 | Out-Null
-        New-File (P $root 'sub' 'b.txt') 5 | Out-Null
-        Mock Get-SweeprPathSnapshot { throw 'old snapshot name used inside the module' }
-        Mock Test-SweeprPathSnapshot { $false }
-        Mock Test-SafePath { $false }
-        Mock Get-TreeItemsNoFollow { throw 'old walk name used inside the module' }
-        Mock Get-PathSize { throw 'old size name used inside the module' }
-        Mock Get-ValidatedTreeSize { throw 'old measurement name used inside the module' }
-        Mock Test-IsReparsePoint { throw 'old reparse name used inside the module' }
-        $tree = Get-SwSafeDirectoryTreeItems -Path $root
-        $tree['Success'] | Should -BeTrue
-        @($tree['Items']).Count | Should -Be 3
-        (Get-SwPathSize -Path $root) | Should -Be 10
-        (Get-SwPathSize -Path (P $root 'a.txt')) | Should -Be 5
-        (Test-SwPathSnapshot -Snapshot (Get-SwPathSnapshot -Path $root)) | Should -BeTrue
-        (Test-SwSafePath -Path (P $root 'a.txt')) | Should -BeTrue
     }
 }

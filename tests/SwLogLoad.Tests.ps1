@@ -1,11 +1,11 @@
-# Sweepr - tests for the load contract, the interface and the transition names of lib\core\log.ps1:
-# loading, repeated loading, the log folder, strict mode and the error preference, the source rules,
-# the functions and parameters, and the forwarding functions under the old names.
+# Sweepr - tests for the load contract and the interface of lib\core\log.ps1: loading, repeated
+# loading, the log folder, strict mode and the error preference, the source rules, the functions and
+# their parameters.
 #
 # The rule numbers in the test names (LG- and S-) number the rules and the safety invariants of the
 # module's behavior; each rule and invariant has at least one test.
 #
-# Interface pinned here (new names; each old name stays as a forwarding function, not an alias):
+# Interface pinned here:
 #   Write-SwOperation, ConvertTo-SwLogValue, Add-SwOperationText, Move-SwOperationLogAside
 #   Write-SwInfo, Write-SwSuccess, Write-SwWarning, Write-SwError, Write-SwDryRun, Write-SwDebug
 #   Write-SwDiagnosticLine, Test-SwOutputRedirected, Enable-SwDebugMode, Start-SwDebugSession,
@@ -26,72 +26,6 @@
 #   - Non-ASCII text is built from code points, so this file stays ASCII.
 
 BeforeDiscovery {
-    # Old name, new name, how to call the old name once, and the parameters the new function must get.
-    $script:Forwarders = @(
-        @{ Old = 'Write-SweeprOperation'; New = 'Write-SwOperation'; Pass = $false
-            Invoke = { Write-SweeprOperation -Action 'REMOVED' -Path 'Example-Path' -Detail 'Example-Detail' }
-            Filter = { $Action -eq 'REMOVED' -and $Path -eq 'Example-Path' -and $Detail -eq 'Example-Detail' } }
-        @{ Old = 'ConvertTo-SweeprLogValue'; New = 'ConvertTo-SwLogValue'; Pass = $true
-            Invoke = { ConvertTo-SweeprLogValue -Value 'Example-Value' }
-            Filter = { $Value -eq 'Example-Value' } }
-        @{ Old = 'Add-SweeprOperationText'; New = 'Add-SwOperationText'; Pass = $false
-            Invoke = { Add-SweeprOperationText -File 'Example-File' -Text 'Example-Text' }
-            Filter = { $File -eq 'Example-File' -and $Text -eq 'Example-Text' } }
-        @{ Old = 'Write-Info'; New = 'Write-SwInfo'; Pass = $false
-            Invoke = { Write-Info -Message 'Example-Message' }
-            Filter = { $Message -eq 'Example-Message' } }
-        @{ Old = 'Write-Success'; New = 'Write-SwSuccess'; Pass = $false
-            Invoke = { Write-Success -Message 'Example-Message' }
-            Filter = { $Message -eq 'Example-Message' } }
-        @{ Old = 'Write-SweeprWarning'; New = 'Write-SwWarning'; Pass = $false
-            Invoke = { Write-SweeprWarning -Message 'Example-Message' }
-            Filter = { $Message -eq 'Example-Message' } }
-        @{ Old = 'Write-SweeprError'; New = 'Write-SwError'; Pass = $false
-            Invoke = { Write-SweeprError -Message 'Example-Message' }
-            Filter = { $Message -eq 'Example-Message' } }
-        @{ Old = 'Write-DryRun'; New = 'Write-SwDryRun'; Pass = $false
-            Invoke = { Write-DryRun -Message 'Example-Message' }
-            Filter = { $Message -eq 'Example-Message' } }
-        @{ Old = 'Write-Debug'; New = 'Write-SwDebug'; Pass = $false
-            Invoke = { Write-Debug -Message 'Example-Message' }
-            Filter = { $Message -eq 'Example-Message' } }
-        @{ Old = 'Start-Section'; New = 'Start-SwSection'; Pass = $false
-            Invoke = { Start-Section -Title 'Example-Title' }
-            Filter = { $Title -eq 'Example-Title' } }
-        @{ Old = 'Stop-Section'; New = 'Stop-SwSection'; Pass = $false
-            Invoke = { Stop-Section }
-            Filter = { $true } }
-        @{ Old = 'Set-SectionActivity'; New = 'Set-SwSectionActivity'; Pass = $false
-            Invoke = { Set-SectionActivity }
-            Filter = { $true } }
-        @{ Old = 'Test-SweeprInteractiveOutput'; New = 'Test-SwInteractiveOutput'; Pass = $true
-            Invoke = { Test-SweeprInteractiveOutput }
-            Filter = { $true } }
-        @{ Old = 'Initialize-SweeprSpinner'; New = 'Initialize-SwSpinner'; Pass = $false
-            Invoke = { Initialize-SweeprSpinner }
-            Filter = { $true } }
-        @{ Old = 'Start-Spinner'; New = 'Start-SwSpinner'; Pass = $false
-            Invoke = { Start-Spinner -Message 'Example-Message' }
-            Filter = { $Message -eq 'Example-Message' } }
-        @{ Old = 'Update-Spinner'; New = 'Update-SwSpinner'; Pass = $false
-            Invoke = { Update-Spinner -Message 'Example-Message' }
-            Filter = { $Message -eq 'Example-Message' } }
-        @{ Old = 'Stop-Spinner'; New = 'Stop-SwSpinner'; Pass = $false
-            Invoke = { Stop-Spinner }
-            Filter = { $true } }
-        @{ Old = 'Write-Progress'; New = 'Write-SwProgress'; Pass = $false
-            Invoke = { Write-Progress -Activity 'Example-Activity' -Status 'Example-Status' -PercentComplete 50 -Completed -Current 3 -Total 9 -Message 'Example-Message' -Width 12 }
-            Filter = { $Activity -eq 'Example-Activity' -and $Status -eq 'Example-Status' -and $PercentComplete -eq 50 -and $Completed -and $Current -eq 3 -and $Total -eq 9 -and $Message -eq 'Example-Message' -and $Width -eq 12 } }
-        @{ Old = 'Enable-DebugMode'; New = 'Enable-SwDebugMode'; Pass = $false
-            Invoke = { Enable-DebugMode }
-            Filter = { $true } }
-        @{ Old = 'Start-SweeprDebugSession'; New = 'Start-SwDebugSession'; Pass = $false
-            Invoke = { Start-SweeprDebugSession -Header @('Example-Header') }
-            Filter = { @($Header).Count -eq 1 -and $Header[0] -eq 'Example-Header' } }
-        @{ Old = 'Complete-SweeprDebugSession'; New = 'Complete-SwDebugSession'; Pass = $false
-            Invoke = { Complete-SweeprDebugSession }
-            Filter = { $true } }
-    )
 
     # The new functions with the names of their parameters; Position0 is the parameter at position 0.
     $script:Interface = @(
@@ -494,7 +428,7 @@ Describe 'Loading log.ps1' {
         $code = @"
 `$ErrorActionPreference = 'Stop'
 . $(ConvertTo-TestLiteral $script:LogScript)
-foreach (`$name in 'Write-SwOperation', 'Write-SwInfo', 'Start-SwSection', 'Start-SwSpinner', 'Write-Info', 'Write-Debug') {
+foreach (`$name in 'Write-SwOperation', 'Write-SwInfo', 'Start-SwSection', 'Start-SwSpinner', 'Write-SwDebug') {
     if (-not (Get-Command `$name -CommandType Function -ErrorAction SilentlyContinue)) { 'missing:' + `$name }
 }
 'done'
@@ -952,14 +886,9 @@ Describe 'Source rules of log.ps1' {
         foreach ($name in $old) { $names | Should -Not -Contain $name -Because "the module calls $name" }
     }
 
-    It 'LG-41 defines each old name as a function and none of the three internal old helpers' {
+    It 'LG-41 defines none of the three internal old helpers' {
         $defined = @($script:SourceAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true) | ForEach-Object { $_.Name })
-        foreach ($name in @('Write-SweeprOperation', 'ConvertTo-SweeprLogValue', 'Add-SweeprOperationText', 'Write-Info', 'Write-Success',
-                'Write-SweeprWarning', 'Write-SweeprError', 'Write-DryRun', 'Write-Debug', 'Start-Section', 'Stop-Section', 'Set-SectionActivity',
-                'Test-SweeprInteractiveOutput', 'Initialize-SweeprSpinner', 'Start-Spinner', 'Update-Spinner', 'Stop-Spinner', 'Write-Progress',
-                'Enable-DebugMode', 'Start-SweeprDebugSession', 'Complete-SweeprDebugSession')) {
-            $defined | Should -Contain $name
-        }
+        $defined | Should -Contain 'Write-SwOperation'
         foreach ($name in 'Add-SweeprLogLine', 'Write-LogMessage', 'Write-SweeprDiagnosticLine') { $defined | Should -Not -Contain $name }
     }
 
@@ -1071,92 +1000,5 @@ Describe 'Interface of log.ps1' {
             $attribute = $command.Parameters[$parameter].Attributes | Where-Object { $_ -is [System.Management.Automation.ParameterAttribute] } | Select-Object -First 1
             $attribute.Mandatory | Should -BeFalse -Because "-$parameter is optional"
         }
-    }
-}
-
-# ============================================================================
-# Old names (forwarding functions)
-# ============================================================================
-
-Describe 'Transition names of the log functions' {
-    BeforeEach {
-        Set-StrictMode -Version Latest
-        $ErrorActionPreference = 'Stop'
-        Start-Case
-        Assert-Defined 'Write-SwDiagnosticLine'
-    }
-    AfterEach { Stop-Case }
-
-    It 'LG-41 keeps <Old> as a function, not an alias' -ForEach $script:Forwarders {
-        (Get-Command -Name $Old -ErrorAction Stop).CommandType | Should -Be 'Function'
-        Get-Alias -Name $Old -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
-        (Get-Command -Name $New -ErrorAction Stop).CommandType | Should -Be 'Function'
-    }
-
-    It 'LG-41 gives <Old> the same parameters as <New> (names, types, positions, mandatory flags, defaults)' -ForEach $script:Forwarders {
-        $old = @(Get-ParamSignature $Old)
-        $new = @(Get-ParamSignature $New)
-        ($old -join "`n") | Should -BeExactly ($new -join "`n")
-    }
-
-    It 'LG-41 forwards <Old> to <New> once with the same values' -ForEach $script:Forwarders {
-        Mock -CommandName $New -MockWith { 'forwarded' }
-        $result = & $Invoke
-        if ($Pass) { $result | Should -Be 'forwarded' }
-        Should -Invoke -CommandName $New -Times 1 -Exactly -ParameterFilter $Filter
-    }
-
-    It 'LG-41 lets Write-Debug and Write-Progress replace the built-in cmdlets without common parameters' {
-        foreach ($name in 'Write-Debug', 'Write-Progress') {
-            $command = Get-Command -Name $name -CommandType Function -ErrorAction Stop
-            $command.CmdletBinding | Should -BeFalse -Because "$name has no CmdletBinding"
-            $command.Parameters.ContainsKey('Debug') | Should -BeFalse -Because "$name has no -Debug"
-            $command.Parameters.ContainsKey('Verbose') | Should -BeFalse -Because "$name has no -Verbose"
-        }
-    }
-
-    It 'LG-41 gives the Write-Debug forwarder no extra output of its own under $DebugPreference Continue' {
-        Mock Write-Host { }
-        $DebugPreference = 'Continue'
-        $script:LogConfig = @{ DebugEnabled = $false; LogFile = $null }
-        $streams = Get-AllOutput { Write-Debug 'quiet' }
-        $streams.Count | Should -Be 0
-    }
-
-    It 'LG-41 lets no mock of an old name reach into the module: calls inside use the new names' {
-        $script:CurrentSection = @{ Active = $false; Activity = $false; Name = '' }
-        $script:SpinnerDisabled = $true
-        Mock Write-Host { }
-        Mock Write-Info { }
-        Mock Write-Success { }
-        Mock Write-SweeprWarning { }
-        Mock Write-SweeprError { }
-        Mock Write-DryRun { }
-        Mock Start-Section { }
-        Mock Set-SectionActivity { }
-        Mock Stop-Spinner { }
-        Mock Start-Spinner { }
-        Mock Write-Debug { }
-        Write-SwInfo 'x'
-        Write-SwSuccess 'x'
-        Write-SwWarning 'x'
-        Write-SwError 'x'
-        Write-SwDryRun 'x'
-        Start-SwSection 'x'
-        Set-SwSectionActivity
-        Stop-SwSection
-        Update-SwSpinner 'x'
-        Write-SwProgress -Activity 'x'
-        foreach ($name in 'Write-Info', 'Write-Success', 'Write-SweeprWarning', 'Write-SweeprError', 'Write-DryRun', 'Start-Section', 'Set-SectionActivity', 'Stop-Spinner', 'Start-Spinner', 'Write-Debug') {
-            Should -Invoke -CommandName $name -Times 0 -Exactly -Because "the module calls the new names, not $name"
-        }
-    }
-
-    It 'S-3 does not throw when <Old> is called' -ForEach $script:Forwarders {
-        Mock Write-Host { }
-        Mock Write-SwDiagnosticLine { }
-        # The forwarders of the writing names are called with relative example paths: no file, not even in the working folder.
-        Mock Add-SwOperationText { }
-        { & $Invoke } | Should -Not -Throw
     }
 }

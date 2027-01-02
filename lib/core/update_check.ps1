@@ -185,7 +185,7 @@ function Test-SwUpdateHintAllowed {
         }
     }
 
-    if (-not (Test-SweeprInteractiveOutput)) { return $false }
+    if (-not (Test-SwInteractiveOutput)) { return $false }
     if (Test-SwStdErrRedirected) { return $false }
     return $true
 }
@@ -234,7 +234,7 @@ function Start-SwUpdateProbe {
         $channel = Get-SwUpdateChannel -Method $Method
         # A new version, folder or channel makes an old entry worthless.
         $key = 'root=' + $RootDir + '|version=' + $Version + '|channel=' + $channel
-        $cacheFile = [System.IO.Path]::GetFullPath([System.IO.Path]::Combine([string](Get-CachePath), $script:SwUpdateCacheName))
+        $cacheFile = [System.IO.Path]::GetFullPath([System.IO.Path]::Combine([string](Get-SwCachePath), $script:SwUpdateCacheName))
         $context = [pscustomobject]@{ CacheFile = $cacheFile; Key = $key; Version = $Version; Channel = $channel }
 
         $now = Get-SwUtcTicks
@@ -255,9 +255,9 @@ function Start-SwUpdateProbe {
         $command = @(
             "`$ErrorActionPreference = 'Stop'"
             "`$ProgressPreference = 'SilentlyContinue'"
-            ('. ' + (ConvertTo-SweeprPsLiteral -Value $scriptFile))
-            ('Invoke-SwUpdateLookup ' + (ConvertTo-SweeprPsLiteral -Value $cacheFile) + ' ' +
-                (ConvertTo-SweeprPsLiteral -Value $key) + ' ' + (ConvertTo-SweeprPsLiteral -Value $channel))
+            ('. ' + (ConvertTo-SwPsLiteral -Value $scriptFile))
+            ('Invoke-SwUpdateLookup ' + (ConvertTo-SwPsLiteral -Value $cacheFile) + ' ' +
+                (ConvertTo-SwPsLiteral -Value $key) + ' ' + (ConvertTo-SwPsLiteral -Value $channel))
         ) -join "`n"
         $encoded = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($command))
         $arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -EncodedCommand ' + $encoded
@@ -407,30 +407,4 @@ function Invoke-SwUpdateLookup {
     $entry = Read-SwUpdateEntry -CacheFile $CacheFile -Key $Key -Now $now
     if ($null -eq $entry) { return }
     Write-SwUpdateEntry -CacheFile $CacheFile -Key $Key -CheckedTicks $now -Interval $script:SwUpdateFoundSeconds -Latest $latest
-}
-
-# ============================================================================
-# Old names (forwarding functions until the router is rewritten)
-# ============================================================================
-
-function Test-SweeprUpdateNoticeAllowed {
-    param(
-        [AllowNull()][AllowEmptyString()][string]$CommandName,
-        [AllowNull()][AllowEmptyCollection()][string[]]$Arguments
-    )
-    Test-SwUpdateHintAllowed @PSBoundParameters
-}
-
-function Start-SweeprUpdateCheck {
-    param(
-        [AllowNull()][AllowEmptyString()][string]$RootDir,
-        [AllowNull()][AllowEmptyString()][string]$Version,
-        [AllowNull()][AllowEmptyString()][string]$Method
-    )
-    Start-SwUpdateProbe @PSBoundParameters
-}
-
-function Show-SweeprUpdateNotice {
-    param([AllowNull()][object]$Context)
-    Write-SwUpdateHint @PSBoundParameters
 }

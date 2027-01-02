@@ -4,7 +4,7 @@
 # The rule numbers in the test names (LG- and S-) number the rules and the safety invariants of the
 # module's behavior; each rule and invariant has at least one test.
 #
-# Interface pinned here (new names; each old name stays as a forwarding function):
+# Interface pinned here:
 #   Write-SwInfo, Write-SwSuccess, Write-SwWarning, Write-SwError, Write-SwDryRun [-Message]
 #   Write-SwDebug [-Message]                         diagnostic line, only in debug mode
 #   Write-SwDiagnosticLine [-Message]                stderr when stdout is redirected, else Write-Host

@@ -1127,12 +1127,12 @@ function Get-SwWhitelistState {
         return @{ KeepAll = $false; Rows = $rows }
     }
     catch {
-        if ($_.Exception.Message.StartsWith('Invalid wildcard pattern', [System.StringComparison]::Ordinal)) {
-            Write-Debug "A whitelist pattern is not valid, so every path stays protected: $($_.Exception.Message)"
-        }
-        else {
-            Write-Debug "The whitelist cannot be read, every path stays protected: $($_.Exception.Message)"
-        }
+        $reason = 'The whitelist cannot be read'
+        if ($_.Exception.Message.StartsWith('Invalid wildcard pattern', [System.StringComparison]::Ordinal)) { $reason = 'A whitelist pattern is not valid' }
+        $message = "$reason, so every path stays protected: $($_.Exception.Message)"
+        # This file also loads without log.ps1; the debug stream then carries the reason.
+        if (Test-Path -LiteralPath 'function:Write-SwDebug') { Write-SwDebug $message }
+        else { Write-Debug $message }
         return @{ KeepAll = $true; Rows = [System.Collections.Generic.List[object]]::new() }
     }
 }
@@ -1171,106 +1171,6 @@ function Test-SwWhitelisted {
         return $false
     }
     catch { return $true }
-}
-
-# ============================================================================
-# Old names, kept as forwarding functions (not aliases, so a test mock of either name behaves) until
-# the callers move to the new ones.
-# ============================================================================
-
-function ConvertTo-SweeprPsLiteral {
-    param([Parameter(Position = 0)][AllowNull()][AllowEmptyString()][string]$Value)
-    ConvertTo-SwPsLiteral -Value $Value
-}
-
-function Get-SweeprColor {
-    param([Parameter(Mandatory = $true, Position = 0)][string]$Name)
-    Get-SwColor -Name $Name
-}
-
-function Get-SweeprIcon {
-    param([Parameter(Mandatory = $true, Position = 0)][string]$Name)
-    Get-SwIcon -Name $Name
-}
-
-function Get-SweeprDefaultColors { Get-SwDefaultColors }
-
-function Get-SweeprDefaultIcons { Get-SwDefaultIcons }
-
-function Initialize-SweeprVisualDefaults { Initialize-SwVisualDefaults }
-
-function Test-SweeprPortable {
-    param([Parameter(Position = 0)][AllowNull()][AllowEmptyString()][string]$RootDir)
-    Test-SwPortable -RootDir $RootDir
-}
-
-function Resolve-SweeprDataPaths {
-    param([Parameter(Position = 0)][AllowNull()][AllowEmptyString()][string]$RootDir)
-    Resolve-SwDataPaths -RootDir $RootDir
-}
-
-function Assert-SweeprDataWritable {
-    param([Parameter(Mandatory = $true, Position = 0)][AllowNull()][AllowEmptyString()][string]$Path)
-    Assert-SwDataWritable -Path $Path
-}
-
-function Get-ConfigPath { Get-SwConfigPath }
-
-function Get-CachePath { Get-SwCachePath }
-
-function Test-IsAdmin { Test-SwAdmin }
-
-function Get-FreeSpace {
-    param([Parameter(Position = 0)][string]$Drive = $env:SystemDrive)
-    Get-SwFreeSpace -Drive $Drive
-}
-
-function Get-WindowsVersion { Get-SwWindowsVersion }
-
-function Format-ByteSize {
-    param([Parameter(Position = 0)][long]$Bytes)
-    Format-SwByteSize -Bytes $Bytes
-}
-
-function Test-ProtectedPath {
-    param(
-        [Parameter(Position = 0)][AllowNull()][AllowEmptyString()][string]$Path,
-        [switch]$AlreadyResolved
-    )
-    Test-SwProtectedPath -Path $Path -AlreadyResolved:$AlreadyResolved
-}
-
-function Resolve-SafePath {
-    param([Parameter(Position = 0)][AllowNull()][AllowEmptyString()][string]$Path)
-    Resolve-SwSafePath -Path $Path
-}
-
-function Get-WhitelistState { Get-SwWhitelistState }
-
-function Test-Whitelisted {
-    param(
-        [Parameter(Position = 0)][AllowNull()][AllowEmptyString()][string]$Path,
-        [Parameter(Position = 1)][object]$State = $null
-    )
-    Test-SwWhitelisted -Path $Path -State $State
-}
-
-function Read-SweeprListBytes {
-    param([Parameter(Mandatory = $true, Position = 0)][string]$Path)
-    Read-SwListBytes -Path $Path
-}
-
-function ConvertFrom-SweeprListBytes {
-    param([Parameter(Mandatory = $true, Position = 0)][AllowEmptyCollection()][byte[]]$Bytes)
-    ConvertFrom-SwListBytes -Bytes $Bytes
-}
-
-function ConvertFrom-SweeprListEntry {
-    param(
-        [Parameter(Position = 0)][AllowNull()][AllowEmptyString()][string]$Line,
-        [switch]$IncludeRaw
-    )
-    ConvertFrom-SwListEntry -Line $Line -IncludeRaw:$IncludeRaw
 }
 
 # ============================================================================

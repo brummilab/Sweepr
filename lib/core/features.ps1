@@ -279,7 +279,7 @@ function Get-SweeprFeatureInventory {
 
     if ($featureEntries.Count -gt 0) {
         $isAdmin = $false
-        try { $isAdmin = [bool](Test-IsAdmin) } catch { $isAdmin = $false }
+        try { $isAdmin = [bool](Test-SwAdmin) } catch { $isAdmin = $false }
         if (-not $isAdmin) {
             $featuresNeedAdmin = $true
         } else {

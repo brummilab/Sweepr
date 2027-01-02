@@ -203,15 +203,15 @@ function Show-SwResultFrame {
     )
 
     # A running spinner would mix its animation line into the frame.
-    Stop-Spinner
+    Stop-SwSpinner
     # Leave the last result on screen for a moment; redirected output gets no pause.
-    if (Test-SweeprInteractiveOutput) { Start-Sleep -Milliseconds 180 }
+    if (Test-SwInteractiveOutput) { Start-Sleep -Milliseconds 180 }
 
     $width = [int](Get-SwConsoleSize).Width
     $length = [Math]::Max(1, [Math]::Min(70, $width))
     $rule = '=' * $length
-    $blue = Get-SweeprColor -Name 'Blue'
-    $reset = Get-SweeprColor -Name 'NC'
+    $blue = Get-SwColor -Name 'Blue'
+    $reset = Get-SwColor -Name 'NC'
 
     Write-Host -Object ''
     Write-Host -Object $rule
@@ -233,9 +233,9 @@ function Show-SwLogo {
         blank line, because the main menu redraws logo, entries and update hint in a 24-line window.
     #>
     try {
-        $green = [string](Get-SweeprColor -Name 'Green')
-        $blue = [string](Get-SweeprColor -Name 'Blue')
-        $reset = [string](Get-SweeprColor -Name 'NC')
+        $green = [string](Get-SwColor -Name 'Green')
+        $blue = [string](Get-SwColor -Name 'Blue')
+        $reset = [string](Get-SwColor -Name 'NC')
         $art = @(
             '  ___  _ _ _  ___  ___  ___  ___ ',
             ' / __|| | | || __|| __|| _ \| _ \',
@@ -258,36 +258,3 @@ function Show-SwLogo {
         $null = $_
     }
 }
-
-# ============================================================================
-# Old names (forwarding functions until their callers are rewritten)
-# ============================================================================
-# Functions, not aliases: tests mock the old names, and an alias would bypass or confuse those mocks.
-
-function Get-TerminalSize { Get-SwConsoleSize }
-
-function Get-TerminalTextWidth {
-    param([AllowNull()][AllowEmptyString()][string]$Text)
-    Measure-SwDisplayWidth @PSBoundParameters
-}
-
-function Format-SizeListEntry {
-    param(
-        [AllowNull()][AllowEmptyString()][string]$Name,
-        [AllowNull()][AllowEmptyString()][string]$Size,
-        [AllowNull()][AllowEmptyString()][string]$Suffix = '',
-        [int]$NameWidth = 42,
-        [switch]$KeepEnd
-    )
-    Format-SwSizeRow @PSBoundParameters
-}
-
-function Show-SummaryBlock {
-    param(
-        [AllowNull()][AllowEmptyString()][string]$Heading,
-        [AllowNull()][AllowEmptyCollection()][string[]]$Details
-    )
-    Show-SwResultFrame @PSBoundParameters
-}
-
-function Show-Banner { Show-SwLogo }

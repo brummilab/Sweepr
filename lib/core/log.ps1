@@ -16,7 +16,7 @@
 # SpinnerDisabled.
 #
 # A log line that cannot be written is lost, never an error for the caller: every writer here swallows
-# its failures. The old function names stay at the end of the file as forwarding functions.
+# its failures.
 
 if ($(try { [bool]$script:SWEEPR_LOG_LOADED } catch { $false })) {
     # Callers rely on these for the rest of their run, also when the module was loaded already.
@@ -912,105 +912,6 @@ function Write-SwProgress {
     }
     catch { $null = $_ }
 }
-
-# ============================================================================
-# Old names, kept as forwarding functions (not aliases, so a test mock of either name behaves) until
-# the callers move to the new ones. Write-Debug and Write-Progress have no CmdletBinding on purpose:
-# they replace the built-in cmdlets in the caller's scope and must not add -Debug or output of their own.
-# ============================================================================
-
-function Write-SweeprOperation {
-    param([string]$Action, [string]$Path, [string]$Detail = '')
-    Write-SwOperation -Action $Action -Path $Path -Detail $Detail
-}
-
-function ConvertTo-SweeprLogValue {
-    param([string]$Value)
-    ConvertTo-SwLogValue -Value $Value
-}
-
-function Add-SweeprOperationText {
-    param([string]$File, [string]$Text)
-    Add-SwOperationText -File $File -Text $Text
-}
-
-function Write-Info {
-    param([string]$Message)
-    Write-SwInfo -Message $Message
-}
-
-function Write-Success {
-    param([string]$Message)
-    Write-SwSuccess -Message $Message
-}
-
-function Write-SweeprWarning {
-    param([string]$Message)
-    Write-SwWarning -Message $Message
-}
-
-function Write-SweeprError {
-    param([string]$Message)
-    Write-SwError -Message $Message
-}
-
-function Write-DryRun {
-    param([string]$Message)
-    Write-SwDryRun -Message $Message
-}
-
-function Write-Debug {
-    param([string]$Message)
-    Write-SwDebug -Message $Message
-}
-
-function Start-Section {
-    param([string]$Title)
-    Start-SwSection -Title $Title
-}
-
-function Stop-Section { Stop-SwSection }
-
-function Set-SectionActivity { Set-SwSectionActivity }
-
-function Test-SweeprInteractiveOutput { Test-SwInteractiveOutput }
-
-function Initialize-SweeprSpinner { Initialize-SwSpinner }
-
-function Start-Spinner {
-    param([string]$Message = 'Working')
-    Start-SwSpinner -Message $Message
-}
-
-function Update-Spinner {
-    param([string]$Message = 'Working')
-    Update-SwSpinner -Message $Message
-}
-
-function Stop-Spinner { Stop-SwSpinner }
-
-function Write-Progress {
-    param(
-        [string]$Activity = 'Working',
-        [string]$Status = '',
-        [int]$PercentComplete = -1,
-        [switch]$Completed,
-        [int]$Current = 0,
-        [int]$Total = 0,
-        [string]$Message = '',
-        [int]$Width = 30
-    )
-    Write-SwProgress -Activity $Activity -Status $Status -PercentComplete $PercentComplete -Completed:$Completed -Current $Current -Total $Total -Message $Message -Width $Width
-}
-
-function Enable-DebugMode { Enable-SwDebugMode }
-
-function Start-SweeprDebugSession {
-    param([string[]]$Header)
-    Start-SwDebugSession -Header $Header
-}
-
-function Complete-SweeprDebugSession { Complete-SwDebugSession }
 
 # ============================================================================
 # State, evaluated once per load (see the header)

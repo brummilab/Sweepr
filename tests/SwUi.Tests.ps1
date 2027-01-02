@@ -1,7 +1,6 @@
 # Sweepr - tests for lib\core\ui.ps1
 #
-# Covers the load contract, rules V-1 to V-27 and the transition names
-# (the five old names stay as forwarding functions, not aliases).
+# Covers the load contract and rules V-1 to V-27.
 #
 # Interface pinned here:
 #   Get-SwConsoleSize                         hashtable Width, Height (V-1 to V-3; width 0 = unreadable)
@@ -9,10 +8,9 @@
 #   Format-SwSizeRow -Name -Size [-Suffix] [-NameWidth] [-KeepEnd]   one string (V-8 to V-16)
 #   Show-SwResultFrame -Heading [-Details]    frame on the host (V-17 to V-22)
 #   Show-SwLogo                               logo on the host (V-23 to V-26)
-#   Old names: Get-TerminalSize, Get-TerminalTextWidth, Format-SizeListEntry, Show-SummaryBlock, Show-Banner
 #
 # Seams used: Get-SwConsoleSize is mocked to set the terminal width (the other functions must ask it).
-# Show-SwResultFrame is checked with mocks of Stop-Spinner and Test-SweeprInteractiveOutput (log.ps1) and
+# Show-SwResultFrame is checked with mocks of Stop-SwSpinner and Test-SwInteractiveOutput (log.ps1) and
 # Start-Sleep (the pause of V-18). Host output is captured from the information stream (6>&1).
 # All non-ASCII test text is built from code points, so this file stays ASCII.
 
@@ -22,7 +20,7 @@ BeforeAll {
     # Loaded alone on purpose: ui.ps1 loads base.ps1 and log.ps1 itself.
     . $script:UiFile
 
-    $script:Palette = Get-SweeprDefaultColors
+    $script:Palette = Get-SwDefaultColors
 
     function script:S {
         param([int[]]$CodePoints)
@@ -369,8 +367,8 @@ Describe 'Show-SwResultFrame' {
         $script:ConsoleWidth = 40
         $script:Interactive = $false
         Mock Get-SwConsoleSize { @{ Width = $script:ConsoleWidth; Height = 24 } }
-        Mock Test-SweeprInteractiveOutput { $script:Interactive }
-        Mock Stop-Spinner { }
+        Mock Test-SwInteractiveOutput { $script:Interactive }
+        Mock Stop-SwSpinner { }
         Mock Start-Sleep { }
     }
 
@@ -425,7 +423,7 @@ Describe 'Show-SwResultFrame' {
 
     It 'Stops a running spinner first (V-17)' {
         $null = Get-FrameText -Heading 'Done' -NoDetails
-        Should -Invoke Stop-Spinner -Scope It
+        Should -Invoke Stop-SwSpinner -Scope It
     }
 
     It 'Pauses shortly before the frame on interactive output (V-18)' {
@@ -494,63 +492,5 @@ Describe 'Show-SwLogo' {
         }
         finally { $ps.Dispose() }
         $result[-1] | Should -Be 'finished'
-    }
-}
-
-Describe 'Sw ui transition names' {
-    It 'Keeps <Name> as a function, not an alias' -ForEach @(
-        @{ Name = 'Get-TerminalSize' }
-        @{ Name = 'Get-TerminalTextWidth' }
-        @{ Name = 'Format-SizeListEntry' }
-        @{ Name = 'Show-SummaryBlock' }
-        @{ Name = 'Show-Banner' }
-    ) {
-        (Get-Command -Name $Name -ErrorAction Stop).CommandType | Should -Be 'Function'
-        Get-Alias -Name $Name -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
-    }
-
-    It 'Get-TerminalSize forwards to Get-SwConsoleSize' {
-        Mock Get-SwConsoleSize { @{ Width = 99; Height = 33 } }
-        $size = Get-TerminalSize
-        $size.Width | Should -Be 99
-        $size.Height | Should -Be 33
-    }
-
-    It 'Get-TerminalTextWidth gives the same widths as Measure-SwDisplayWidth' {
-        foreach ($text in @('abc', (S @(0x4E2D, 0x6587)), (S @(0x65, 0x301)), '', ('a' + [char]0xD800))) {
-            Get-TerminalTextWidth -Text $text | Should -Be (Measure-SwDisplayWidth -Text $text)
-        }
-    }
-
-    It 'Format-SizeListEntry gives the same row as Format-SwSizeRow' {
-        Mock Get-SwConsoleSize { @{ Width = 60; Height = 24 } }
-        $name = '~\Projects\client-work\storefront-redesign\frontend'
-        Format-SizeListEntry -Name $name -Size '1.2GB' -Suffix ' (2 items)' -NameWidth 30 -KeepEnd |
-            Should -BeExactly (Format-SwSizeRow -Name $name -Size '1.2GB' -Suffix ' (2 items)' -NameWidth 30 -KeepEnd)
-        Format-SizeListEntry -Name 'Clash Party' -Size '443.4MB' |
-            Should -BeExactly (Format-SwSizeRow -Name 'Clash Party' -Size '443.4MB')
-    }
-
-    It 'Show-SummaryBlock forwards heading and details to Show-SwResultFrame' {
-        Mock Show-SwResultFrame { }
-        Show-SummaryBlock -Heading 'Uninstall complete' -Details @('Would uninstall: 0', 'x')
-        Should -Invoke Show-SwResultFrame -Times 1 -Exactly -ParameterFilter {
-            $Heading -eq 'Uninstall complete' -and @($Details).Count -eq 2 -and $Details[0] -eq 'Would uninstall: 0'
-        }
-    }
-
-    It 'Show-SummaryBlock writes the same frame as Show-SwResultFrame' {
-        Mock Get-SwConsoleSize { @{ Width = 50; Height = 24 } }
-        Mock Test-SweeprInteractiveOutput { $false }
-        Mock Stop-Spinner { }
-        $old = ConvertTo-HostText @(Show-SummaryBlock -Heading 'Done' -Details @('a', 'b') 6>&1)
-        $new = ConvertTo-HostText @(Show-SwResultFrame -Heading 'Done' -Details @('a', 'b') 6>&1)
-        $old | Should -BeExactly $new
-    }
-
-    It 'Show-Banner writes the same logo as Show-SwLogo' {
-        $old = ConvertTo-HostText @(Show-Banner 6>&1)
-        $new = ConvertTo-HostText @(Show-SwLogo 6>&1)
-        $old | Should -BeExactly $new
     }
 }
