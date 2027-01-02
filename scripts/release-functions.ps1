@@ -386,7 +386,7 @@ function Get-SwBuildNotes {
         'irm https://raw.githubusercontent.com/brummilab/Sweepr/main/quick-install.ps1 | iex'
         '```'
         ''
-        'An existing installation is updated with `sw update`.'
+        'An existing installation is updated with `sw update`, unless the list above says otherwise.'
         ''
         '`SHA256SUMS.txt` holds the SHA-256 of both ZIP files and both programs. The files are not signed.'
     )
