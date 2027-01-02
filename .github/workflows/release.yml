@@ -1,0 +1,197 @@
+# Builds the files of a release from a commit, tries them on a fresh computer and, when asked, creates a
+# draft release with them. Publishing is done by hand, see RELEASE.md.
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      draft:
+        description: 'Create a draft release'
+        type: boolean
+        default: false
+
+# Each job names what it needs.
+permissions: {}
+
+# Per ref one run at a time, so that two starts never create two drafts at once.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      version: ${{ steps.conditions.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check the conditions
+        id: conditions
+        shell: pwsh
+        env:
+          DRAFT: ${{ inputs.draft }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ($env:DRAFT -eq 'true') {
+              ./scripts/check-release.ps1 -DraftNotes "$env:RUNNER_TEMP/notes.md"
+          }
+          else {
+              ./scripts/check-release.ps1
+          }
+
+      - name: Keep the release text
+        if: inputs.draft
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: notes
+          path: ${{ runner.temp }}/notes.md
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+
+  build:
+    name: Build
+    needs: [check]
+    runs-on: windows-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: '1.26.x'
+          check-latest: true
+
+      # A finding in the programs or in the Go libraries they are built with ends the release.
+      - name: Vulnerability check
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./cmd/...
+
+      - name: Build the release files
+        run: ./scripts/build-release.ps1 -OutputFolder release
+
+      # These bytes are tried and published; nothing is built again.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: release/
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+
+  try:
+    name: Try (${{ matrix.shell }})
+    needs: [check, build]
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        shell: [powershell, pwsh]
+    defaults:
+      run:
+        # Here and not in the steps: the shell of a step cannot read the matrix.
+        shell: ${{ matrix.shell }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: release
+
+      - name: Install, run, update and remove
+        run: ./scripts/try-release.ps1 -ReleaseFolder release
+
+  # The only job that may write. It runs no action and no code of the repository or of the artifacts.
+  draft:
+    name: Draft
+    needs: [check, build, try]
+    if: inputs.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Create the draft release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$*"; exit 1; }
+          [[ "$VERSION" =~ ^[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}$ ]] || fail "The job check gave no version."
+          tag="v$VERSION"
+          assets=(analyze-windows-x64.exe status-windows-x64.exe "sweepr-$VERSION-x64.zip" "sweepr-$VERSION-x64-portable.zip")
+
+          # The artifacts of this run.
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name release --dir release
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name notes --dir notes
+          [ -s notes/notes.md ] || fail "The release text is missing."
+
+          # Exactly the five files, and a matching checksum for each of the four others.
+          expected=$(printf 'f %s\n' SHA256SUMS.txt "${assets[@]}" | LC_ALL=C sort)
+          present=$(find release -mindepth 1 -printf '%y %P\n' | LC_ALL=C sort)
+          [ "$present" = "$expected" ] || fail "The artifact release does not hold exactly the five files of $tag."
+          [ "$(wc -l < release/SHA256SUMS.txt)" -eq 4 ] || fail "SHA256SUMS.txt does not have four lines."
+          summed=$(awk '{ print $2 }' release/SHA256SUMS.txt | LC_ALL=C sort)
+          [ "$summed" = "$(printf '%s\n' "${assets[@]}" | LC_ALL=C sort)" ] || fail "SHA256SUMS.txt does not name the four files."
+          (cd release && sha256sum --check --strict SHA256SUMS.txt) || fail "A file does not match SHA256SUMS.txt."
+
+          # The tag is free and no release has it, neither a draft nor a published one. An answer that
+          # cannot be read is not a free tag.
+          refs=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$tag") || fail "The tags could not be queried."
+          free=$(jq -r --arg ref "refs/tags/$tag" \
+            'if type == "array" and all(.[]; .ref | type == "string") then all(.[]; .ref != $ref) else "unreadable" end' <<< "$refs") ||
+            fail "The answer about the tags cannot be read."
+          [ "$free" = false ] && fail "The tag $tag exists already. Raise the version in VERSION."
+          [ "$free" = true ] || fail "The answer about the tags cannot be read."
+
+          # Every release with this tag, from all pages.
+          releases_with_tag() {
+            local pages
+            pages=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100") || return 1
+            jq -sc --arg tag "$tag" \
+              'if length > 0 and all(.[]; type == "array" and all(.[]; .tag_name | type == "string"))
+               then [.[][] | select(.tag_name == $tag)] else error("no list of releases") end' <<< "$pages"
+          }
+          found=$(releases_with_tag) || fail "The releases could not be queried."
+          [ "$(jq 'any(.[]; .draft != false)' <<< "$found")" = false ] ||
+            fail "A draft for $tag exists already. Delete the draft, then start Release again."
+          [ "$(jq length <<< "$found")" = 0 ] || fail "A release $tag exists already. Raise the version in VERSION."
+
+          # The target is the commit itself, never a branch, which may have moved on.
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" --title "$tag" --notes-file notes/notes.md \
+            release/SHA256SUMS.txt "${assets[@]/#/release/}" ||
+            fail "The draft could not be created. Delete an incomplete draft if there is one. If main has changed its workflow files since this run began, GitHub refuses the older commit: start Release again on the current main."
+
+          # Read back what GitHub holds now.
+          found=$(releases_with_tag) || fail "The draft could not be read back."
+          names=$(jq -cn '$ARGS.positional | sort' --args SHA256SUMS.txt "${assets[@]}")
+          jq -e --arg commit "$GITHUB_SHA" --argjson names "$names" \
+            'length == 1 and .[0].draft == true and .[0].target_commitish == $commit
+             and ([.[0].assets[] | select(.state == "uploaded") | .name] | sort) == $names
+             and (.[0].assets | length) == ($names | length)' <<< "$found" > /dev/null ||
+            fail "The draft on GitHub is not what was built: check the releases page, delete the draft and start Release again."
+
+          {
+            echo "Draft release: $(jq -r '.[0].html_url' <<< "$found")"
+            echo "Commit: $GITHUB_SHA"
+          } >> "$GITHUB_STEP_SUMMARY"

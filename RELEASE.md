@@ -20,7 +20,7 @@ Push nothing else to `main` until the release is published. Wait until `Check` a
 
 ## 2. Start the workflow
 
-On GitHub open Actions > Release > Run workflow, choose the branch `main` and tick the box for creating a draft. Without the tick the run is only a trial: it builds and tries the files but creates no draft.
+On GitHub open Actions > Release > Run workflow, choose the branch `main` and tick "Create a draft release". Without the tick the run is only a trial: it builds and tries the files but creates no draft.
 
 ## 3. When a run is red
 
