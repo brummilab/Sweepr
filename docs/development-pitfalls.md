@@ -1,77 +1,81 @@
-# Windows CLI development pitfalls
+# Development pitfalls
 
-Read only the section matching the change. [Engineering rules](engineering-rules.md) own current safety and compatibility policy; this reference explains verified failure mechanisms from the October 2026 Windows review.
+Failure mechanisms that have cost time in this code base, and what to do instead. The rules that follow from them are in [engineering-rules.md](engineering-rules.md).
 
-## PowerShell path and Git probes
+## Windows PowerShell 5.1
 
-Windows PowerShell 5.1 can return no item for a missing `.git` path without the expected exception, including under bracket-containing paths. Absence of an exception is not proof of existence. The purge ancestor probe uses `File.GetAttributes` and classifies only file/path-not-found errors as missing; other failures retain the candidate. Read its current implementation in [lib/clean/projects.ps1](../lib/clean/projects.ps1) before changing the probe.
+### A typed `catch` in the middle
 
-Git for Windows rejects `GIT_CONFIG_GLOBAL=NUL` in the tested configuration; the isolated purge process uses `/dev/null`. Preserve its Git environment isolation, literal case-insensitive pathspecs and explicit UTF-8 output decoding. Test a tracked artifact and an eligible untracked artifact under the same bracket-containing path. A test that only expects zero candidates can pass because discovery is entirely broken. [PurgeBoundary.Tests.ps1](../tests/PurgeBoundary.Tests.ps1) includes these controls, Unicode paths and inherited index/pathspec overrides.
+A typed `catch` that is neither the first nor the last clause can also catch the errors meant for the clauses after it, once the code is compiled. A test seldom runs a function often enough to show it. Use at most a first and a last clause, or test the type inside one `catch`. Guard: `tests/SwCatchClauses.Tests.ps1` reads the source.
 
-## CMD launchers and PowerShell binding
+### `.Count` on a single result
 
-Do not turn paths or arguments into interpolated PowerShell source. The generated launcher uses `DisableDelayedExpansion` and native `-File` argument forwarding. Its `(goto)` transfer also supports removing the running batch file; changing that sequence can lose scoped environment variables, report a missing batch file or overwrite the child's exit status.
+A function that returns one item does not return an array, and under strict mode `.Count` on `$null` or on a single `PSCustomObject` is an error. Wrap the call in `@()` before `.Count` or an index. Example: `tests/SwCleanDevGroups.Tests.ps1`, the case with a single profile folder.
 
-Root and command-local flags have different PowerShell binding paths: a long root help flag may arrive in remaining arguments, while a short help flag may bind to the root switch even for a child command. Exercise both routing and the real generated launcher. [SwSetupLaunchers.Tests.ps1](../tests/SwSetupLaunchers.Tests.ps1) covers the content of the launchers, special characters, command-local flags and exit status after self-removal.
+### The culture decides the sort order
 
-When checking decoded JSON argument arrays in PowerShell 5.1, assign the decoded value before asserting its elements. Wrapping the conversion pipeline in an array can count one emitted array object rather than its individual arguments, falsely suggesting argument loss.
+`Sort-Object` sorts by the culture of the PC, so a list can come out in another order on another machine. Where the order matters (file lists, checksums, test shares), sort with `[System.Array]::Sort` and `[System.StringComparer]::Ordinal`. Guards: `tests/SwBuildFiles.Tests.ps1`, `tests/SwSetupSwapStage.Tests.ps1`, `tests/SwTestRunner.Tests.ps1`.
 
-PowerShell pipelines unwrap a single result to a scalar. Keep a collection-shaped result with `@(...)` before inspecting its count or indexing it, and test zero, one and multiple matches. The real uninstall search found the one-match case that multi-match fixtures missed; [SwUninstallCommandMenu.Tests.ps1](../tests/SwUninstallCommandMenu.Tests.ps1) keeps that regression.
+### Scripts that are not ASCII
 
-## Test isolation and false success
+Windows PowerShell 5.1 reads a script without a byte order mark in the ANSI code page, where a typographic dash or quote can end a string early. Keep `.ps1` files ASCII, or save them with a byte order mark; `quick-install.ps1` must be ASCII without one. Guards: the parse step with 5.1 in `.github/workflows/check.yml` and `tests/SwQuickInstall.Tests.ps1`.
 
-A global `git` function left by one Pester file can intercept later tests that need the real executable. A passing isolated file does not prove suite isolation. Pester callbacks can also inherit the caller's local variables: a fixture named `$Health` resolved to `Main`'s health hashtable instead of its expected status string. Use a uniquely named, explicitly scoped fixture and inspect the runtime value before changing production logic. Keep mocks file-scoped, restore modified process environment in `finally` or teardown, and run the full suite after changes to shared mocks.
+### The module path of PowerShell 7
 
-For process-tree timeout fixtures, have the parent record the spawned child PID immediately. Waiting for a cold child PowerShell to write its own PID can fail on CI even when cancellation works. Keep a positive child-existence assertion, verify termination, and bound fixture cleanup by both PID and start time; do not change production timeouts to accommodate the harness.
+Windows PowerShell started from PowerShell 7 inherits its `PSModulePath`, loads modules built for 7 and loses commands such as `Get-FileHash`. Sweepr removes those folders when it starts (`Repair-SwModuleSearchPath`). Code that runs in PowerShell 7 and starts `powershell.exe` takes the variable out of the child's environment. Guards: `tests/SwVersion.Tests.ps1`, `tests/SwReleaseInstaller.Tests.ps1`.
 
-Menu-output tests launch one owned native process with redirected streams and bounded cleanup. Windows PowerShell 5.1 `Receive-Job` also consults Workflow adapters: a missing/empty persistence path can fail a menu test even when its own job started correctly. This reproduced on the unchanged baseline while the isolated menu case passed; avoid involving unrelated job adapters in a native-process test.
+### CLIXML on a redirected error stream
 
-Use the runner's result and exit status, not a count of matching output lines. [SwTestRunner.Tests.ps1](../tests/SwTestRunner.Tests.ps1) executes child runners with real passing, failing, empty and skipped suites plus native Go failures. Keep positive controls alongside refusal cases; an always-failing runner is not a safety improvement.
+Started with `-EncodedCommand`, Windows PowerShell writes its records as CLIXML to a redirected error stream, whatever `-OutputFormat` says. A first-run progress message then looks like an error output. Pass `-Command` or `-File` where that text is read, or remove the records. Guard: `tests/SwQuickInstall.Tests.ps1`.
 
-For Windows VM tests launched as SYSTEM, create a private fixture profile before starting jobs, and set process-local `USERPROFILE`, `APPDATA` and `LOCALAPPDATA`. Set `SystemTemp`, `TEMP` and `TMP` together to an unprotected fixture directory outside Windows and other protected roots. Setting only `TEMP` and `TMP` can leave Pester or .NET using the system temp directory. Do not change the host's permanent environment or weaken production protection for test fixtures. If Pester is installed outside standard module locations, prepend that directory to process-local `PSModulePath` so child PowerShell processes can find it too.
+### Brackets in paths
 
-A long `prlctl exec` encoded command can report a guest-session error while a short command still succeeds. Confirm guest availability with a short read-only command, then stage the fixture script in the shared folder and invoke it with a short encoded wrapper. Keep the runner and its baseline files outside the source directory, so that they are neither discovered as tests nor shipped.
+5.1 reads `[ ]` in a path as a wildcard pattern in many places, including dot-sourcing and `Start-Process`, so a folder `d[1]` can match `d1`. Use `-LiteralPath` and .NET methods, and start programs through `System.Diagnostics.Process`. Guards: `tests/LiteralPath.Tests.ps1`, `tests/SwTuiBinariesBasics.Tests.ps1`.
 
-When copying a source archive from macOS, exclude AppleDouble `._*` files and extended attributes at export. Those metadata files can be discovered as tests or shipped files on Windows. Inspect the extracted inventory before interpreting a new parse or discovery failure as a product bug. Keep machine-specific runners and temporary paths outside tracked documentation.
+## Scripts, processes and launchers
 
-On physical Windows, keep the isolated temporary root short: fixture GUIDs plus realistic application paths can exceed Windows PowerShell 5.1 path limits before the test reaches production code. File symbolic-link fixtures separately require the creation privilege; do not count a fixture setup refusal as a passed protection test. Record it separately from the privileged VM/CI run. Keep Go deletion fixtures out of the protected Public tree as well: an intended positive fixture there is correctly refused before its target assertion. Never weaken production policy to make that fixture pass.
+### A script run through `irm | iex`
 
-## Asynchronous Analyze actions
+The text runs in the scope of the user's session: a `param` block and any variable can overwrite the user's own, and `exit` can close the window. `quick-install.ps1` therefore runs everything inside a script block of an empty module. Guard: `tests/SwQuickInstall.Tests.ps1`.
 
-Two scans can target the same path and still represent different requests. Establish request identity before dispatch, then validate both identity and path when accepting results. Separately test that busy deletion rejects action keys and still permits quit. [explorer_scan_test.go](../cmd/analyze/explorer_scan_test.go) and [explorer_delete_test.go](../cmd/analyze/explorer_delete_test.go) cover these boundaries; path equality alone or a busy rendering state does not enforce them.
+### The same code in two files
 
-## Native evidence and release evidence
+`quick-install.ps1` runs before anything is installed and can load no file, so it carries the download functions of `lib/setup/release.ps1` between two marks. Change both blocks together; they must match character for character. Guard: `tests/SwQuickInstall.Tests.ps1`.
 
-Cross-compilation proves the Go source builds for Windows; it does not exercise PowerShell, junction behavior, shell recycling or CMD quoting. Use actual Windows fixtures for those surfaces and mock destructive third-party owner commands. Preserve dry-run and positive eligible-target controls alongside protected-target tests.
+### Quoting code for a child process
 
-A passing CI run and pushed source do not establish delivery in a published release. Keep source, native validation and release evidence separate, and verify the actual release channel before telling users an update contains a fix.
+PowerShell also reads the typographic quotes U+2018 to U+201B as single quotes, so doubling only the apostrophe lets a folder name run code. Build literals with `ConvertTo-SwPsLiteral`. Guard: `tests/ArgumentQuoting.Tests.ps1`.
 
-## Replacing a running installation
+### Deleting a folder that has gained entries
 
-Windows refuses to rename a folder while a file in it or in a subfolder is open, and a file while it is open itself. A terminal whose current folder is the program folder is enough to block the folder. Exchange its parts instead of the folder, and expect each rename to fail: a virus scanner can hold a file for a moment. Replacing a file also fails when the target is read-only or is a running program.
+`Remove-Item` without `-Recurse` asks the user when a folder is not empty, and a yes removes content that nothing has checked. Delete folders with `[System.IO.Directory]::Delete($path, $false)`, which fails instead. Guard: `tests/Core.Tests.ps1`.
 
-`File.Replace` is not a safe single step. When it fails with error 1176 and no backup name was given, the replaced file no longer exists under its name. Rename over the target, or pass a backup name and restore from it.
+## Git
 
-In Windows PowerShell 5.1 a typed `catch` that is neither the first nor the last clause of its `try` can also take the errors of the clauses after it. This starts once PowerShell has compiled the code, so a test with few calls passes. A file held by another program was taken for a missing one that way. Put the types into one clause, `catch [A], [B] { }`, or sort the error out inside a single `catch`. Locked by `tests/SwCatchClauses.Tests.ps1`.
+### The environment moves the repository
 
-On Ctrl+C PowerShell runs `finally` but not `catch`. A way back that stands only in `catch` is skipped, so put it in `finally` and decide there by a flag whether the work was finished. This was observed with `Stop()` on PowerShell 7.4 on Linux; Windows PowerShell 5.1 and a real console are not verified yet.
+`GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE` and similar variables of the calling process point Git somewhere else than the folder being checked, and a tracked file can then look ignored. Remove the `GIT_` variables from the environment of the child process. Guard: `tests/SwPurgeGit.Tests.ps1`.
 
-A familiar directory name such as `bin` or `lib` does not establish ownership of its contents. Delete only files that the file list names with the same hash, and test a changed file, a foreign file in a shared folder and a linked ancestor independently.
+## Analyze (Go)
 
-## Release source and native tools
+### Late results
 
-A clone uses the release files of `analyze` and `status` only when the native source matches the release tag. A shallow clone may lack the tag even when the source is unchanged; missing evidence must not silently select an older binary. Test unrelated source changes separately from native source changes.
+A scan or measurement can finish after the user has left the folder or started it again, even for the same path. Give every request its own identity and drop results that do not carry the current one. Guard: `cmd/analyze/explorer_scan_test.go`.
 
-## Parent selections and accounting
+## Tests
 
-Whitelist canonicalization can add a second row for a junction's final path. Keep the pattern, literal root, directory prefix and wildcard flag associated for every added row; expanding only some parallel arrays makes later wildcards use another pattern or index past the end. [CleanupBoundary.Tests.ps1](../tests/CleanupBoundary.Tests.ps1) mixes junction, wildcard and literal rules in different orders and checks the final wildcard through the real removal sink alongside an eligible neighbor. Testing one junction alone misses this interaction.
+### Cleanup follows links
 
-Protecting a child path is insufficient when another entry point moves its whole parent. Analyze must inspect protected descendants at review and at its final recycle boundary, while uninstall moves nothing and calls a folder left behind only after checking all installed-app owners from a complete inventory rather than its filtered menu. Keep unknown ownership or incomplete traversal read-only. Keep registered path identity independent of removal eligibility: clearing a protected InstallLocation makes the display merger collapse distinct same-name registrations. Apply static path restrictions separately to recursive size measurement and the full content/ownership policy to the folder report; the size cache is valid only for the same app and version. Store selection caches are also not removal authority: re-read the exact current package and reject protected metadata or a known sparse manifest, and keep a package whose manifest cannot be read.
+A junction in the test folder can lead the recursive cleanup out of it, or in a circle that never ends. Remove every link a test creates, as a link, before the cleanup runs. Example: `Remove-Links` in `tests/SwSetupSwapStates.Tests.ps1`.
 
-Owner pruning may retain most of its store. A preview lists the root but cannot call its full size reclaimable; a successful command can still release zero measurable bytes. Preserve that distinction through summary rendering. Empty PowerShell pipelines can produce no `Measure-Object` result under strict mode, so accumulating file lengths must handle an empty set explicitly. Native nonzero exit codes also do not throw automatically in Windows PowerShell 5.1: check `LASTEXITCODE` before counting success.
+### Git objects are read-only
 
-## Terminal cells and read-only Store sizes
+Git writes its object files read-only, and Windows does not delete such files with the test folder. Clear the attribute in `AfterAll`. Examples: `tests/PurgeBoundary.Tests.ps1`, `tests/SwReleaseFlowCheck.Tests.ps1`.
 
-Windows ConsoleHost's `LengthInBufferCells` can count a Chinese character as one cell, just like .NET format-field widths. Neither is an oracle for CJK alignment. Truncate and pad app/project names through `Format-SizeListEntry`; test the rendered menu with an independent ASCII/CJK cell count, not only the formatter. Keep size columns fixed while shrinking the name budget for narrow terminals.
+### Known folders are remembered per process
 
-A standard user can enumerate files inside an installed Store package while lacking `FILE_READ_ATTRIBUTES` on its WindowsApps ancestor. The deletion snapshot therefore returns unknown even when display sizing is possible. Use the bounded, no-follow, display-only `Measure-SwUninstallFolder` for that inventory; never reuse its result as deletion authority or relax the cleanup snapshot. An incomplete or failed measurement remains unknown. Change the size-cache schema when correcting persisted size computation.
+Windows can remember the answers of `[System.Environment]::GetFolderPath` for the life of a process, so a test that changes the profile variables, or runs after one that did, may get the folder of another test. Ask in a new process. Example: `tests/SwUninstallInventoryWindows.Tests.ps1`.
+
+### A run is judged by its result
+
+Counting failed tests is not enough: a file that ends before its first test, a failed `BeforeAll` or a run with only skipped tests can all show none. `scripts/test.ps1` requires the result `Passed`, at least one passed test, no failed block or container and no empty file. Guard: `tests/SwTestRunner.Tests.ps1`.
