@@ -4,7 +4,7 @@
 BeforeDiscovery {
     $root = Split-Path -Parent $PSScriptRoot
     $script:Sources = @(
-        foreach ($folder in 'lib', 'bin') { Get-ChildItem -LiteralPath (Join-Path $root $folder) -Recurse -File -Filter '*.ps1' }
+        foreach ($folder in 'lib', 'bin', 'scripts') { Get-ChildItem -LiteralPath (Join-Path $root $folder) -Recurse -File -Filter '*.ps1' }
         Get-ChildItem -LiteralPath $root -File -Filter '*.ps1'
     ) | ForEach-Object { @{ Name = $_.FullName.Substring($root.Length + 1); Path = $_.FullName } }
 }
